@@ -207,6 +207,19 @@ export const privileged = definePrivilegedContracts({
     capabilities: [],
     timeoutMs: 20_000,
   },
+  // Express dashboard door (Danny 2026-12-05): a Login Link for the
+  // company's connected account, so the contractor can see the money
+  // in Stripe itself (Sean's $5,830 was invisible in the regular
+  // dashboard — Express accounts live behind this link). Login Links
+  // are a v1 API with NO path/redirect parameter: the single-use URL
+  // lands on the Express dashboard home, so there is deliberately no
+  // deep link to a specific payment here.
+  createConnectLoginLink: {
+    request: z.object({ accountId: z.string().min(1).max(200) }),
+    response: z.object({ configured: z.boolean(), url: z.string().nullable() }),
+    capabilities: [],
+    timeoutMs: 20_000,
+  },
   getConnectAccount: {
     request: z.object({ accountId: z.string().min(1).max(200) }),
     response: z.object({ configured: z.boolean(), chargesEnabled: z.boolean(), payoutsEnabled: z.boolean(), detailsSubmitted: z.boolean() }),
@@ -1010,6 +1023,27 @@ export const privilegedHandlers = definePrivilegedHandlers(privileged, {
     if (!response.ok) throw await stripeConnectError(response, "Stripe could not start onboarding.");
     const result = await response.json() as { url?: unknown };
     if (typeof result.url !== "string" || !/^https:\/\//.test(result.url)) throw new Error("Stripe did not return an onboarding link.");
+    return { configured: true, url: result.url };
+  },
+  async createConnectLoginLink(args) {
+    const secretKey = process.env.STRIPE_CONNECT_SECRET_KEY?.trim();
+    if (!secretKey) return { configured: false, url: null };
+    // Login Links stay on v1 (POST /v1/accounts/{id}/login_links) —
+    // like Checkout above, they reference the v2-created account by id
+    // and are unchanged for it. No Stripe-Version pin (the pin exists
+    // only for the v2 core calls) and no body: the endpoint takes no
+    // parameters. The returned URL is single-use and lands on the
+    // Express dashboard home — Stripe offers no deep-link target, so
+    // none is promised to the client.
+    const response = await fetch(`https://api.stripe.com/v1/accounts/${encodeURIComponent(args.accountId)}/login_links`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${secretKey}` },
+      redirect: "error",
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (!response.ok) throw await stripeConnectError(response, "Stripe could not open the dashboard.");
+    const result = await response.json() as { url?: unknown };
+    if (typeof result.url !== "string" || !/^https:\/\/connect\.stripe\.com\//.test(result.url)) throw new Error("Stripe did not return a dashboard link.");
     return { configured: true, url: result.url };
   },
   async getConnectAccount(args) {

@@ -7776,6 +7776,7 @@ function PaymentsConnectCard({ lang, setScreen }: { lang: Lang; setScreen: (scre
     statusLabel: "Estado", connectedLabel: "Conectado", onboardingLabel: "Configuración incompleta",
     chargesLabel: "Cobros con tarjeta y ACH", payoutsLabel: "Depósitos a tu banco", enabled: "Activado", notYet: "Todavía no",
     connectedCopy: "✓ Enlace de pago activo — tus clientes pueden pagar con tarjeta o ACH desde el enlace de cada factura, y los pagos se registran solos.",
+    openDashboard: "Abrir el panel de Stripe", openingDashboard: "Abriendo el panel de Stripe…",
     openError: "No se pudo abrir Stripe ahora. Inténtalo de nuevo.",
   } : {
     title: "Get paid by card",
@@ -7789,6 +7790,7 @@ function PaymentsConnectCard({ lang, setScreen }: { lang: Lang; setScreen: (scre
     statusLabel: "Status", connectedLabel: "Connected", onboardingLabel: "Onboarding incomplete",
     chargesLabel: "Card & ACH charges", payoutsLabel: "Payouts to your bank", enabled: "Enabled", notYet: "Not yet",
     connectedCopy: "✓ Pay link active — clients can pay by card or ACH from every invoice link, and payments record themselves.",
+    openDashboard: "Open Stripe dashboard", openingDashboard: "Opening Stripe dashboard…",
     openError: "Could not open Stripe right now. Try again.",
   };
   const queryClient = useQueryClient();
@@ -7823,6 +7825,21 @@ function PaymentsConnectCard({ lang, setScreen }: { lang: Lang; setScreen: (scre
     // in the thrown message) instead of only the generic line.
     onError: (error) => setError(actionErrorMessage(error) || text.openError),
   });
+  // Express dashboard door (Danny 2026-12-05): the connected account
+  // is invisible in the regular Stripe dashboard, so the card offers
+  // the login-link jump once connected. Same open pattern as onboard.
+  const dashboard = useMutation({
+    mutationFn: () => api.getStripeDashboardLink({}),
+    onSuccess: (result) => {
+      if (result.url) {
+        setError("");
+        window.open(result.url, "_blank", "noopener,noreferrer");
+      } else {
+        setError(text.openError);
+      }
+    },
+    onError: (error) => setError(actionErrorMessage(error) || text.openError),
+  });
   const data = setup.data;
   if (!data) return null;
   return (
@@ -7843,6 +7860,12 @@ function PaymentsConnectCard({ lang, setScreen }: { lang: Lang; setScreen: (scre
             <span>{text.payoutsLabel}<strong>{data.payoutsEnabled ? text.enabled : text.notYet}</strong></span>
           </div>
           <p className="pay-link-note">{text.connectedCopy}</p>
+          {error && <p className="status error" role="alert">{error}</p>}
+          <div className="payments-connect-actions">
+            <button type="button" className="secondary-button" disabled={dashboard.isPending} onClick={() => { setError(""); dashboard.mutate(); }}>
+              {dashboard.isPending ? text.openingDashboard : text.openDashboard}
+            </button>
+          </div>
         </>
       ) : (
         <>
@@ -20698,6 +20721,12 @@ function InvoicePreview({
   const [scheduleFrequency,setScheduleFrequency]=useState<"weekly"|"monthly">("monthly");
   const startSchedule=useMutation({mutationFn:()=>api.createRecurringSchedule({invoiceId,frequency:scheduleFrequency,today:localToday()}),onSuccess:async()=>{await qc.invalidateQueries({queryKey:["recurring-schedules"]});}});
   const cancelSchedule=useMutation({mutationFn:(id:number)=>api.cancelRecurringSchedule({id}),onSuccess:async()=>{await qc.invalidateQueries({queryKey:["recurring-schedules"]});}});
+  // Online payment rows open Stripe (Danny 2026-12-05): the money sits
+  // in the company's Express account, so a tap on a card/ACH payment
+  // mints the same login link as the Take payments card and opens the
+  // Express dashboard (home — Login Links have no per-payment target).
+  const [stripeLinkError,setStripeLinkError]=useState("");
+  const stripeDashboard=useMutation({mutationFn:()=>api.getStripeDashboardLink({}),onSuccess:(result)=>{if(result.url){setStripeLinkError("");window.open(result.url,"_blank","noopener,noreferrer");}else{setStripeLinkError(lang==="es"?"No se pudo abrir Stripe ahora. Inténtalo de nuevo.":"Could not open Stripe right now. Try again.");}},onError:(error)=>setStripeLinkError(actionErrorMessage(error)||(lang==="es"?"No se pudo abrir Stripe ahora. Inténtalo de nuevo.":"Could not open Stripe right now. Try again."))});
   const invoiceSchedules=(schedulesQuery.data?.schedules??[]).filter((s)=>s.invoiceId===invoiceId&&s.active);
   if(!invoice)return <main className="page"><PageHeader lang={lang} title={t.invoices} onBack={onBack}/>{query.isError?<div className="empty-state"><p>{lang === "es" ? "Esta factura ya no existe." : "This invoice no longer exists."}</p><button className="secondary-button" type="button" onClick={onBack}>{t.back}</button></div>:<div className="loading-block"/>}</main>;
   const filename=`${safeName(invoice.clientName)}-invoice-${invoice.id}.pdf`;
@@ -20772,7 +20801,15 @@ function InvoicePreview({
     <DocumentLinkPanel lang={lang} kind="invoice" id={invoice.id} />
     <section className="payment-section" aria-label={t.partialPayments}>
       <h3 className="payment-section-title"><span className="doc-chip" aria-hidden="true"><GlyphCard /></span>{t.partialPayments}</h3>
-      {invoice.payments.filter((payment)=>payment.note!=="__paid_toggle__").map((payment)=><div className="payment-row" key={payment.id}><span><strong>{usd(money(payment.amount))}</strong><small>{formatDate(payment.paymentDate,lang)}{payment.method?` · ${payment.method}`:""}</small></span></div>)}
+      {invoice.payments.filter((payment)=>payment.note!=="__paid_toggle__").map((payment)=>payment.online?(
+        <button type="button" className="payment-row payment-row-button" key={payment.id} disabled={stripeDashboard.isPending} onClick={()=>{buzz(8);setStripeLinkError("");stripeDashboard.mutate();}} aria-label={lang==="es"?"Abrir este pago en Stripe":"Open this payment in Stripe"}>
+          <span><strong>{usd(money(payment.amount))}</strong><small>{formatDate(payment.paymentDate,lang)}{payment.method?` · ${payment.method}`:""}</small></span>
+          <span className="chevron" aria-hidden="true">›</span>
+        </button>
+      ):(
+        <div className="payment-row" key={payment.id}><span><strong>{usd(money(payment.amount))}</strong><small>{formatDate(payment.paymentDate,lang)}{payment.method?` · ${payment.method}`:""}</small></span></div>
+      ))}
+      {stripeLinkError && <p className="status error" role="alert">{stripeLinkError}</p>}
       <button className="secondary-button payment-record-button" onClick={openPaymentSheet}>{t.recordPayment}</button>
     </section>
     <DocumentAttachmentsRow lang={lang} docType="invoice" docId={invoice.id} onOpen={() => setScreen({ name: "invoiceAttachments", invoiceId: invoice.id })} />
