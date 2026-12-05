@@ -198,6 +198,12 @@ export const privileged = definePrivilegedContracts({
     capabilities: [],
     timeoutMs: 20_000,
   },
+  createConnectLoginLink: {
+    request: z.object({ accountId: z.string().min(1).max(200) }),
+    response: z.object({ configured: z.boolean(), url: z.string().nullable() }),
+    capabilities: [],
+    timeoutMs: 20_000,
+  },
   getConnectAccount: {
     request: z.object({ accountId: z.string().min(1).max(200) }),
     response: z.object({ configured: z.boolean(), chargesEnabled: z.boolean(), payoutsEnabled: z.boolean(), detailsSubmitted: z.boolean() }),

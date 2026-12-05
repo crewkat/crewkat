@@ -165,8 +165,11 @@ export const OFFICE_ACTIONS: ReadonlySet<string> = new Set([
   "listCampaigns", "getCampaign", "saveCampaign", "duplicateCampaign",
   "generateCampaignContent", "previewCampaignRecipients", "uploadCampaignImage",
   // Wave 2 Item 6: Pay Now setup state, status refresh, and the
-  // online-payment attempts list (Money visibility).
-  "getPaymentsSetup", "refreshConnectStatus", "listInvoicePaymentAttempts", "getProposalAnalytics",
+  // online-payment attempts list (Money visibility). The Stripe
+  // dashboard door (2026-12-05) sits with them: it only mints a login
+  // link for the company's OWN connected account, same tier as the
+  // setup reads it hangs off.
+  "getPaymentsSetup", "refreshConnectStatus", "listInvoicePaymentAttempts", "getProposalAnalytics", "getStripeDashboardLink",
   "getReputationInbox", "recordPostedReview",
   "getLeadCaptureInfo", "getLeadSourceReport",
   "getQuickBooksStatus", "runQuickBooksSync", "listQbSyncRecords",

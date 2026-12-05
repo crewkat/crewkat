@@ -698,6 +698,11 @@ fieldset { padding: 0; border: 0; }
 .payment-section-title { margin: 0 0 6px; font-size: 13px; font-weight: 850; letter-spacing: .03em; text-transform: uppercase; color: var(--dim); }
 .payment-section .payment-summary { margin: 0 0 12px; }
 .payment-section .payment-row { min-height: 0; padding: 8px 2px; }
+/* Online (Stripe) payment rows are buttons into the Express dashboard:
+   same row geometry as the plain rows, button chrome stripped, with
+   the shared chevron affordance the attachments row uses. */
+.payment-section button.payment-row { width: 100%; background: none; border: 0; border-bottom: 1px solid var(--border); border-radius: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.payment-section button.payment-row .chevron { margin-left: auto; flex: none; font-size: 20px; line-height: 1; color: var(--dim); }
 .payment-record-button { width: 100%; margin-top: 8px; min-height: 44px; }
 .payment-sheet .payment-summary { margin: 4px 0 14px; }
 .payment-history { margin: 0 0 14px; }

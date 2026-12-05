@@ -415,7 +415,7 @@ const connectHandlerFor = (contract: unknown) => (privilegedHandlers.entries as 
 // import their contracts via the "@space/privileged" alias (a different
 // module instance than this file's), so object identity never matches.
 const realConnectHandlers = new Map<string, (args: any) => Promise<any>>();
-for (const name of ["createConnectAccount", "createConnectAccountLink", "getConnectAccount", "createInvoiceCheckout"] as const) {
+for (const name of ["createConnectAccount", "createConnectAccountLink", "getConnectAccount", "createInvoiceCheckout", "createConnectLoginLink"] as const) {
   realConnectHandlers.set(name, connectHandlerFor(privileged[name]));
 }
 check("connect contracts carry dispatch names", [...realConnectHandlers.keys()].every((n) => (privileged as any)[n]?.name === n), JSON.stringify([...realConnectHandlers.keys()]));
@@ -651,6 +651,66 @@ const [wireAttempt] = await db.select().from(schema.invoicePaymentAttempts).wher
 check("the pending payment attempt records the created session",
   !!wireAttempt && wireAttempt.stripeSessionId === "cs_test_wire" && wireAttempt.status === "pending" && wireAttempt.amount === "100.00",
   JSON.stringify(wireAttempt ?? null));
+
+// --- 14. Stripe dashboard door (Danny 2026-12-05) ---------------------------
+// The connected account is an Express account: invisible in the
+// regular Stripe dashboard (Danny couldn't find Sean's $5,830 there),
+// reachable only through a single-use Login Link. getStripeDashboardLink
+// mints one through the REAL createConnectLoginLink handler (ctxStripe
+// dispatch) with fetch faked at the transport, and the invoice payload
+// flags online payments so the app can make exactly those payment rows
+// tappable into the same dashboard.
+const loginLinkRequests: Array<{ url: string; method: string; headers: Record<string, string> }> = [];
+let loginLinkMode: "ok" | "error" = "ok";
+const fetchBefore14 = globalThis.fetch;
+const connectKeyBefore14 = process.env.STRIPE_CONNECT_SECRET_KEY;
+process.env.STRIPE_CONNECT_SECRET_KEY = "sk_test_connect_fake";
+try {
+  globalThis.fetch = (async (url: unknown, init?: any) => {
+    const u = String(url);
+    if (u === "https://api.stripe.com/v1/accounts/acct_real_1/login_links") {
+      loginLinkRequests.push({ url: u, method: String(init?.method ?? "GET"), headers: (init?.headers ?? {}) as Record<string, string> });
+      if (loginLinkMode === "error") return { ok: false, status: 400, json: async () => ({ error: { message: "Login links are not available for this account.", code: "login_link_unavailable" } }) };
+      return { ok: true, status: 200, json: async () => ({ object: "login_link", created: 1765000000, url: "https://connect.stripe.com/express/acct_real_1/fake_login_token" }) };
+    }
+    throw new Error(`unexpected fetch ${u}`);
+  }) as typeof fetch;
+  const dash = await A.getStripeDashboardLink.handler(ctxStripe, {});
+  check("dashboard action returns the Express login link", dash.platformConfigured === true && dash.url === "https://connect.stripe.com/express/acct_real_1/fake_login_token", JSON.stringify(dash));
+  const loginReq = loginLinkRequests.at(-1)!;
+  check("login link posts exactly once to the v1 login_links endpoint", loginLinkRequests.length === 1 && loginReq.method === "POST", JSON.stringify(loginLinkRequests.map((r) => r.url)));
+  check("login link authenticates with the CONNECT key, account in the path (no Stripe-Account header)",
+    loginReq.headers.Authorization === "Bearer sk_test_connect_fake" && !("Stripe-Account" in loginReq.headers),
+    JSON.stringify(loginReq.headers));
+  loginLinkMode = "error";
+  await checkThrowsMessage("login-link failure carries Stripe's message + code",
+    () => A.getStripeDashboardLink.handler(ctxStripe, {}),
+    "open the dashboard: Login links are not available", "login_link_unavailable");
+  loginLinkMode = "ok";
+} finally {
+  globalThis.fetch = fetchBefore14;
+  if (connectKeyBefore14 === undefined) delete process.env.STRIPE_CONNECT_SECRET_KEY; else process.env.STRIPE_CONNECT_SECRET_KEY = connectKeyBefore14;
+}
+// Gates, mirroring onboarding: no connected account refuses before
+// Stripe is touched; a lapsed (non-Pro) company refuses even with an
+// account on file.
+await db.update(schema.settings).set({ stripeConnectAccountId: null }).where(eq(schema.settings.companyId, 1));
+await checkThrows("dashboard link refused with no connected account", () => A.getStripeDashboardLink.handler(ctxStripe, {}));
+await db.update(schema.settings).set({ stripeConnectAccountId: "acct_real_1" }).where(eq(schema.settings.companyId, 1));
+await db.update(schema.authUsers).set({ tier: "free", subscriptionStatus: "canceled" }).where(eq(schema.authUsers.id, 1));
+await checkThrows("dashboard link refused for a lapsed (non-Pro) company", () => A.getStripeDashboardLink.handler(ctxStripe, {}));
+await db.update(schema.authUsers).set({ tier: "premium", subscriptionStatus: "active" }).where(eq(schema.authUsers.id, 1));
+// Invoice payload flag: the webhook-recorded card payment (§5) is
+// online; the hand-recorded "Card" payment (§12) is not.
+const allInvoices = await A.listInvoices.handler(ctx, {});
+const inv1Shaped = allInvoices.invoices.find((i: any) => i.id === inv1!.id);
+check("webhook-recorded card payment is flagged online", inv1Shaped?.payments.length === 1 && inv1Shaped.payments[0].online === true, JSON.stringify(inv1Shaped?.payments));
+const invStripShaped = allInvoices.invoices.find((i: any) => i.id === invStrip!.id);
+check("manually recorded payment is NOT flagged online", invStripShaped?.payments.length === 1 && invStripShaped.payments[0].online === false, JSON.stringify(invStripShaped?.payments));
+const listParsed = A.listInvoices.response.safeParse(allInvoices);
+check("listInvoices payload survives response-schema serialization with the online flag",
+  listParsed.success && (listParsed.data as any).invoices.find((i: any) => i.id === inv1!.id)?.payments[0]?.online === true,
+  listParsed.success ? "" : JSON.stringify(listParsed.error.issues.slice(0, 3)));
 
 console.log(failures === 0 ? "\nALL WAVE 2 CHECKS PASSED" : `\n${failures} CHECK(S) FAILED`);
 process.exit(failures === 0 ? 0 : 1);

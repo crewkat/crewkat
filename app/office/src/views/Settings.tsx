@@ -417,6 +417,17 @@ function PaymentsSection({ canManage }: { canManage: boolean }) {
     onSuccess: () => void queryClient.invalidateQueries({ queryKey: ["payments-setup"] }),
     onError: (e) => setError(e instanceof Error ? e.message : "Could not refresh the status."),
   });
+  // Express dashboard door (Danny 2026-12-05): same login-link action
+  // as the phone app's Take payments card — the connected account is
+  // an Express account, invisible in the regular Stripe dashboard.
+  const dashboard = useMutation({
+    mutationFn: () => api.getStripeDashboardLink({}),
+    onSuccess: (result) => {
+      if (result.url) window.open(result.url, "_blank", "noopener,noreferrer");
+      else setError("Could not open Stripe right now. Try again.");
+    },
+    onError: (e) => setError(e instanceof Error ? e.message : "Could not open Stripe right now. Try again."),
+  });
   const setup = setupQuery.data;
   return (
     <section className="panel settings-panel">
@@ -460,6 +471,11 @@ function PaymentsSection({ canManage }: { canManage: boolean }) {
             {setup.status !== "not_connected" ? (
               <button type="button" className="btn" disabled={refresh.isPending} onClick={() => { setError(""); refresh.mutate(); }}>
                 {refresh.isPending ? "Refreshing…" : "Refresh status"}
+              </button>
+            ) : null}
+            {setup.status === "connected" && setup.chargesEnabled ? (
+              <button type="button" className="btn" disabled={dashboard.isPending} onClick={() => { setError(""); dashboard.mutate(); }}>
+                {dashboard.isPending ? "Opening Stripe dashboard…" : "Open Stripe dashboard"}
               </button>
             ) : null}
           </div>
