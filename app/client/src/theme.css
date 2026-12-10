@@ -558,7 +558,7 @@ fieldset { padding: 0; border: 0; }
 .quote-paper-for { display: grid; gap: 2px; }
 .quote-paper-for .meta-label { color: #5d6866; font-size: 8px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
 .quote-paper-for strong { font-size: 13px; }
-.quote-paper-for > span:last-child { color: #5d6866; font-size: 10px; }
+.quote-paper-for .paper-for-line { color: #5d6866; font-size: 10px; }
 .quote-paper-nums { display: grid; gap: 2px; text-align: right; font-size: 10px; align-content: start; }
 /* Legacy paper rows — still used by the public contract stub (non-financial documents). */
 .quote-paper-title-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 18px 0 2px; }
@@ -2376,6 +2376,7 @@ html[data-theme="dark"] .tool-status.pro { color: #ffd580 !important; background
 .client-addresses-field legend { margin:0 0 2px; color:var(--dim); font-size:13px; font-weight:800; }
 .client-address-row { display:grid; gap:6px; padding:9px; border:1px solid var(--border); border-radius:12px; background:var(--surface); }
 .client-address-inputs { display:grid; gap:6px; }
+.client-address-label-hint { color: var(--muted); font-size: .78rem; line-height: 1.35; }
 .client-address-inputs input { min-height:44px; padding:9px 12px; font-size:15px; }
 .client-address-actions { display:flex; align-items:center; gap:8px; }
 .client-address-primary { min-height:32px; padding:0 10px; border:1px solid var(--border); border-radius:999px; background:var(--bg); color:var(--dim); font-size:12.5px; font-weight:700; cursor:pointer; }
@@ -3542,9 +3543,24 @@ button { -webkit-tap-highlight-color: transparent; }
 .doc-line-summary { display: flex; align-items: center; gap: 10px; width: 100%; min-width: 0; max-width: 100%; overflow: hidden; background: transparent; border: 0; padding: 3px 2px 5px; cursor: pointer; color: var(--text); text-align: left; }
 .doc-line-summary:disabled { cursor: default; opacity: .7; }
 .doc-line-summary-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
-.doc-line-summary-text strong { font-size: .93rem; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.doc-line-summary-text small { color: var(--muted); font-size: .82rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* UX fix-all item 4 (2026-12-09): long item names and descriptions wrap
+   onto multiple lines instead of truncating with an ellipsis. */
+.doc-line-summary-text strong { font-size: .93rem; font-weight: 600; overflow-wrap: break-word; }
+.doc-line-summary-text small { color: var(--muted); font-size: .82rem; overflow-wrap: break-word; }
 .doc-line-open { color: var(--muted); font-size: 1.3rem; line-height: 1; flex: none; }
+/* UX fix-all items 3+5 (2026-12-09): name and price edit inline in the
+   line card; the summary row under them only carries the description. */
+.doc-line-inline { display: flex; gap: 8px; align-items: center; padding: 2px 2px 0; min-width: 0; }
+.doc-line-inline input { background: var(--bg, var(--surface)); border: 1px solid var(--border); border-radius: 9px; padding: 8px 10px; color: var(--text); font-size: .95rem; min-height: 40px; }
+.doc-line-inline .doc-line-name-input { flex: 1; min-width: 0; font-weight: 600; }
+.doc-line-inline .doc-line-price-input { width: 104px; flex: none; text-align: right; }
+.doc-line-summary-text .doc-line-desc-hint { color: var(--muted); }
+/* UX fix-all item 6 (2026-12-09): sticky bottom save bar in the document
+   editors/builders — Save stays reachable without scrolling back to the
+   floating header. */
+.doc-save-bar { position: sticky; bottom: 0; z-index: 6; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 14px calc(10px + env(safe-area-inset-bottom)); background: var(--surface); border-top: 1px solid var(--border); }
+.doc-save-bar .doc-save-total { font-weight: 700; white-space: nowrap; }
+.doc-save-bar .primary-button { flex: none; }
 /* Layout fix (2026-10-14): the sheet is a non-scrolling frame — pinned head
    and foot, one internal scroll body — so tall content (e.g. EST0016's
    multi-paragraph materials description) can never push the Optional row or

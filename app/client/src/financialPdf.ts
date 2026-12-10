@@ -244,12 +244,16 @@ export function parseRichRuns(text: string): RichRun[] {
 /** Item label runs for the document tables: the title (name) in bold,
  *  the description in regular weight (Danny 2026-11-09 — titles in
  *  estimates/documents are bold). ** markers inside either field still
- *  parse; in the name they simply stay bold. */
+ *  parse; in the name they simply stay bold.
+ *  UX fix-all item 1 (2026-12-09): when the saved description duplicates
+ *  the name (older saves copied it in), render the text once, not twice. */
 export function itemLabelRuns(item: { name?: string; description?: string }): RichRun[] {
+  const description = (item.description ?? "").trim();
+  const showDescription = description.length > 0 && description !== (item.name ?? "").trim();
   return [
     ...(item.name ? parseRichRuns(item.name).map((run) => ({ ...run, bold: true })) : []),
-    ...(item.name && item.description ? [{ text: " — ", bold: false }] : []),
-    ...parseRichRuns(item.description ?? ""),
+    ...(item.name && showDescription ? [{ text: " — ", bold: false }] : []),
+    ...(showDescription ? parseRichRuns(item.description ?? "") : []),
   ];
 }
 
@@ -591,12 +595,12 @@ export async function buildFinancialPdf(
   const clientPad = theme === "modern" ? 12 : 0;
   const clientX = margin + clientPad;
   const rightX = w - margin - clientPad;
-  const clientSub = [document.jobType, document.jobAddress, document.shippingAddress]
+  // UX fix-all item 2 (2026-12-09): job title, job address, and shipping
+  // address each get their own line(s) — the old single joined string was
+  // capped at 3 wrapped lines, which cut long street addresses off the PDF.
+  const clientLines = [document.jobType, document.jobAddress, document.shippingAddress]
     .filter((s) => s && s.trim())
-    .join("  ·  ");
-  const clientLines = clientSub
-    ? ((doc.splitTextToSize(clientSub, (w - margin * 2) * 0.58) as string[]).slice(0, 3))
-    : [];
+    .flatMap((s) => doc.splitTextToSize(s!.trim(), (w - margin * 2) * 0.58) as string[]);
   // Meta rows (right column): Number / Date / Due, label + value.
   // The due date lives in the header meta block (it used to print alone
   // under the totals). Estimates show their expiry date here.

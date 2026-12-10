@@ -689,6 +689,7 @@ const copy = {
     clientLink: "Client link",
     clientLinkIntro: "Share a secure link so your client can view this document on their phone. No account needed.",
     createClientLink: "Create client link",
+    createLinkNote: "Creating the link only generates it — nothing is sent to your client until you share it.",
     resendClientLink: "Resend link",
     copyClientLink: "Copy link",
     revokeClientLink: "Revoke link",
@@ -1040,6 +1041,7 @@ const copy = {
     clientLink: "Enlace del cliente",
     clientLinkIntro: "Comparte un enlace seguro para que tu cliente vea este documento en su teléfono. Sin cuenta.",
     createClientLink: "Crear enlace",
+    createLinkNote: "Crear el enlace solo lo genera — no se envía nada a tu cliente hasta que lo compartas.",
     resendClientLink: "Reenviar enlace",
     copyClientLink: "Copiar enlace",
     revokeClientLink: "Revocar enlace",
@@ -8717,9 +8719,12 @@ function JobFields({
           </div>
         </div>
       )}
+      {/* UX fix-all item 13 (2026-12-09): this free-text field becomes
+          the job's title everywhere (job header, documents), so it is
+          labeled "Job title", not "Job type". */}
       <label>
-        <span>{t.type} *</span>
-        <input value={form.jobType} onChange={(e) => setForm({ ...form, jobType: e.target.value })} aria-label={t.type} />
+        <span>{lang === "es" ? "Título del trabajo" : "Job title"} *</span>
+        <input value={form.jobType} onChange={(e) => setForm({ ...form, jobType: e.target.value })} aria-label={lang === "es" ? "Título del trabajo" : "Job title"} />
       </label>
       {onOpenDates ? <button className="job-plus-row" type="button" onClick={onOpenDates}>
         <span><b>＋</b><span><strong>{lang === "es" ? "Fecha y cita" : "Job date & appointment"}</strong><small>{[form.jobDate ? formatDate(form.jobDate, lang) : "", form.appointmentAt ? new Date(form.appointmentAt).toLocaleString(lang === "es" ? "es-US" : "en-US", { dateStyle: "medium", timeStyle: "short" }) : ""].filter(Boolean).join(" · ") || (lang === "es" ? "Agregar horario" : "Add schedule")}</small></span></span><BackIcon />
@@ -12100,7 +12105,11 @@ function JobDetail({
     { key: "job", label: lang === "es" ? "Trabajo" : "Job", state: flowState(0) },
     flowQuote
       ? { key: "estimate", label: capFirst(estTerms.singular), state: flowState(1), onTap: () => setScreen({ name: "quotePreview", quoteId: flowQuote.id }) }
-      : { key: "estimate", label: capFirst(estTerms.singular), state: flowState(1), onTap: () => setScreen({ name: "quoteNew", jobId }) },
+      // UX fix-all item 14 (2026-12-09): no create shortcut on the
+      // progress step — the Overview's Next-step card is the ONE
+      // "Create estimate" action (the step used to duplicate it).
+      // The step still opens the estimate once one exists.
+      : { key: "estimate", label: capFirst(estTerms.singular), state: flowState(1) },
     flowInvoice
       ? { key: "invoice", label: lang === "es" ? "Factura" : "Invoice", state: flowState(2), onTap: () => setScreen({ name: "invoicePreview", invoiceId: flowInvoice.id }) }
       : flowQuote
@@ -17815,7 +17824,15 @@ function QuoteBuilder({
       .filter((i) => i.description.trim() || (i.name ?? "").trim())
       // Headline lines keep an empty description (their text is the name)
       // — the name-fallback below must never duplicate it into one.
-      .map((i) => (i.isTitle ? { ...i, description: "", amount: i.amount || "0" } : { ...i, description: i.description.trim() || (i.name ?? "").trim() }));
+      // UX fix-all item 1 (2026-12-09): the old name-fallback copied the
+      // name into a blank description, so saved documents printed the
+      // same text twice ("Name — Name"). The name now stands on its own;
+      // a description identical to the name is dropped at save too.
+      .map((i) => {
+        if (i.isTitle) return { ...i, description: "", amount: i.amount || "0" };
+        const description = i.description.trim();
+        return { ...i, description: description === (i.name ?? "").trim() ? "" : description };
+      });
   // Danny 2026-10-18: a failed Save names AND marks the exact missing field
   // (red ring + scroll to it), mirroring the contract signer's flagMissing
   // (d6610a8) — no more lone "Complete the required fields." with no pointer
@@ -17916,7 +17933,9 @@ function QuoteBuilder({
       await api.saveQuoteTemplate({
         id: null,
         name: assemblyName.trim(),
-        lineItems: validLineItems().map((i) => ({ description: i.description, amount: i.amount })),
+        // Assemblies store description-only lines, so a name-only item
+        // keeps its text here (the quote itself saves it deduped).
+        lineItems: validLineItems().map((i) => ({ description: i.description || (i.name ?? ""), amount: i.amount })),
       });
       setAssemblyName("");
       setAssemblyNotice("");
@@ -18033,7 +18052,7 @@ function QuoteBuilder({
           title={estTerms.newDoc}
           onExit={exitAndSave}
           onPreview={() => setPreviewOpen(true)}
-          saveLabel={t.save}
+          saveLabel={t.saveDraft}
           saving={save.isPending}
         />
         <div className="floating-doc-body">
@@ -18107,7 +18126,16 @@ function QuoteBuilder({
           <div className="b06-line-list" ref={lineListRef}>
           {form.lineItems.map((item, i) => {
             const lineTotal = Math.max(0, money(item.amount) * (item.quantity ?? 1));
-            const summary = lineItemSummary(item, `${t.item} ${i + 1}`);
+            // UX fix-all items 3+5 (2026-12-09): the name and price edit
+            // inline in the card — the modal is only for the description
+            // and the advanced fields now. The "Item N" chip is a
+            // placeholder label: it disappears as soon as the item is
+            // named, and a fully blank row shows no $0.00 total, so a new
+            // estimate starts from one clean blank editable row.
+            const itemNamed = (item.name ?? "").trim().length > 0;
+            const isBlankLine = !itemNamed && item.description.trim() === "" && item.amount.trim() === "";
+            const summary = lineItemSummary(item, "");
+            const descFirstLine = itemNamed ? summary.preview : summary.title;
             return (
             <div className={`doc-line-card collapsed${item.isTitle ? " is-title" : ""}${missing === "items" && i === 0 ? " field-missing" : ""}${draggingIdx === i ? " b06-dragging" : ""}`} key={i} ref={i === 0 ? firstLineRef : undefined} data-b06-line onClick={(e) => { if (lineCardTapOpens(e.target)) setEditingItem(i); }}>
               <div className="doc-line-top">
@@ -18124,9 +18152,9 @@ function QuoteBuilder({
                 >
                   <Icon size={20}><path d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01" /></Icon>
                 </span>
-                {item.isTitle ? <span className="doc-line-title-chip">{lang === "es" ? "Título" : "Headline"}</span> : <span className="doc-line-index">{t.item} {i + 1}</span>}
+                {item.isTitle ? <span className="doc-line-title-chip">{lang === "es" ? "Título" : "Headline"}</span> : !itemNamed ? <span className="doc-line-index">{t.item} {i + 1}</span> : null}
                 {item.optional && <span className="doc-line-optional-chip">{lang === "es" ? "Opcional" : "Optional"}</span>}
-                {!item.isTitle && <span className="doc-line-total">{usd(lineTotal)}</span>}
+                {!item.isTitle && !isBlankLine && <span className="doc-line-total">{usd(lineTotal)}</span>}
                 {form.lineItems.length > 1 && (
                   <button
                     type="button"
@@ -18138,19 +18166,42 @@ function QuoteBuilder({
                   </button>
                 )}
               </div>
-              <button type="button" className="doc-line-summary" onClick={() => setEditingItem(i)} aria-label={`${lang === "es" ? "Editar" : "Edit"} ${t.item} ${i + 1}`}>
-                <span className="doc-line-summary-text"><strong>{summary.title}</strong>{summary.preview && <small>{summary.preview}</small>}</span>
-                <span className="doc-line-open" aria-hidden="true">›</span>
-              </button>
+              <div className="doc-line-inline">
+                <input
+                  className="doc-line-name-input"
+                  value={item.name ?? ""}
+                  placeholder={item.isTitle ? (lang === "es" ? "Materiales / Alcance…" : "Materials / Scope of work…") : (lang === "es" ? "Trabajo / Material" : "Work / Material")}
+                  aria-label={item.isTitle ? (lang === "es" ? "Título" : "Headline") : (lang === "es" ? "Nombre" : "Name")}
+                  onChange={(e) => updateLine(i, { name: e.target.value })}
+                />
+                {!item.isTitle && (
+                  <input
+                    className="doc-line-price-input"
+                    inputMode="decimal"
+                    value={item.amount}
+                    placeholder="$0.00"
+                    aria-label={lang === "es" ? "Precio" : "Price"}
+                    onChange={(e) => updateLine(i, { amount: e.target.value })}
+                  />
+                )}
+              </div>
+              {!item.isTitle && (
+                <button type="button" className="doc-line-summary" onClick={() => setEditingItem(i)} aria-label={`${lang === "es" ? "Editar descripción" : "Edit description"} ${t.item} ${i + 1}`}>
+                  <span className="doc-line-summary-text">{descFirstLine ? <small>{descFirstLine}</small> : <small className="doc-line-desc-hint">{lang === "es" ? "Añadir descripción…" : "Add description…"}</small>}</span>
+                  <span className="doc-line-open" aria-hidden="true">›</span>
+                </button>
+              )}
             </div>
             );
           })}
           </div>
+          {/* UX fix-all item 3 (2026-12-09): adding a row no longer forces
+              the edit modal open — the blank row edits inline; the modal
+              is one tap away on the description row when it's wanted. */}
           <button
             className="primary-button add-item-wide"
             type="button"
             onClick={() => {
-              setEditingItem(form.lineItems.length);
               setForm({
                 ...form,
                 lineItems: [...form.lineItems, { name: "", description: "", amount: "", quantity: 1 }],
@@ -18164,7 +18215,6 @@ function QuoteBuilder({
             className="secondary-button add-item-wide"
             type="button"
             onClick={() => {
-              setEditingItem(form.lineItems.length);
               setForm({
                 ...form,
                 lineItems: [...form.lineItems, { name: "", description: "", amount: "0", quantity: 1, isTitle: true }],
@@ -18288,8 +18338,15 @@ function QuoteBuilder({
           )}
         </div>
         {error && <p className="status error">{error}</p>}
-        {/* Build 1.2 (part A): Save lives in the floating header now — the
-            bottom sticky pill is gone. */}
+        </div>
+        {/* UX fix-all items 6+7 (2026-12-09): a sticky bottom save bar —
+            Save stays reachable without scrolling back to the header
+            (Build 1.2 removed the old bottom pill). The label says what
+            the button does: a new estimate is saved as a DRAFT — it is
+            only sent from the estimate page's Send flow. */}
+        <div className="doc-save-bar">
+          <span className="doc-save-total">{t.total}: {usd(totals.total)}</span>
+          <button type="submit" className="primary-button" disabled={save.isPending}>{save.isPending ? t.saving : t.saveDraft}</button>
         </div>
       </form>
       {clientSheetOpen && (
@@ -18433,13 +18490,17 @@ function QuoteBuilder({
 
 /** Document paper item label: the title (name) in bold, the description
  *  in regular weight (Danny 2026-11-09 — titles in estimates are bold;
- *  mirrors itemLabelRuns in the PDF generator). */
+ *  mirrors itemLabelRuns in the PDF generator).
+ *  UX fix-all item 1 (2026-12-09): a saved description that duplicates
+ *  the name renders once, not twice. */
 function PaperItemLabel({ item }: { item: { name?: string; description: string } }) {
+  const description = (item.description ?? "").trim();
+  const showDescription = description.length > 0 && description !== (item.name ?? "").trim();
   return (
     <span>
       {item.name ? <strong>{item.name}</strong> : null}
-      {item.name && item.description ? " — " : ""}
-      {item.description}
+      {item.name && showDescription ? " — " : ""}
+      {showDescription ? item.description : ""}
     </span>
   );
 }
@@ -18502,7 +18563,12 @@ function QuotePaper({
         <div className="quote-paper-for">
           <span className="meta-label">{labels.billTo}</span>
           <strong>{quote.clientName || "—"}</strong>
-          <span>{[quote.jobType, quote.jobAddress, quote.shippingAddress].filter((s) => s && s.trim()).join(" · ") || (lang === "es" ? "Dirección" : "Address")}</span>
+          {/* UX fix-all item 2 (2026-12-09): job title and each address
+              on their own line — the old single " · "-joined line
+              truncated the street address. */}
+          {[quote.jobType, quote.jobAddress, quote.shippingAddress].filter((s) => s && s.trim()).length > 0
+            ? [quote.jobType, quote.jobAddress, quote.shippingAddress].filter((s) => s && s.trim()).map((part, partIndex) => <span className="paper-for-line" key={partIndex}>{part}</span>)
+            : <span className="paper-for-line">{lang === "es" ? "Dirección" : "Address"}</span>}
         </div>
         <div className="quote-paper-nums">
           {quote.id ? <span><em>{labels.number}</em>{kind === "invoice" && quote.invoiceNumber ? quote.invoiceNumber : `${kind === "quote" ? "EST" : "INV"}${String(quote.id).padStart(4, "0")}`}</span> : null}
@@ -18833,7 +18899,10 @@ function FinancialEditor({ lang, kind, document, onCancel, onSaved, onDelete, se
   // line — the Name + Description fields from the new-invoice form were
   // missing. Keep an item when it has either, and fall back to the name when
   // the description is blank (same rule as the new-invoice form).
-  const editableItems = () => form.lineItems.filter((item)=>item.description.trim()||(item.name??"").trim()).map((item)=>({description:item.isTitle?"":(item.description.trim()||(item.name??"").trim()),amount:item.amount,name:item.name??"",quantity:item.quantity??1,discount:item.discount??"0",unit:item.unit??"none" as const,...(item.id?{id:item.id}:{}),...(item.optional?{optional:true}:{}),...(item.isTitle?{isTitle:true}:{})}));
+  // UX fix-all item 1 (2026-12-09): no name-into-description copy — it
+  // made saved documents print the same text twice. A description equal
+  // to the name is dropped; the name stands on its own.
+  const editableItems = () => form.lineItems.filter((item)=>item.description.trim()||(item.name??"").trim()).map((item)=>{const description=item.description.trim();return {description:item.isTitle?"":(description===(item.name??"").trim()?"":description),amount:item.amount,name:item.name??"",quantity:item.quantity??1,discount:item.discount??"0",unit:item.unit??"none" as const,...(item.id?{id:item.id}:{}),...(item.optional?{optional:true}:{}),...(item.isTitle?{isTitle:true}:{})};});
   const save = async () => { const items=editableItems(); if(!items.length)return;setSaving(true);try{const payload={id:document.id,lineItems:items,discountType:form.discountType,discountValue:showDiscount?form.discountValue:"0",taxType:form.taxType,taxValue:showTax?form.taxValue:"0",subtotal:usd(totals.subtotal),total:usd(kind==="invoice"?totals.total+(document.cardFeeCents??0)/100:totals.total),footnote:form.footnote,depositType:document.depositType??"none",depositValue:document.depositValue??"0"};if(kind==="invoice")await api.updateInvoiceDocument({...payload,issueDate:form.issueDate,dueDate:form.dueDate});else await api.updateQuoteDocument(payload);onSaved();}finally{setSaving(false);}};
   // Build 0.3 (item 3): small Preview PDF in the edit header, built live from
   // the current (unsaved) form values.
@@ -18897,7 +18966,15 @@ function FinancialEditor({ lang, kind, document, onCancel, onSaved, onDelete, se
       <section className="editor-section editor-items-section"><div className="section-title-row"><h2>{t.lineItems}</h2><button type="button" className="text-button" onClick={() => setReorder(!reorder)}>{reorder ? (lang === "es" ? "Listo" : "Done") : (lang === "es" ? "Reordenar" : "Reorder")}</button></div>{form.lineItems.map((item,index)=>{
         const qty = item.quantity ?? 1;
         const lineTotal = Math.max(0, money(item.amount) * qty - money(item.discount ?? "0"));
-        const summary = lineItemSummary(item, `${t.item} ${index + 1}`);
+        // UX fix-all items 3+5 (2026-12-09): name and price edit inline
+        // in the card (the modal keeps description/quantity/etc.); the
+        // "Item N" chip disappears once the item is named, and a fully
+        // blank row shows no $0.00 total.
+        const itemNamed = (item.name ?? "").trim().length > 0;
+        const isBlankLine = !itemNamed && item.description.trim() === "" && item.amount.trim() === "";
+        const summary = lineItemSummary(item, "");
+        const descFirstLine = itemNamed ? summary.preview : summary.title;
+        const patchLine = (patch: Partial<{ name: string; amount: string }>) => setForm({ ...form, lineItems: form.lineItems.map((x, xi) => (xi === index ? { ...x, ...patch } : x)) });
         return <article className={`doc-line-card collapsed${item.isTitle ? " is-title" : ""}`} key={index} onClick={(e) => { if (!reorder && lineCardTapOpens(e.target)) setEditingItem(index); }}>
           <div className="doc-line-top">
             {reorder ? (
@@ -18907,20 +18984,41 @@ function FinancialEditor({ lang, kind, document, onCancel, onSaved, onDelete, se
               </div>
             ) : item.isTitle ? (
               <span className="doc-line-title-chip">{lang === "es" ? "Título" : "Headline"}</span>
-            ) : (
+            ) : !itemNamed ? (
               <span className="doc-line-index">{t.item} {index+1}</span>
-            )}
+            ) : null}
             {item.optional && <span className="doc-line-optional-chip">{lang === "es" ? "Opcional" : "Optional"}</span>}
-            {!item.isTitle && <span className="doc-line-total">{usd(lineTotal)}</span>}
+            {!item.isTitle && !isBlankLine && <span className="doc-line-total">{usd(lineTotal)}</span>}
             {/* Build 3.0 (item 7): every line item gets an X to close/delete it. */}
             <button type="button" className="doc-line-remove" aria-label={`${lang === "es" ? "Eliminar partida" : "Remove item"} ${index+1}`} onClick={() => setForm({...form,lineItems:form.lineItems.filter((_,i)=>i!==index)})}>×</button>
           </div>
-          <button type="button" className="doc-line-summary" disabled={reorder} onClick={() => setEditingItem(index)}>
-            <span className="doc-line-summary-text"><strong>{summary.title}</strong>{summary.preview && <small>{summary.preview}</small>}</span>
-            <span className="doc-line-open" aria-hidden="true">›</span>
-          </button>
+          <div className="doc-line-inline">
+            <input
+              className="doc-line-name-input"
+              value={item.name ?? ""}
+              placeholder={item.isTitle ? (lang === "es" ? "Materiales / Alcance…" : "Materials / Scope of work…") : (lang === "es" ? "Trabajo / Material" : "Work / Material")}
+              aria-label={item.isTitle ? (lang === "es" ? "Título" : "Headline") : (lang === "es" ? "Nombre" : "Name")}
+              onChange={(e) => patchLine({ name: e.target.value })}
+            />
+            {!item.isTitle && (
+              <input
+                className="doc-line-price-input"
+                inputMode="decimal"
+                value={item.amount}
+                placeholder="$0.00"
+                aria-label={lang === "es" ? "Precio" : "Price"}
+                onChange={(e) => patchLine({ amount: e.target.value })}
+              />
+            )}
+          </div>
+          {!item.isTitle && (
+            <button type="button" className="doc-line-summary" disabled={reorder} onClick={() => setEditingItem(index)} aria-label={`${lang === "es" ? "Editar descripción" : "Edit description"} ${t.item} ${index + 1}`}>
+              <span className="doc-line-summary-text">{descFirstLine ? <small>{descFirstLine}</small> : <small className="doc-line-desc-hint">{lang === "es" ? "Añadir descripción…" : "Add description…"}</small>}</span>
+              <span className="doc-line-open" aria-hidden="true">›</span>
+            </button>
+          )}
         </article>;
-      })}<button className="add-item-row" type="button" onClick={()=>{setForm({...form,lineItems:[...form.lineItems,{description:"",amount:"",name:"",quantity:1}]});setEditingItem(form.lineItems.length);}}><PlusIcon />{lang === "es" ? "Agregar artículo" : "Add item"}</button><button className="add-item-row" type="button" onClick={()=>{setForm({...form,lineItems:[...form.lineItems,{description:"",amount:"0",name:"",quantity:1,isTitle:true}]});setEditingItem(form.lineItems.length);}}>{lang === "es" ? "Agregar título" : "Add headline"}</button></section>
+      })}<button className="add-item-row" type="button" onClick={()=>{setForm({...form,lineItems:[...form.lineItems,{description:"",amount:"",name:"",quantity:1}]});}}><PlusIcon />{lang === "es" ? "Agregar artículo" : "Add item"}</button><button className="add-item-row" type="button" onClick={()=>{setForm({...form,lineItems:[...form.lineItems,{description:"",amount:"0",name:"",quantity:1,isTitle:true}]});}}>{lang === "es" ? "Agregar título" : "Add headline"}</button></section>
       {editingItem !== null && form.lineItems[editingItem] && (
         <LineItemEditSheet
           lang={lang}
@@ -18938,6 +19036,12 @@ function FinancialEditor({ lang, kind, document, onCancel, onSaved, onDelete, se
       {kind === "invoice" && <section className="editor-section"><div className="section-title-row"><h2>{t.partialPayments}</h2><button type="button" onClick={()=>setPaymentOpen(!paymentOpen)}>+ {lang === "es" ? "Agregar pago" : "Add payment"}</button></div><div className="balance-row"><span>{t.balanceRemaining}</span><strong>{usd(Math.max(0, totals.total + (document.cardFeeCents ?? 0) / 100 - Number(document.paidToDate ?? "0")))}</strong></div><InvoicePayLinkNote lang={lang} balance={Math.max(0, totals.total + (document.cardFeeCents ?? 0) / 100 - Number(document.paidToDate ?? "0"))} status={document.status ?? ""} /><label className="switch-row"><span>{lang === "es" ? "Marcar como pagada" : "Mark as paid"}</span><Switch checked={document.status === "paid"} onChange={async(v)=>{await api.toggleInvoicePaid({id:document.id,paid:v,today:localToday()});onSaved();}}/></label>{paymentOpen&&<div className="compact-form"><label><span>{t.amount}</span><input inputMode="decimal" value={amount} onChange={(e)=>setAmount(e.target.value)}/></label><label><span>{t.method}</span><input value={method} onChange={(e)=>setMethod(e.target.value)}/></label><label><span>{t.notes}</span><input value={note} onChange={(e)=>setNote(e.target.value)}/></label><button type="button" className="secondary-button" onClick={async()=>{if(money(amount)<=0)return;await api.addPayment({invoiceId:document.id,amount,paymentDate:localToday(),method,note});celebrate(lang==="es"?"Pago registrado":"Payment recorded");setAmount("");setMethod("");setNote("");setPaymentOpen(false);onSaved();}}>{t.recordPayment}</button></div>}</section>}
       <section className="editor-section"><label><span>{t.notes}</span><textarea rows={3} value={form.footnote} onChange={(e)=>setForm({...form,footnote:e.target.value})}/></label><small className="muted-note">{lang === "es" ? "Tu nota predeterminada, incluida la tarifa de procesamiento de tarjeta del 3%, está disponible desde Configuración." : "Your saved default note, including the 3% card processing fee, stays available from Settings."}</small></section>
       {!confirmDelete?<button className="editor-delete-quiet" type="button" onClick={()=>setConfirmDelete(true)}><TrashIcon />{kind === "invoice" ? (lang === "es" ? "Eliminar factura" : "Delete invoice") : (lang === "es" ? "Eliminar estimado" : "Delete estimate")}</button>:<div className="delete-confirm"><strong>{lang === "es" ? "¿Eliminar permanentemente?" : "Delete permanently?"}</strong><button className="danger-button" onClick={onDelete}>{lang === "es" ? "Sí, eliminar" : "Yes, delete"}</button><button onClick={()=>setConfirmDelete(false)}>{lang === "es" ? "Cancelar" : "Cancel"}</button></div>}
+    </div>
+    {/* UX fix-all item 6 (2026-12-09): sticky bottom save bar — Save
+        stays reachable without scrolling back to the floating header. */}
+    <div className="doc-save-bar">
+      <span className="doc-save-total">{t.total}: {usd(kind === "invoice" ? totals.total + (document.cardFeeCents ?? 0) / 100 : totals.total)}</span>
+      <button type="button" className="primary-button" disabled={saving} onClick={() => void save()}>{saving ? t.saving : t.save}</button>
     </div>
     {kind === "invoice" && datesSheetOpen && <div className={`client-sheet-backdrop${datesSheetClosing ? " closing" : ""}`} role="presentation" onClick={(e) => { if (e.target === e.currentTarget) closeDatesSheet(); }}><section className="client-sheet invoice-option-sheet" role="dialog" aria-modal="true" aria-label={lang === "es" ? "Detalles de la factura" : "Invoice Details"}><div className="sheet-handle"/><header><h2>{lang === "es" ? "Detalles de la factura" : "Invoice Details"}</h2><button type="button" className="sheet-save-btn" onClick={closeDatesSheet}>{t.done}</button></header><div className="compact-form"><label><span>{t.issueDate}</span><input type="date" value={form.issueDate} onChange={(e) => setForm({ ...form, issueDate: e.target.value })}/></label><label><span>{t.dueDate}</span><input type="date" value={form.dueDate} onChange={(e) => setForm({ ...form, dueDate: e.target.value })}/></label></div></section></div>}
     {editorPreviewSheet.render && editorPreviewSheet.value && <div className={`sheet-backdrop editor-preview-overlay${editorPreviewSheet.closing ? " closing" : ""}`} role="presentation" onClick={(e)=>{if(e.target===e.currentTarget)closeEditorPreview();}}><section className="more-sheet editor-preview-sheet" role="dialog" aria-modal="true" aria-label={lang === "es" ? "Vista previa del documento" : "Document preview"}><div className="sheet-handle"/><header className="sheet-header-row"><button type="button" className="text-button" onClick={()=>closeEditorPreview()}>{t.close}</button><h2>{lang === "es" ? "Vista previa" : "Preview"}</h2><span className="editor-header-actions"><button type="button" className="sheet-save-btn" onClick={() => setSendSheetOpen(true)}>{lang === "es" ? "Enviar" : "Send"}</button></span></header>{editorPreviewSheet.value ? <div className="editor-preview-paper"><PdfFrame blob={editorPreviewSheet.value} title={lang === "es" ? "Vista previa del documento" : "Document preview"} lang={lang} zoomable /></div> : <div className="loading-block"/>}</section>{sendSheetOpen && editorPreview && <PreviewSendSheet lang={lang} kind={kind} document={document} pdfBlob={editorPreview} onClose={() => setSendSheetOpen(false)} onSent={() => { setSendSheetOpen(false); closeEditorPreview(); }} />}</div>}
@@ -19074,7 +19178,9 @@ type LineItemDraft = { name: string; description: string; amount: string; quanti
 function lineCardTapOpens(target: EventTarget | null): boolean {
   const el = target as HTMLElement | null;
   if (!el || typeof el.closest !== "function") return true;
-  return !el.closest(".b06-grip, .b06-line-remove, .doc-line-remove, .reorder-buttons");
+  // UX fix-all item 3 (2026-12-09): taps on the inline name/price inputs
+  // edit in place — they must not fall through to the card's modal opener.
+  return !el.closest(".b06-grip, .b06-line-remove, .doc-line-remove, .reorder-buttons, .doc-line-inline");
 }
 
 function lineItemSummary(item: { name?: string; description: string }, fallback: string): { title: string; preview: string } {
@@ -19629,7 +19735,14 @@ function QuoteOptionsSummary({ lang, quote }: {
   const acceptedKeys = new Set(accepted?.items.map((item) => item.key) ?? []);
   const selectedKeys = new Set(quote.optionSelection.selectedKeys);
   const lineTotal = (item: { amount: string; quantity?: number; discount?: string }) => Math.max(0, money(item.amount) * (item.quantity ?? 1) - money(item.discount ?? "0"));
-  const labelOf = (item: { name?: string; description: string }) => [item.name, item.description].filter(Boolean).join(" — ") || item.description;
+  const labelOf = (item: { name?: string; description: string }) => {
+    // UX fix-all item 1: never print the same text twice when the saved
+    // description duplicates the name.
+    const name = (item.name ?? "").trim();
+    const description = (item.description ?? "").trim();
+    if (name && description && description !== name) return `${item.name} — ${item.description}`;
+    return item.name || item.description;
+  };
   const selectedTotal = optionals.filter((item) => item.id && selectedKeys.has(item.id)).reduce((sum, item) => sum + lineTotal(item), 0);
   return (
     <section className="quote-options-summary">
@@ -19708,6 +19821,11 @@ function QuotePreview({
   // Build 0.4 (item 3): Send opens the send-options sheet.
   const [sendSheetOpen, setSendSheetOpen] = useState(false);
   useEscapeToClose(sendSheetOpen, () => setSendSheetOpen(false));
+  // UX fix-all item 8 (2026-12-09): Send sits right beside Edit in the
+  // action bar — a slip could fire the send flow on a draft. Tapping
+  // Send now asks for confirmation first.
+  const [confirmSendOpen, setConfirmSendOpen] = useState(false);
+  useEscapeToClose(confirmSendOpen, () => setConfirmSendOpen(false));
   const attachmentsQuery = useQuery({ queryKey: ["document-attachments", "quote", quoteId], queryFn: () => api.listDocumentAttachments({ docType: "quote", docId: quoteId }) });
   // Build 0.6: the preview PDF includes appended attachment pages.
   useEffect(() => { if (!quote) return; let cancelled = false; void (async () => { const base = await buildQuotePdf(quote, settings, lang, { discount: t.discount, tax: t.tax, paymentInstructions: t.paymentInstructions }); const final = await appendAttachmentsToBlob(base, attachmentsQuery.data, lang); if (!cancelled) setBlob(final); })(); return () => { cancelled = true; }; }, [quote, settings, lang, attachmentsQuery.data]);
@@ -19786,11 +19904,26 @@ function QuotePreview({
     <details className="action-details version-details"><summary><span className="doc-chip" aria-hidden="true"><GlyphClock /></span><span>{lang==="es"?"Historial de versiones":"Version history"}</span></summary>{versions.data?.versions.map((version)=><div className="version-compact" key={version.id}><span>v{version.versionNumber}</span><small>{version.accepted?(lang==="es"?"Aceptada":"Accepted"):version.sentAt?(lang==="es"?"Enviada":"Sent"):(lang==="es"?"Borrador":"Draft")}</small><strong>{usd(money(version.total))}</strong></div>)}</details>
     {/* Phase 1: per-document activity timeline. */}
     <DocumentTimeline lang={lang} kind="quote" id={quote.id} />
-    <div className="document-action-bar four" role="toolbar" aria-label={lang==="es"?"Acciones de estimado":"Estimate actions"}><button onClick={()=>setEditing(true)}><span className="doc-action-chip" aria-hidden="true"><GlyphPencil /></span><span>{lang==="es"?"Editar":"Edit"}</span></button><button className="doc-action-send" onClick={()=>{buzz(8);setSendSheetOpen(true);}}><span className="doc-action-chip" aria-hidden="true"><ShareIcon/></span><span>{lang==="es"?"Enviar":"Send"}</span></button><button onClick={toggleAccepted}><span className="doc-action-chip" aria-hidden="true"><CheckIcon/></span><span>{acceptedNow?(lang==="es"?"Reabrir":"Reopen"):(lang==="es"?"Aceptar":"Accept")}</span></button><button onClick={()=>setMoreOpen(true)}><span className="doc-action-chip" aria-hidden="true"><Icon><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></Icon></span><span>{lang==="es"?"Más":"More"}</span></button></div>
+    <div className="document-action-bar four" role="toolbar" aria-label={lang==="es"?"Acciones de estimado":"Estimate actions"}><button onClick={()=>setEditing(true)}><span className="doc-action-chip" aria-hidden="true"><GlyphPencil /></span><span>{lang==="es"?"Editar":"Edit"}</span></button><button className="doc-action-send" onClick={()=>{buzz(8);setConfirmSendOpen(true);}}><span className="doc-action-chip" aria-hidden="true"><ShareIcon/></span><span>{lang==="es"?"Enviar":"Send"}</span></button><button onClick={toggleAccepted}><span className="doc-action-chip" aria-hidden="true"><CheckIcon/></span><span>{acceptedNow?(lang==="es"?"Reabrir":"Reopen"):(lang==="es"?"Aceptar":"Accept")}</span></button><button onClick={()=>setMoreOpen(true)}><span className="doc-action-chip" aria-hidden="true"><Icon><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></Icon></span><span>{lang==="es"?"Más":"More"}</span></button></div>
     {fullScreen&&<div className="document-overlay fullscreen-preview" role="dialog" aria-modal="true"><header className="document-overlay-head"><button onClick={()=>setFullScreen(false)}><BackIcon/>{t.close}</button><strong>{APP_INFO.name} · {lang==="es"?"Vista previa":"Preview"}</strong><span/></header><div className="fullscreen-paper"><PdfFrame blob={blob} title={`${APP_INFO.name} · ${lang==="es"?"Vista previa":"Preview"}`} lang={lang} zoomable /></div></div>}
     {editing&&<FinancialEditor lang={lang} kind="quote" document={quote} settings={settings} onCancel={()=>setEditing(false)} onSaved={async()=>{await refresh();setEditing(false);}} onDelete={()=>remove.mutate()}/>} 
     {designOpen&&<DocumentDesignOverlay lang={lang} kind="quote" document={quote} settings={settings} onClose={()=>setDesignOpen(false)} onConfirm={async(design,saveDefault)=>{await api.updateQuoteDesign({id:quote.id,...design});if(saveDefault)await api.saveDocumentDesignDefault(design);await refresh();await qc.invalidateQueries({queryKey:["settings"]});setDesignOpen(false);}}/>}
     {signatureOpen&&<SignatureDialog lang={lang} kind="quote" id={quote.id} onClose={()=>setSignatureOpen(false)} onSaved={async()=>{await qc.invalidateQueries({queryKey:["financial-signature","quote",quoteId]});setSignatureOpen(false);}}/>}
+    {confirmSendOpen && (
+      <FloatPopup lang={lang} title={lang === "es" ? `¿Enviar este ${estTerms.singular}?` : `Send this ${estTerms.singular}?`} onClose={() => setConfirmSendOpen(false)}>
+        {(close) => (
+          <>
+            <p>{lang === "es"
+              ? `Vas a enviar ${estTerms.singular} #${quote.id} por ${usd(money(quote.total))} a ${quote.clientName}. Elige cómo enviarlo en el siguiente paso.`
+              : `You're about to send ${estTerms.singular} #${quote.id} for ${usd(money(quote.total))} to ${quote.clientName}. You'll choose how to send it in the next step.`}</p>
+            <div className="dual-actions">
+              <button type="button" className="secondary-button" onClick={close}>{lang === "es" ? "Cancelar" : "Cancel"}</button>
+              <button type="button" className="primary-button" onClick={() => { close(); setSendSheetOpen(true); }}>{lang === "es" ? "Enviar" : "Send"}</button>
+            </div>
+          </>
+        )}
+      </FloatPopup>
+    )}
     {sendSheetOpen&&<SendSheet lang={lang} kind="quote" id={quote.id} docLabel={capFirst(estTerms.singular)} docNumber={`#${quote.id}`} clientName={quote.clientName} clientEmail={quote.clientEmail} companyName={settings?.companyName ?? ""} blob={blob} filename={filename} title={capFirst(estTerms.singular)} markSent={async()=>{if(!quote.sentAt)await api.sendQuoteVersion({id:quote.id});await refresh();}} onClose={()=>setSendSheetOpen(false)}/>}
     {moreOpenSheet.render && <div className={`sheet-backdrop${moreOpenSheet.closing ? " closing" : ""}`} role="presentation" onClick={(e)=>{if(e.target===e.currentTarget)setMoreOpen(false);}}><section className="more-sheet" role="dialog" aria-modal="true" aria-label={lang==="es"?"Más acciones":"More actions"}><div className="sheet-handle"/><h2>{lang==="es"?`Opciones de ${estTerms.singular}`:`${capFirst(estTerms.singular)} options`}</h2>{settings?.onlineSignatureEnabled !== false && <button onClick={()=>{setMoreOpen(false);setSignatureOpen(true);}}><Icon><path d="M4 18c5-7 8 3 16-8M5 21h14"/></Icon><span>{signature.data?.signature?(lang==="es"?"Actualizar firma":"Update client signature"):(lang==="es"?"Obtener firma del cliente":"Collect client signature")}</span></button>}{quote.convertedToInvoiceId?<button onClick={()=>onOpenInvoice(quote.convertedToInvoiceId as number)}><FileIcon/><span>{lang==="es"?"Ver factura creada":"View created invoice"}</span></button>:!confirmConvert?<button onClick={()=>setConfirmConvert(true)}><FileIcon/><span>{lang==="es"?`Convertir ${estTerms.singular} en factura`:`Convert ${estTerms.singular} to invoice`}</span></button>:<div className="sheet-delete-confirm"><strong>{lang==="es"?`¿Crear factura por ${usd(money(quote.total))} para ${quote.clientName}?`:`Create a ${usd(money(quote.total))} invoice for ${quote.clientName}?`}</strong><button className="primary-button" disabled={convert.isPending} onClick={()=>{setConfirmConvert(false);convert.mutate();}}>{lang==="es"?"Sí, crear factura":"Yes, create invoice"}</button><button onClick={()=>setConfirmConvert(false)}>{lang==="es"?"Cancelar":"Cancel"}</button></div>}<button disabled={!blob} onClick={()=>blob&&nativeShare(blob,filename,capFirst(estTerms.singular))}><ShareIcon/><span>{lang==="es"?"Compartir PDF":"Share PDF"}</span></button><button disabled={!blob} onClick={()=>blob&&downloadPdfAsImage(blob,filename)}><CameraIcon/><span>{lang==="es"?"Descargar como imagen":"Download as image"}</span></button><button className="duplicate-action" disabled={duplicate.isPending} onClick={()=>duplicate.mutate()}><Icon><path d="M8 8h11v11H8zM5 16H3V3h13v2"/></Icon><span>{lang==="es"?`Duplicar ${estTerms.singular}`:`Duplicate ${estTerms.singular}`}</span></button>{duplicateError&&<p className="status error">{duplicateError}</p>}{!confirmDelete?<button className="danger-row" onClick={()=>setConfirmDelete(true)}><TrashIcon/><span>{lang==="es"?`Eliminar ${estTerms.singular}`:`Delete ${estTerms.singular}`}</span></button>:<div className="sheet-delete-confirm"><strong>{lang==="es"?"¿Eliminar permanentemente?":"Delete permanently?"}</strong><button className="danger-button" onClick={()=>remove.mutate()}>{lang==="es"?"Sí, eliminar":"Yes, delete"}</button><button onClick={()=>setConfirmDelete(false)}>{lang==="es"?"Cancelar":"Cancel"}</button></div>}</section></div>}
   </main>;
@@ -20314,7 +20447,10 @@ function InvoiceBuilder({
   const docDismiss = useAnimatedDismiss(docOpen);
   const formRef = useRef<HTMLFormElement | null>(null);
   const closeAfterSave = (fn: () => void) => { setDocOpen(false); window.setTimeout(fn, 180); };
-  const validItems = form.lineItems.filter((item) => item.name.trim() || item.description.trim()).map((item) => (item.isTitle ? { ...item, description: "", amount: item.amount || "0" } : { ...item, description: item.description.trim() || item.name.trim() }));
+  // UX fix-all item 1 (2026-12-09): no name-into-description copy (it
+  // printed the same text twice on the document); a description equal
+  // to the name is dropped at save.
+  const validItems = form.lineItems.filter((item) => item.name.trim() || item.description.trim()).map((item) => { if (item.isTitle) return { ...item, description: "", amount: item.amount || "0" }; const description = item.description.trim(); return { ...item, description: description === item.name.trim() ? "" : description }; });
   // Danny 2026-10-18: a failed Save names AND marks the exact missing field
   // (red ring + scroll to it), mirroring the contract signer's flagMissing
   // (d6610a8) and the estimate builder above — no more lone "Complete the
@@ -20419,18 +20555,26 @@ function InvoiceBuilder({
           rows extend side to side for more usable space. */}
       <div className="form-section invoice-items-section doc-items-flat"><p className="doc-items-legend">{t.lineItems}</p>
         <div className="b06-line-list" ref={lineListRef}>
-        {form.lineItems.map((item, index) => { const lineTotal = Math.max(0, money(item.amount) * item.quantity - money(item.discount)); const summary = lineItemSummary(item, `${lang === "es" ? "Partida" : "Item"} ${index + 1}`); return <article className={`invoice-line-card doc-line-card collapsed${item.isTitle ? " is-title" : ""}${missing === "items" && index === 0 ? " field-missing" : ""}${draggingIdx === index ? " b06-dragging" : ""}`} key={index} ref={index === 0 ? firstLineRef : undefined} data-b06-line onClick={(e) => { if (lineCardTapOpens(e.target)) setEditingItem(index); }}>
-          {/* Build 1.2 (part A): big line-item fields — full-width name on its
-              own row, a large description area, Price | Quantity side-by-side. */}
-          <div className="doc-line-top"><span className="b06-grip" role="button" tabIndex={0} aria-label={lang === "es" ? `Arrastrar para reordenar la partida ${index + 1}` : `Drag to reorder item ${index + 1}`} onPointerDown={(e) => onGripPointerDown(e, index)} onPointerMove={onGripPointerMove} onPointerUp={endGripDrag} onPointerCancel={endGripDrag} onKeyDown={(e) => onGripKeyDown(e, index)}><Icon size={20}><path d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01" /></Icon></span>{item.isTitle ? <span className="doc-line-title-chip">{lang === "es" ? "Título" : "Headline"}</span> : <span className="doc-line-index">{lang === "es" ? `Partida ${index + 1}` : `Item ${index + 1}`}</span>}{!item.isTitle && <span className="doc-line-total">{usd(lineTotal)}</span>}{form.lineItems.length > 1 && <button type="button" className="doc-line-remove" aria-label={lang === "es" ? "Eliminar partida" : "Remove item"} onClick={() => setForm({ ...form, lineItems: form.lineItems.filter((_, i) => i !== index) })}>×</button>}</div>
-          <button type="button" className="doc-line-summary" onClick={() => setEditingItem(index)}>
-            <span className="doc-line-summary-text"><strong>{summary.title}</strong>{summary.preview && <small>{summary.preview}</small>}</span>
-            <span className="doc-line-open" aria-hidden="true">›</span>
-          </button>
+        {form.lineItems.map((item, index) => { const lineTotal = Math.max(0, money(item.amount) * item.quantity - money(item.discount)); const itemNamed = (item.name ?? "").trim().length > 0; const isBlankLine = !itemNamed && item.description.trim() === "" && item.amount.trim() === ""; const summary = lineItemSummary(item, ""); const descFirstLine = itemNamed ? summary.preview : summary.title; const patchLine = (patch: Partial<{ name: string; amount: string }>) => setForm({ ...form, lineItems: form.lineItems.map((x, xi) => (xi === index ? { ...x, ...patch } : x)) }); return <article className={`invoice-line-card doc-line-card collapsed${item.isTitle ? " is-title" : ""}${missing === "items" && index === 0 ? " field-missing" : ""}${draggingIdx === index ? " b06-dragging" : ""}`} key={index} ref={index === 0 ? firstLineRef : undefined} data-b06-line onClick={(e) => { if (lineCardTapOpens(e.target)) setEditingItem(index); }}>
+          {/* UX fix-all items 3+5 (2026-12-09): name and price edit inline
+              in the card; the modal keeps the description and advanced
+              fields. The "Item N" chip disappears once the item is named,
+              and a fully blank row shows no $0.00 total. */}
+          <div className="doc-line-top"><span className="b06-grip" role="button" tabIndex={0} aria-label={lang === "es" ? `Arrastrar para reordenar la partida ${index + 1}` : `Drag to reorder item ${index + 1}`} onPointerDown={(e) => onGripPointerDown(e, index)} onPointerMove={onGripPointerMove} onPointerUp={endGripDrag} onPointerCancel={endGripDrag} onKeyDown={(e) => onGripKeyDown(e, index)}><Icon size={20}><path d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01" /></Icon></span>{item.isTitle ? <span className="doc-line-title-chip">{lang === "es" ? "Título" : "Headline"}</span> : !itemNamed ? <span className="doc-line-index">{lang === "es" ? `Partida ${index + 1}` : `Item ${index + 1}`}</span> : null}{!item.isTitle && !isBlankLine && <span className="doc-line-total">{usd(lineTotal)}</span>}{form.lineItems.length > 1 && <button type="button" className="doc-line-remove" aria-label={lang === "es" ? "Eliminar partida" : "Remove item"} onClick={() => setForm({ ...form, lineItems: form.lineItems.filter((_, i) => i !== index) })}>×</button>}</div>
+          <div className="doc-line-inline">
+            <input className="doc-line-name-input" value={item.name ?? ""} placeholder={item.isTitle ? (lang === "es" ? "Materiales / Alcance…" : "Materials / Scope of work…") : (lang === "es" ? "Trabajo / Material" : "Work / Material")} aria-label={item.isTitle ? (lang === "es" ? "Título" : "Headline") : (lang === "es" ? "Nombre" : "Name")} onChange={(e) => patchLine({ name: e.target.value })} />
+            {!item.isTitle && <input className="doc-line-price-input" inputMode="decimal" value={item.amount} placeholder="$0.00" aria-label={lang === "es" ? "Precio" : "Price"} onChange={(e) => patchLine({ amount: e.target.value })} />}
+          </div>
+          {!item.isTitle && (
+            <button type="button" className="doc-line-summary" onClick={() => setEditingItem(index)} aria-label={`${lang === "es" ? "Editar descripción" : "Edit description"} ${index + 1}`}>
+              <span className="doc-line-summary-text">{descFirstLine ? <small>{descFirstLine}</small> : <small className="doc-line-desc-hint">{lang === "es" ? "Añadir descripción…" : "Add description…"}</small>}</span>
+              <span className="doc-line-open" aria-hidden="true">›</span>
+            </button>
+          )}
         </article>})}
         </div>
-        <button className="secondary-button" type="button" onClick={() => { setEditingItem(form.lineItems.length); setForm({ ...form, lineItems: [...form.lineItems, { name: "", description: "", amount: "", quantity: 1, discount: "0", unit: "none" }] }); }}><PlusIcon />{t.addLine}</button>
-        <button className="secondary-button" type="button" onClick={() => { setEditingItem(form.lineItems.length); setForm({ ...form, lineItems: [...form.lineItems, { name: "", description: "", amount: "0", quantity: 1, discount: "0", unit: "none", isTitle: true }] }); }}>{lang === "es" ? "Agregar título" : "Add headline"}</button>
+        <button className="secondary-button" type="button" onClick={() => { setForm({ ...form, lineItems: [...form.lineItems, { name: "", description: "", amount: "", quantity: 1, discount: "0", unit: "none" }] }); }}><PlusIcon />{t.addLine}</button>
+        <button className="secondary-button" type="button" onClick={() => { setForm({ ...form, lineItems: [...form.lineItems, { name: "", description: "", amount: "0", quantity: 1, discount: "0", unit: "none", isTitle: true }] }); }}>{lang === "es" ? "Agregar título" : "Add headline"}</button>
       </div>
       {editingItem !== null && form.lineItems[editingItem] && (
         <LineItemEditSheet
@@ -20456,8 +20600,12 @@ function InvoiceBuilder({
       </div></details>
       <label><span>{t.footnote}</span><textarea rows={3} value={form.footnote} onChange={(e) => setForm({ ...form, footnote: e.target.value })}/></label>
       {error && <p className="status error">{error}</p>}
-      {/* Build 1.2 (part A): Save lives in the floating header now — the
-          bottom sticky pill is gone. */}
+      </div>
+      {/* UX fix-all item 6 (2026-12-09): sticky bottom save bar — Save
+          stays reachable without scrolling back to the floating header. */}
+      <div className="doc-save-bar">
+        <span className="doc-save-total">{t.total}: {usd(totals.total)}</span>
+        <button type="submit" className="primary-button" disabled={save.isPending}>{save.isPending ? t.saving : t.save}</button>
       </div>
     </form>
     {clientSheetOpen && (
@@ -21018,15 +21166,9 @@ function ClientForm({
         <legend>{lang === "es" ? "Direcciones guardadas" : "Saved addresses"}</legend>
         {addressRows.map((entry, index) => (
           <div className="client-address-row" key={index}>
+            {/* UX fix-all item 12 (2026-12-09): the address comes first;
+                the optional label sits under it and says what it's for. */}
             <div className="client-address-inputs">
-              <input
-                className="ck-input client-address-label"
-                value={entry.label}
-                maxLength={60}
-                placeholder={lang === "es" ? "Etiqueta (ej. Casa)" : "Label (e.g. Home)"}
-                aria-label={lang === "es" ? "Etiqueta de la dirección" : "Address label"}
-                onChange={(e) => patchAddress(index, { label: e.target.value })}
-              />
               <input
                 className="ck-input client-address-text"
                 value={entry.address}
@@ -21034,6 +21176,15 @@ function ClientForm({
                 aria-label={t.address}
                 onChange={(e) => patchAddress(index, { address: e.target.value })}
               />
+              <input
+                className="ck-input client-address-label"
+                value={entry.label}
+                maxLength={60}
+                placeholder={lang === "es" ? "Etiqueta (opcional) — ej. Casa" : "Label (optional) — e.g. Home"}
+                aria-label={lang === "es" ? "Etiqueta de la dirección" : "Address label"}
+                onChange={(e) => patchAddress(index, { label: e.target.value })}
+              />
+              <small className="client-address-label-hint">{lang === "es" ? "Etiqueta opcional para reconocer esta dirección al elegirla después (ej. Casa, Oficina)." : "Optional label so you can recognize this address when picking it later (e.g. Home, Office)."}</small>
             </div>
             <div className="client-address-actions">
               <button
@@ -21185,7 +21336,12 @@ function ClientsScreen({
           </SwipeRow>
         ))}
       </section>
-      {!query.isPending && visibleClients.length === 0 && <EmptyState lang={lang} icon={<Icon><circle cx="12" cy="8" r="4" /><path d="M4 21c0-4 3.5-6.5 8-6.5s8 2.5 8 6.5" /></Icon>} title={allClients.length === 0 ? t.noClients : (lang === "es" ? "No hay clientes que coincidan." : "No matching clients.")} body={allClients.length === 0 ? (lang === "es" ? "Agrega tu primer cliente para empezar a cotizar." : "Add your first client to start estimating.") : (lang === "es" ? "Prueba con otro nombre." : "Try a different name.")} actionLabel={allClients.length === 0 ? (lang === "es" ? "Agregar cliente" : "Add client") : undefined} onAction={allClients.length === 0 ? () => setScreen({ name: "clientNew" }) : undefined} />}
+      {/* UX fix-all item 10 (2026-12-09): an active search with no match
+          names the query — it no longer shows the "No clients yet / Add
+          your first client" first-run state. That state is kept only
+          when the account genuinely has no clients and nothing is being
+          searched or filtered. */}
+      {!query.isPending && visibleClients.length === 0 && (() => { const searchingClients = term.length > 0 || selectedTags.length > 0; const trueEmpty = allClients.length === 0 && !searchingClients; return <EmptyState lang={lang} icon={<Icon><circle cx="12" cy="8" r="4" /><path d="M4 21c0-4 3.5-6.5 8-6.5s8 2.5 8 6.5" /></Icon>} title={searchingClients && term ? (lang === "es" ? `Ningún cliente coincide con '${search.trim()}'` : `No clients match '${search.trim()}'`) : trueEmpty ? t.noClients : (lang === "es" ? "No hay clientes que coincidan." : "No matching clients.")} body={trueEmpty ? (lang === "es" ? "Agrega tu primer cliente para empezar a cotizar." : "Add your first client to start estimating.") : (lang === "es" ? "Prueba con otro nombre." : "Try a different name.")} actionLabel={trueEmpty ? (lang === "es" ? "Agregar cliente" : "Add client") : undefined} onAction={trueEmpty ? () => setScreen({ name: "clientNew" }) : undefined} />; })()}
       <ReferralsSection lang={lang} clients={allClients} setScreen={setScreen} />
       <button className="primary-button add-client-fab" onClick={() => setScreen({ name: "clientNew" })}><PlusIcon />{lang === "es" ? "Agregar cliente" : "Add client"}</button>
       {activeSheet && <div className={`client-sheet-backdrop${sheetClosing ? " closing" : ""}`} role="presentation" onClick={(e) => { if (e.target === e.currentTarget) closeSheet(); }}>
@@ -21291,7 +21447,7 @@ function ClientDetail({
           {c.lastPaymentAt && <span>{lang === "es" ? "Último pago" : "Last payment"} {formatDate(c.lastPaymentAt, lang)}</span>}
         </p>
       )}
-      <nav className="client-links" aria-label={lang === "es" ? "Registros del cliente" : "Client records"}><button onClick={() => (query.data?.jobs.length ?? 0) > 0 ? scrollToHistoryGroup("jobs", historyJobsRef) : setScreen({ name: "jobs" })}>{t.jobs} ({query.data?.jobs.length ?? 0})</button><button onClick={() => clientInvoices.length > 0 ? scrollToHistoryGroup("invoices", historyInvoicesRef) : setScreen({ name: "invoices" })}>{t.invoices} ({clientInvoices.length})</button><button onClick={() => (query.data?.quotes.length ?? 0) > 0 ? scrollToHistoryGroup("quotes", historyQuotesRef) : setScreen({ name: "quoteNew", clientId })}>{lang === "es" ? "Presupuestos" : "Estimates"} ({query.data?.quotes.length ?? 0})</button></nav>
+      <nav className="client-links" aria-label={lang === "es" ? "Registros del cliente" : "Client records"}><button onClick={() => scrollToHistoryGroup("jobs", historyJobsRef)}>{t.jobs} ({query.data?.jobs.length ?? 0})</button><button onClick={() => clientInvoices.length > 0 ? scrollToHistoryGroup("invoices", historyInvoicesRef) : setScreen({ name: "invoices" })}>{t.invoices} ({clientInvoices.length})</button><button onClick={() => (query.data?.quotes.length ?? 0) > 0 ? scrollToHistoryGroup("quotes", historyQuotesRef) : setScreen({ name: "quoteNew", clientId })}>{lang === "es" ? "Presupuestos" : "Estimates"} ({query.data?.quotes.length ?? 0})</button></nav>
       <ClientForm
         lang={lang}
         initial={{
@@ -21316,25 +21472,29 @@ function ClientDetail({
       <section className="client-history">
         <h2>{t.clientHistory}</h2>
         {/* Build 3: deep links grouped by record type. */}
-        {(query.data?.jobs.length ?? 0) > 0 && (
-          <div ref={historyJobsRef} className={`client-history-group${flashGroup === "jobs" ? " is-flash" : ""}`}>
-            <h3 className="client-history-sub">{t.jobs} ({query.data?.jobs.length})</h3>
-            {query.data?.jobs.map((j) => (
-              <button
-                key={`j-${j.id}`}
-                onClick={() => setScreen({ name: "detail", jobId: j.id })}
-              >
-                <span>
-                  <strong>{j.jobType}</strong>
-                  <small>
-                    {formatDate(j.jobDate, lang)} · {j.jobAddress}
-                  </small>
-                </span>
-                <BackIcon />
-              </button>
-            ))}
-          </div>
-        )}
+        {/* UX fix-all item 11 (2026-12-09): the jobs group always
+            renders — with zero jobs it shows a client-scoped empty line
+            instead of the Jobs tab jumping to the global Jobs list. */}
+        <div ref={historyJobsRef} className={`client-history-group${flashGroup === "jobs" ? " is-flash" : ""}`}>
+          <h3 className="client-history-sub">{t.jobs} ({query.data?.jobs.length ?? 0})</h3>
+          {(query.data?.jobs.length ?? 0) === 0 && (
+            <p className="privacy-note">{lang === "es" ? "Aún no hay trabajos para este cliente." : "No jobs for this client yet."}</p>
+          )}
+          {query.data?.jobs.map((j) => (
+            <button
+              key={`j-${j.id}`}
+              onClick={() => setScreen({ name: "detail", jobId: j.id })}
+            >
+              <span>
+                <strong>{j.jobType}</strong>
+                <small>
+                  {formatDate(j.jobDate, lang)} · {j.jobAddress}
+                </small>
+              </span>
+              <BackIcon />
+            </button>
+          ))}
+        </div>
         {(query.data?.quotes.length ?? 0) > 0 && (
           <div ref={historyQuotesRef} className={`client-history-group${flashGroup === "quotes" ? " is-flash" : ""}`}>
             <h3 className="client-history-sub">{lang === "es" ? "Estimados" : "Estimates"} ({query.data?.quotes.length})</h3>
@@ -21362,8 +21522,8 @@ function ClientDetail({
             ))}
           </div>
         )}
-        {(query.data?.jobs.length ?? 0) === 0 && (query.data?.quotes.length ?? 0) === 0 && clientInvoices.length === 0 && (
-          <p className="privacy-note">{lang === "es" ? "Aún no hay trabajos, estimados ni facturas para este cliente." : "No jobs, estimates, or invoices for this client yet."}</p>
+        {(query.data?.quotes.length ?? 0) === 0 && clientInvoices.length === 0 && (
+          <p className="privacy-note">{lang === "es" ? "Aún no hay estimados ni facturas para este cliente." : "No estimates or invoices for this client yet."}</p>
         )}
       </section>
       <section className="card merge-client-card">
@@ -33950,6 +34110,9 @@ function DocumentLinkPanel({
             >
               {t.createClientLink}
             </button>
+            {/* UX fix-all item 9 (2026-12-09): creating a link does NOT
+                send it — say so right under the button. */}
+            <p className="dim small">{t.createLinkNote}</p>
             {error && <p className="error-text" role="alert">{error}</p>}
           </>
         )}
