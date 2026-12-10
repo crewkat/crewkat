@@ -42,9 +42,13 @@ describe("client summary buttons no longer open the first record", () => {
 });
 
 describe("each summary button targets its history group when records exist", () => {
-  test("jobs button is count-gated onto the jobs group", () => {
+  // UX fix-all item 11 (2026-12-09): the jobs button is no longer
+  // count-gated — the jobs history group always renders (with a
+  // client-scoped empty line at zero), so the button always scrolls to
+  // it and never leaves the client's page.
+  test("jobs button always targets the jobs group (no count gate)", () => {
     expect(DETAIL).toContain(
-      '(query.data?.jobs.length ?? 0) > 0 ? scrollToHistoryGroup("jobs", historyJobsRef)',
+      'onClick={() => scrollToHistoryGroup("jobs", historyJobsRef)}',
     );
   });
 
@@ -99,8 +103,11 @@ describe("history rows still open their own record", () => {
 });
 
 describe("zero-record fallbacks and counts are unchanged", () => {
-  test("jobs fallback goes to the jobs list", () => {
-    expect(DETAIL).toContain(': setScreen({ name: "jobs" })}>{t.jobs} ({query.data?.jobs.length ?? 0})');
+  // UX fix-all item 11 (2026-12-09): the zero-jobs fallback to the
+  // global jobs list is gone — the group itself shows the empty state.
+  test("jobs has no global-list fallback; the group shows a client-scoped empty line", () => {
+    expect(DETAIL).not.toContain(': setScreen({ name: "jobs" })}>{t.jobs}');
+    expect(DETAIL).toContain("No jobs for this client yet.");
   });
 
   test("invoices fallback goes to the invoices hub", () => {

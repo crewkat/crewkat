@@ -135,9 +135,11 @@ describe("C. FlowStepper derivation: exactly one current, skipped stages read to
     expect(flow).toContain("!!flowInvoice");
     expect(flow).toContain('flowInvoice?.status === "paid"');
   });
-  test("step taps unchanged (preview / create / convert)", () => {
+  test("step taps: preview / convert / invoice unchanged; the estimate step no longer creates (UX fix-all item 14)", () => {
     expect(flow).toContain('setScreen({ name: "quotePreview", quoteId: flowQuote.id })');
-    expect(flow).toContain('setScreen({ name: "quoteNew", jobId })');
+    // Item 14 (2026-12-09): the stepper's create-estimate tap duplicated
+    // the Overview Next-step card — creation lives only on that card now.
+    expect(flow).not.toContain('setScreen({ name: "quoteNew", jobId })');
     expect(flow).toContain("convertFlowQuote.mutate(flowQuote.id)");
     expect(flow).toContain('setScreen({ name: "invoicePreview", invoiceId: flowInvoice.id })');
   });

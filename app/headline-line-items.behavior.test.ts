@@ -61,12 +61,17 @@ describe("headline line items (Danny 2026-11-09)", () => {
 
   test("all three phone editors can add a headline and serialize it without the name-fallback", () => {
     expect(APP.split('"Add headline"').length - 1).toBeGreaterThanOrEqual(3);
-    expect(APP).toContain('i.isTitle ? { ...i, description: "", amount: i.amount || "0" }');
-    expect(APP).toContain('item.isTitle?"":(item.description.trim()||(item.name??"").trim())');
+    expect(APP).toContain('if (i.isTitle) return { ...i, description: "", amount: i.amount || "0" };');
+    // UX fix-all item 1 (2026-12-09): the name-fallback that copied the
+    // name into a blank description is gone from every serializer — a
+    // description equal to the name is dropped instead.
+    expect(APP).toContain('description:item.isTitle?"":(description===(item.name??"").trim()?"":description)');
+    expect(APP).toContain('description === (i.name ?? "").trim() ? "" : description');
     expect(APP).toContain("...(item.isTitle?{isTitle:true}:{})");
-    // Rows mark headlines with the chip and hide the $0.00 total.
+    // Rows mark headlines with the chip and hide the $0.00 total (a fully
+    // blank row hides it too — UX fix-all item 5).
     expect(CSS).toContain(".doc-line-title-chip");
-    expect(APP).toContain('{!item.isTitle && <span className="doc-line-total">');
+    expect(APP).toContain('{!item.isTitle && !isBlankLine && <span className="doc-line-total">');
   });
 
   test("the invoice builder has the same drag-grip reorder as the estimate builder", () => {
