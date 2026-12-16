@@ -1741,6 +1741,15 @@ const GlyphEye = ({ size }: GlyphProps) => (
     <circle className="g-fo" cx="12" cy="12" r="1.6" />
   </Glyph>
 );
+// Eye-off — hide password (Danny, Dec 16 2026): same navy eye, orange slash.
+const GlyphEyeOff = ({ size }: GlyphProps) => (
+  <Glyph size={size}>
+    <path className="g-f" d="M12 5.2c4.9 0 8.6 3.4 10 6.8-1.4 3.4-5.1 6.8-10 6.8S3.4 15.4 2 12c1.4-3.4 5.1-6.8 10-6.8Z" />
+    <circle className="g-w" cx="12" cy="12" r="3.2" />
+    <circle className="g-fo" cx="12" cy="12" r="1.6" />
+    <path className="g-os" strokeWidth={2.6} d="M4.6 4.6l14.8 14.8" />
+  </Glyph>
+);
 // Person with pencil — edit Marketplace profile shortcut.
 const GlyphPersonEdit = ({ size }: GlyphProps) => (
   <Glyph size={size}>
@@ -2552,7 +2561,7 @@ function authStrings(lang: Lang) {
     referralTitle: "Invitado por un amigo",
     referralBody: (code: string) => `Fuiste invitado con el código ${code} — tu amigo gana listados extra en el Marketplace cuando te unes.`,
     name: "Nombre", email: "Correo electrónico", password: "Contraseña", newPassword: "Contraseña nueva",
-    passwordHint: "Usa al menos 10 caracteres.", code: "Código de 6 dígitos",
+    passwordHint: "Usa al menos 10 caracteres.", showPassword: "Mostrar contraseña", hidePassword: "Ocultar contraseña", code: "Código de 6 dígitos",
     consentTermsA: "Acepto los ", termsLabel: "Términos de servicio", consentTermsB: " y reconozco la ", privacyLabel: "Política de privacidad",
     consentMarketplaceA: "Acepto los ", marketplaceTermsLabel: "Términos de uso del Marketplace",
     testingCode: "Código de prueba",
@@ -2603,7 +2612,7 @@ function authStrings(lang: Lang) {
     referralTitle: "Invited by a friend",
     referralBody: (code: string) => `You were invited with code ${code} — your friend earns bonus Marketplace listings when you join.`,
     name: "Name", email: "Email", password: "Password", newPassword: "New password",
-    passwordHint: "Use at least 10 characters.", code: "6-digit code",
+    passwordHint: "Use at least 10 characters.", showPassword: "Show password", hidePassword: "Hide password", code: "6-digit code",
     consentTermsA: "I agree to the ", termsLabel: "Terms of Service", consentTermsB: " and acknowledge the ", privacyLabel: "Privacy Policy",
     consentMarketplaceA: "I agree to the ", marketplaceTermsLabel: "Marketplace Terms of Use",
     testingCode: "Testing code",
@@ -2896,6 +2905,11 @@ function AuthScreen({ onAuthenticated, onRestoreSettled }: { onAuthenticated: (u
   // the real value is still empty; keep the field read-only until focused so
   // the dots it shows are always real.
   const [pwEditable, setPwEditable] = useState(false);
+  // Show/hide password toggle (Danny, Dec 16 2026: "an option to view the
+  // password as i type. Most login pages have it."). Default masked; every
+  // mode switch re-masks so a revealed password never carries across forms.
+  const [pwVisible, setPwVisible] = useState(false);
+  useEffect(() => { setPwVisible(false); }, [mode]);
   // Chunk D: referral links land here as ?ref=CODE — keep it for signup.
   const referralCode = useMemo(() => {
     try {
@@ -3014,7 +3028,7 @@ function AuthScreen({ onAuthenticated, onRestoreSettled }: { onAuthenticated: (u
         {mode === "crew" && <label><span>{t.companyCode}</span><input autoComplete="off" value={crewCode} onChange={(e) => setCrewCode(e.target.value.toUpperCase())} required minLength={4} placeholder="WK7P-2QXR" /></label>}
         {mode === "crew" && <label><span>{t.pin}</span><input inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{4,6}" maxLength={6} value={crewPin} onChange={(e) => setCrewPin(e.target.value.replace(/\D/g, "").slice(0, 6))} required /></label>}
         {mode !== "crew" && <label><span>{t.email}</span><input type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} required disabled={mode === "verify" || mode === "reset" || mode === "totp"} /></label>}
-        {(mode === "login" || mode === "signup" || mode === "reset") && <label><span>{mode === "reset" ? t.newPassword : t.password}</span><input type="password" autoComplete={mode === "login" ? "current-password" : "new-password"} value={password} onChange={(e) => setPassword(e.target.value)} required minLength={mode === "login" ? 1 : 10} readOnly={!pwEditable} onFocus={() => setPwEditable(true)} /><small>{mode !== "login" ? t.passwordHint : ""}</small></label>}
+        {(mode === "login" || mode === "signup" || mode === "reset") && <label><span>{mode === "reset" ? t.newPassword : t.password}</span><span className="auth-password-wrap"><input type={pwVisible ? "text" : "password"} autoComplete={mode === "login" ? "current-password" : "new-password"} value={password} onChange={(e) => setPassword(e.target.value)} required minLength={mode === "login" ? 1 : 10} readOnly={!pwEditable} onFocus={() => setPwEditable(true)} /><button type="button" className="auth-password-toggle" aria-label={pwVisible ? t.hidePassword : t.showPassword} aria-pressed={pwVisible} onMouseDown={(e) => e.preventDefault()} onClick={() => setPwVisible((v) => !v)}>{pwVisible ? <GlyphEyeOff size={22} /> : <GlyphEye size={22} />}</button></span><small>{mode !== "login" ? t.passwordHint : ""}</small></label>}
         {(mode === "verify" || mode === "reset" || mode === "totp") && <label><span>{t.code}</span><input inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))} required /></label>}
         {mode === "signup" && <div className="auth-consent"><input aria-label="Agree to the Terms of Service and Privacy Policy" type="checkbox" checked={acceptedTerms} onChange={(event) => setAcceptedTerms(event.target.checked)} required /><span>{t.consentTermsA}<button type="button" className="legal-inline-button" onClick={() => setLegalDocument("terms")}>{t.termsLabel}</button>{t.consentTermsB}<button type="button" className="legal-inline-button" onClick={() => setLegalDocument("privacy")}>{t.privacyLabel}</button>.</span></div>}
         {mode === "signup" && <div className="auth-consent"><input aria-label="Agree to the Marketplace Terms of Use" type="checkbox" checked={acceptedMarketplaceTerms} onChange={(event) => setAcceptedMarketplaceTerms(event.target.checked)} required /><span>{t.consentMarketplaceA}<button type="button" className="legal-inline-button" onClick={() => setLegalDocument("marketplace")}>{t.marketplaceTermsLabel}</button>.</span></div>}
