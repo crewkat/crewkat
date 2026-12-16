@@ -12,6 +12,7 @@ import {
   type TeamMember,
 } from "../types";
 import { cleanError, formatDate, initials } from "../utils";
+import { PasswordField } from "../components/PasswordField";
 
 const ROLE_OPTIONS: StaffRole[] = ["admin", "office", "field"];
 
@@ -365,7 +366,7 @@ function AddStaffPanel({ onCreated }: { onCreated: () => void }) {
           </label>
           <label className="field">
             <span>Password</span>
-            <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} required minLength={10} placeholder="At least 10 characters" autoComplete="new-password" />
+            <PasswordField value={password} onChange={setPassword} required minLength={10} placeholder="At least 10 characters" autoComplete="new-password" />
           </label>
           <label className="field">
             <span>Role</span>
