@@ -119,6 +119,11 @@ export const documents = sqliteTable("documents", {
   // field definitions, and the signer's values keyed by field id.
   fillFieldsJson: text("fill_fields_json").notNull().default("[]"),
   fillValuesJson: text("fill_values_json").notNull().default("{}"),
+  // Round 2 UX (0102): 'draft' = saved from the composer's Save draft
+  // action before any signature exists; signing flips it to 'signed'.
+  // Every pre-0102 row defaults to 'signed' (they all went through
+  // sign-and-save).
+  status: text("status", { enum: ["draft", "signed"] }).notNull().default("signed"),
   signedAt: integer("signed_at", { mode: "timestamp_ms" }).notNull(),
   createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
 });
@@ -330,6 +335,9 @@ export const settings = sqliteTable("settings", {
   website: text("website").notNull().default(""),
   address: text("address").notNull().default(""),
   profileDescription: text("profile_description").notNull().default(""),
+  // Round 2 UX (0102): dedicated Services line for the company profile —
+  // services used to live only as free text inside the description.
+  services: text("services").notNull().default(""),
   serviceArea: text("service_area").notNull().default(""),
   facebookUrl: text("facebook_url").notNull().default(""),
   instagramUrl: text("instagram_url").notNull().default(""),
@@ -378,9 +386,12 @@ export const settings = sqliteTable("settings", {
   notifyInvoiceViewed: integer("notify_invoice_viewed", { mode: "boolean" }).notNull().default(true),
   notifyEstimateViewed: integer("notify_estimate_viewed", { mode: "boolean" }).notNull().default(true),
   notifyContractViewed: integer("notify_contract_viewed", { mode: "boolean" }).notNull().default(true),
-  reviewRequestsEnabled: integer("review_requests_enabled", { mode: "boolean" }).notNull().default(true),
+  // Round 2 UX (Danny 2026-12-16): both client-email automations default
+  // OFF for new accounts — a brand-new user should never email clients
+  // before choosing to. Existing rows keep their saved values.
+  reviewRequestsEnabled: integer("review_requests_enabled", { mode: "boolean" }).notNull().default(false),
   reviewRequestDelayDays: integer("review_request_delay_days").notNull().default(3),
-  weeklyProgressEnabled: integer("weekly_progress_enabled", { mode: "boolean" }).notNull().default(true),
+  weeklyProgressEnabled: integer("weekly_progress_enabled", { mode: "boolean" }).notNull().default(false),
   simpleMode: integer("simple_mode", { mode: "boolean" }).notNull().default(true),
   logoBlobKey: text("logo_blob_key"),
   coverBlobKey: text("cover_blob_key"),

@@ -367,7 +367,7 @@ type Screen =
   | { name: "upgrade" }
   | { name: "toolbox"; tab?: "loan" | "materials" | "angle" | "convert" | "area" | "yards" | "board" | "drywall" | "roofing" | "tile" | "margin" | "paint" | "flooring" | "fence" | "block" | "gravel" | "stairs" | "insulation" | "gutter" | "rate" | "punchlist" }
   | { name: "jobs" }
-  | { name: "new" }
+  | { name: "new"; clientId?: number }
   | { name: "expansion"; tab?: "warranties" }
   | { name: "fieldIntelligence"; tab?: "purchasing" | "equipment" | "safety" | "credentials" | "payroll" }
   | { name: "detail"; jobId: number; tab?: WorkspaceTab }
@@ -3309,7 +3309,7 @@ function SampleDataButton({
   );
 }
 
-function OnboardingTour({ lang }: { lang: Lang }) {
+function OnboardingTour({ lang, onActiveChange }: { lang: Lang; onActiveChange?: (active: boolean) => void }) {
   const auth = useContext(AuthContext);
   const userId = auth?.user.id ?? 0;
   const [dismissed, setDismissed] = useState(
@@ -3329,6 +3329,10 @@ function OnboardingTour({ lang }: { lang: Lang }) {
   // While jobs are loading, treat as non-empty so the tour never flashes.
   const jobCount = jobsQuery.data ? jobsQuery.data.jobs.length : 1;
   const eligible = !dismissed && accountAgeDays < 7 && jobCount === 0;
+  // Round 2 UX item 16: report visibility so the app shell can hold the
+  // announcement banner until the tour is done (no stacking on first
+  // sign-in).
+  useEffect(() => { onActiveChange?.(eligible); }, [eligible, onActiveChange]);
   const steps = [
     {
       icon: (
@@ -3625,6 +3629,7 @@ function CrewkatApplication({ onBootSettled }: { onBootSettled?: () => void }) {
     })();
   }, []);
   const [dismissedBanner, setDismissedBanner] = useState(() => window.localStorage.getItem("crewkat-banner-dismissed") ?? "");
+  const [tourActive, setTourActive] = useState(false);
   const scrollSnapshotsRef = useRef<Array<NavigationScrollSnapshot | undefined>>([]);
   const scrollIntentRef = useRef<NavigationScrollIntent>({ mode: "top" });
   const [scrollNavigationKey, setScrollNavigationKey] = useState(1);
@@ -4133,13 +4138,13 @@ function CrewkatApplication({ onBootSettled }: { onBootSettled?: () => void }) {
       <ScreenErrorBoundary lang={lang} resetKey={JSON.stringify(screen)} onHome={() => openRoot("today")}>
       <SafeAreaTopScrim backgroundColor="var(--bg)" />
       <ImpersonationBanner lang={lang} />
-      {auth.user.announcementBanner.trim() && dismissedBanner !== auth.user.announcementBanner.trim() && (
+      {auth.user.announcementBanner.trim() && dismissedBanner !== auth.user.announcementBanner.trim() && !tourActive && (
         <div className="announcement-banner" role="status">
           <p>{auth.user.announcementBanner.trim()}</p>
           <button type="button" aria-label={lang === "es" ? "Cerrar anuncio" : "Dismiss announcement"} onClick={() => { const v = auth.user.announcementBanner.trim(); setDismissedBanner(v); window.localStorage.setItem("crewkat-banner-dismissed", v); }}>×</button>
         </div>
       )}
-      <OnboardingTour lang={lang} />
+      <OnboardingTour lang={lang} onActiveChange={setTourActive} />
       <OfflineBanner lang={lang} />
       <ExitSurveySheet lang={lang} />
       {screen.name === "today" && (
@@ -4160,7 +4165,7 @@ function CrewkatApplication({ onBootSettled }: { onBootSettled?: () => void }) {
         />
       )}
       {screen.name === "new" && (
-        <JobFormScreen lang={lang} onBack={goBack} onCreated={goJob} />
+        <JobFormScreen lang={lang} onBack={goBack} onCreated={goJob} initialClientId={screen.clientId} />
       )}
       {screen.name === "detail" && (
         <JobDetail
@@ -4208,7 +4213,7 @@ function CrewkatApplication({ onBootSettled }: { onBootSettled?: () => void }) {
           value={settings.data ?? null}
           saving={saveSettings.isPending}
           onBack={goBack}
-          onSave={(v) => saveSettings.mutate(v, { onSuccess: goBack })}
+          onSave={(v) => saveSettings.mutate(v, { onSuccess: () => { celebrate(lang === "es" ? "Perfil guardado" : "Profile saved"); goBack(); } })}
         />
       )}
       {screen.name === "quotes" && (
@@ -6609,6 +6614,7 @@ function ProShowcase({ lang, isPremium, title, setScreen, children, className }:
         aria-label={title}
       >
         <span className="pro-badge is-locked pro-showcase-badge">PRO</span>
+        <p className="pro-showcase-note">{lang === "es" ? "Con Pro, este panel muestra el dinero real de cada trabajo: monto del contrato, saldo y margen, llenados desde tus estimados, facturas y costos vinculados." : "With Pro, this panel shows live money for every job \u2014 contract sum, balance, and margin, filled in from your linked estimates, invoices, and costs."}</p>
         <div className="pro-showcase-inner" aria-hidden="true">{children}</div>
       </div>
       {showGate && (
@@ -8657,7 +8663,30 @@ const emptyJob = (today: string) => ({
   dueDate: "",
   depositAmount: "",
   paymentNotes: "",
+  productionStage: "scheduled" as "scheduled" | "in_progress" | "punch_list" | "complete" | "paid_in_full",
 });
+// Round 2 UX item 3: the job status shown in the New/Edit Job forms and
+// as a label on the job — the productionStage values the data model
+// already carries (scheduled reads as "Not started" before work begins).
+const jobStageLabel = (stage: string, lang: Lang) =>
+  stage === "in_progress"
+    ? lang === "es" ? "En progreso" : "In progress"
+    : stage === "punch_list"
+      ? lang === "es" ? "Lista de pendientes" : "Punch list"
+      : stage === "complete"
+        ? lang === "es" ? "Completado" : "Completed"
+        : stage === "paid_in_full"
+          ? lang === "es" ? "Pagado en su totalidad" : "Paid in full"
+          : lang === "es" ? "No iniciado" : "Not started";
+// Round 2 UX item 10: line-item price inputs reformat on blur to the
+// same comma-grouped currency the totals show (money() strips commas
+// when parsing, so the stored value stays valid either way).
+const formatMoneyInput = (value: string) => {
+  const trimmed = value.trim();
+  if (!trimmed) return "";
+  const n = money(trimmed);
+  return n ? n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : trimmed;
+};
 function JobFields({
   lang,
   form,
@@ -8732,6 +8761,14 @@ function JobFields({
         <label><span>{t.date}</span><input type="date" value={form.jobDate} onChange={(e) => setForm({ ...form, jobDate: e.target.value })} aria-label={t.date} /></label>
         <label><span>{t.appointment}</span><input type="datetime-local" value={form.appointmentAt} onChange={(e) => setForm({ ...form, appointmentAt: e.target.value })} aria-label={t.appointment} /></label>
       </div>}
+      <label>
+        <span>{lang === "es" ? "Estado" : "Status"}</span>
+        <select value={form.productionStage} onChange={(e) => setForm({ ...form, productionStage: e.target.value as typeof form.productionStage })} aria-label={lang === "es" ? "Estado" : "Status"}>
+          {(["scheduled", "in_progress", "punch_list", "complete", "paid_in_full"] as const).map((stage) => (
+            <option key={stage} value={stage}>{jobStageLabel(stage, lang)}</option>
+          ))}
+        </select>
+      </label>
       <label>
         <span>{t.notes}</span>
         <textarea rows={3} value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} aria-label={t.notes} />
@@ -9032,16 +9069,34 @@ function JobFormScreen({
   lang,
   onBack,
   onCreated,
+  initialClientId,
 }: {
   lang: Lang;
   onBack: () => void;
   onCreated: (id: number) => void;
+  initialClientId?: number;
 }) {
   const t = copy[lang];
   const qc = useQueryClient();
   const [form, setForm] = useState(
     emptyJob(new Date().toLocaleDateString("en-CA")),
   );
+  // Round 2 UX item 5: opened from a client's record ("Add job") — the
+  // form starts pre-filled with that client (same autofill as picking
+  // them in the picker; fields stay editable).
+  const prefillClients = useQuery({
+    queryKey: ["clients", "picker"],
+    queryFn: () => api.listClients({ search: "" }),
+    enabled: Boolean(initialClientId),
+  });
+  const prefilledRef = useRef(false);
+  useEffect(() => {
+    if (!initialClientId || prefilledRef.current) return;
+    const c = (prefillClients.data?.clients ?? []).find((x) => x.id === initialClientId);
+    if (!c) return;
+    prefilledRef.current = true;
+    setForm((f) => ({ ...f, clientId: c.id, clientName: c.name, clientPhone: c.phone, clientEmail: c.email, jobAddress: c.address }));
+  }, [initialClientId, prefillClients.data]);
   const [error, setError] = useState("");
   const [dateSheetOpen, setDateSheetOpen] = useState(false);
   const [dateSheetClosing, setDateSheetClosing] = useState(false);
@@ -9143,8 +9198,16 @@ function JobWorkspaceTabs({
   onChange: (t: WorkspaceTab) => void;
   unreadMessages: number;
 }) {
+  // Round 2 UX item 9: the active tab scrolls itself into view inside
+  // the horizontally scrolling tab row, so the last tab (Photos) is
+  // never left cut off after a tab change.
+  const tabsRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    tabsRef.current?.querySelector<HTMLElement>("button.active")?.scrollIntoView({ behavior: "smooth", inline: "nearest", block: "nearest" });
+  }, [tab]);
   return (
     <nav
+      ref={tabsRef}
       className="workspace-tabs"
       aria-label={lang === "es" ? "Secciones del trabajo" : "Job sections"}
     >
@@ -9584,6 +9647,8 @@ function WorkspaceDocumentsPanel({ lang, jobId, documents, setScreen, contractSu
   type Doc = (typeof mine)[number];
   const qc = useQueryClient();
   const [selected, setSelected] = useState<Doc | null>(null);
+  const [moving, setMoving] = useState<Doc | null>(null);
+  const jobsQuery = useQuery({ queryKey: ["jobs", ""], queryFn: () => api.listJobs({ search: "" }), enabled: !!moving });
   const [viewing, setViewing] = useState<Doc | null>(null);
   const [confirmingDelete, setConfirmingDelete] = useState<Doc | null>(null);
   const [busy, setBusy] = useState(false);
@@ -9630,12 +9695,14 @@ function WorkspaceDocumentsPanel({ lang, jobId, documents, setScreen, contractSu
     d.kind === "contract"
       ? (lang === "es" ? "Contrato" : "Contract")
       : (lang === "es" ? "Orden de cambio" : "Change order");
-  // Documents only exist once the contractor has signed, so the truthful
-  // states are contractor-signed vs fully signed (client countersigned).
+  // States: draft (saved unsigned, Round 2 UX), contractor-signed, and
+  // fully signed (client countersigned).
   const statusLabel = (d: Doc) =>
-    d.clientSignedAt
-      ? (lang === "es" ? "Firmado" : "Fully signed")
-      : (lang === "es" ? "Firmado por el contratista" : "Contractor signed");
+    d.status === "draft"
+      ? (lang === "es" ? "Borrador" : "Draft")
+      : d.clientSignedAt
+        ? (lang === "es" ? "Firmado" : "Fully signed")
+        : (lang === "es" ? "Firmado por el contratista" : "Contractor signed");
 
   const sendDoc = async (d: Doc) => {
     if (busy) return;
@@ -9780,9 +9847,15 @@ function WorkspaceDocumentsPanel({ lang, jobId, documents, setScreen, contractSu
                 <GlyphDoc />
                 <span>{lang === "es" ? "Detalles del documento" : "Document details"}</span>
               </button>
-              <button type="button" disabled={busy} onClick={() => void sendDoc(selected)}>
-                <GlyphUpload />
-                <span>{busy ? (lang === "es" ? "Enviando…" : "Sending…") : (lang === "es" ? "Enviar enlace" : "Send link")}</span>
+              {selected.status !== "draft" && (
+                <button type="button" disabled={busy} onClick={() => void sendDoc(selected)}>
+                  <GlyphUpload />
+                  <span>{busy ? (lang === "es" ? "Enviando…" : "Sending…") : (lang === "es" ? "Enviar enlace" : "Send link")}</span>
+                </button>
+              )}
+              <button type="button" onClick={() => { setMoving(selected); setSelected(null); }}>
+                <GlyphDoc />
+                <span>{lang === "es" ? "Mover a otro trabajo" : "Move to another job"}</span>
               </button>
               <button type="button" onClick={() => setConfirmingDelete(selected)}>
                 <Icon><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></Icon>
@@ -9803,7 +9876,11 @@ function WorkspaceDocumentsPanel({ lang, jobId, documents, setScreen, contractSu
               <p className="doc-view-meta">{kindLabel(viewing)} · {statusLabel(viewing)}{viewing.amount ? ` · ${viewing.amount}` : ""}</p>
               {viewing.bodyText && <p className="doc-view-body">{viewing.bodyText}</p>}
               <dl className="doc-view-facts">
-                <div><dt>{lang === "es" ? "Firmado por" : "Signed by"}</dt><dd>{viewing.signerName} · {new Date(viewing.signedAt).toLocaleDateString(lang === "es" ? "es-US" : "en-US")}</dd></div>
+                {viewing.status === "draft" ? (
+                  <div><dt>{lang === "es" ? "Estado" : "Status"}</dt><dd>{lang === "es" ? "Borrador — aún sin firmar" : "Draft — not signed yet"}</dd></div>
+                ) : (
+                  <div><dt>{lang === "es" ? "Firmado por" : "Signed by"}</dt><dd>{viewing.signerName} · {new Date(viewing.signedAt).toLocaleDateString(lang === "es" ? "es-US" : "en-US")}</dd></div>
+                )}
                 {viewing.clientSignerName && <div><dt>{lang === "es" ? "Cliente" : "Client"}</dt><dd>{viewing.clientSignerName}{viewing.clientSignedAt ? ` · ${new Date(viewing.clientSignedAt).toLocaleDateString(lang === "es" ? "es-US" : "en-US")}` : ""}</dd></div>}
               </dl>
               {(viewing.signedPdfUrl || viewing.originalUrl || viewing.kind === "change_order") && (
@@ -9817,9 +9894,11 @@ function WorkspaceDocumentsPanel({ lang, jobId, documents, setScreen, contractSu
               )}
               {pdfError && <p className="status error" role="alert">{pdfError}</p>}
               <div className="row-actions">
-                <button type="button" className="secondary-button" disabled={busy} onClick={() => void sendDoc(viewing)}>
-                  {busy ? (lang === "es" ? "Enviando…" : "Sending…") : (lang === "es" ? "Enviar enlace" : "Send link")}
-                </button>
+                {viewing.status !== "draft" && (
+                  <button type="button" className="secondary-button" disabled={busy} onClick={() => void sendDoc(viewing)}>
+                    {busy ? (lang === "es" ? "Enviando…" : "Sending…") : (lang === "es" ? "Enviar enlace" : "Send link")}
+                  </button>
+                )}
                 <button type="button" className="secondary-button" onClick={close}>{lang === "es" ? "Cerrar" : "Close"}</button>
               </div>
             </div>
@@ -9842,6 +9921,27 @@ function WorkspaceDocumentsPanel({ lang, jobId, documents, setScreen, contractSu
                 <button type="button" className="secondary-button" onClick={close}>{lang === "es" ? "Cancelar" : "Cancel"}</button>
               </div>
             </>
+          )}
+        </BottomSheet>
+      )}
+      {moving && (
+        <BottomSheet lang={lang} title={lang === "es" ? "Mover a otro trabajo" : "Move to another job"} onClose={() => setMoving(null)}>
+          {(close) => (
+            <div className="bottom-sheet-body">
+              {(jobsQuery.data?.jobs ?? []).filter((j) => j.id !== jobId).map((j) => (
+                <button type="button" key={j.id} disabled={busy} onClick={async () => { if (busy) return; setBusy(true); try { await api.linkDocumentToJob({ documentId: moving.id, jobId: j.id }); qc.invalidateQueries({ queryKey: ["documents"] }); qc.invalidateQueries({ queryKey: ["job", jobId] }); setMoving(null); close(); setNotice(lang === "es" ? "Documento movido" : "Document moved"); } catch { setNotice(lang === "es" ? "No se pudo mover el documento" : "Couldn't move the document"); } setBusy(false); }}>
+                  <GlyphDoc />
+                  <span>{j.clientName} · {j.jobType}</span>
+                </button>
+              ))}
+              {(jobsQuery.data?.jobs ?? []).filter((j) => j.id !== jobId).length === 0 && (
+                <p className="muted">{lang === "es" ? "No hay otros trabajos." : "No other jobs yet."}</p>
+              )}
+              <button type="button" onClick={close}>
+                <Icon><path d="M6 6l12 12M18 6L6 18"/></Icon>
+                <span>{lang === "es" ? "Cancelar" : "Cancel"}</span>
+              </button>
+            </div>
           )}
         </BottomSheet>
       )}
@@ -10770,6 +10870,10 @@ function WorkspaceFinancialsPanel({ lang, jobId, job, photos, invoices, quotes, 
               <div className="money-row"><span>{t.costsSoFar}</span><strong>{usd(costsSoFar)}</strong></div>
               <div className="money-row total"><span>{t.margin}</span><strong>{hasLinkedEstimate && p && costsSoFar > 0 ? `${usd(p.profit)} \u00b7 ${p.margin.toFixed(1)}%` : "\u2014"}</strong></div>
             </div>
+          )}
+          {/* Round 2 UX item 13: say what fills a \u2014 in, in one line. */}
+          {(contractBase === 0 || totalInvoiced === 0 || !(hasLinkedEstimate && p && costsSoFar > 0)) && (
+            <p className="fin-explain">{lang === "es" ? "Los valores con \u2014 se llenan solos: el monto del contrato sale de un estimado o contrato vinculado, el saldo de las facturas vinculadas y el margen de los costos que registres." : "Values marked \u2014 fill in on their own: contract sum comes from a linked estimate or signed contract, balance from linked invoices, and margin from the costs you record."}</p>
           )}
         </section>
         {showLinkLine && !moneyAllZero && (
@@ -12526,6 +12630,9 @@ function JobDetail({
           old quick rail, hub accordions, and completion card are gone. */}
       <section className="job-progress-card">
         <JobProgressLine lang={lang} steps={flowSteps} pill={progressPill} />
+        {/* Round 2 UX item 3: the job's status as a plain label next to
+            the progress steps. */}
+        <p className="job-stage-label">{lang === "es" ? "Estado" : "Status"}: <strong>{jobStageLabel(job.productionStage ?? "scheduled", lang)}</strong></p>
       </section>
       {nextStep ? (
         <section className="next-step-card" aria-label={lang === "es" ? "Siguiente paso" : "Next step"}>
@@ -12831,11 +12938,16 @@ function EditJobForm({
     dueDate: job.dueDate,
     depositAmount: job.depositAmount,
     paymentNotes: job.paymentNotes,
+    productionStage: job.productionStage ?? "scheduled",
   });
   const save = useMutation({
     mutationFn: () =>
       api.updateJob({ id: job.id, ...form, galleryPick: job.galleryPick }),
-    onSuccess: onDone,
+    // Round 2 UX item 15: this save used to just close — confirm visibly.
+    onSuccess: () => {
+      celebrate(lang === "es" ? "Trabajo guardado" : "Job saved");
+      onDone();
+    },
   });
   return (
     <form
@@ -12845,7 +12957,25 @@ function EditJobForm({
         save.mutate();
       }}
     >
-      <JobFields lang={lang} form={form} setForm={setForm} />
+      {/* Round 2 UX item 4: Edit Job gets the same client picker as New
+          Job — picking a client autofills phone / email / address. */}
+      <ClientPicker
+        lang={lang}
+        value={form.clientName}
+        selectedClient={form.clientId ? { name: form.clientName, phone: form.clientPhone, email: form.clientEmail } : null}
+        onValueChange={(clientName) => setForm({ ...form, clientId: null, clientName })}
+        onPick={(c) =>
+          setForm({
+            ...form,
+            clientId: c.id,
+            clientName: c.name,
+            clientPhone: c.phone,
+            clientEmail: c.email,
+            jobAddress: c.address,
+          })
+        }
+      />
+      <JobFields lang={lang} form={form} setForm={setForm} hideClientFields={Boolean(form.clientId)} />
       <button className="primary-button compact-save" disabled={save.isPending}>
         {save.isPending ? t.saving : t.save}
       </button>
@@ -13490,8 +13620,11 @@ function CompanyProfileEditor({ lang, value, saving, onBack, onSave }: { lang: L
       </section>
       <label><span>{text.company}</span><input required value={form.companyName} onChange={(event) => setForm({ ...form, companyName: event.target.value })}/></label>
       <label><span>{text.description}</span><textarea rows={5} placeholder={text.descriptionHint} value={form.profileDescription} onChange={(event) => setForm({ ...form, profileDescription: event.target.value })}/></label>
+      <label><span>{lang === "es" ? "Servicios" : "Services"}</span><textarea rows={2} placeholder={lang === "es" ? "Ej.: Remodelación de cocinas, baños, pintura" : "e.g. Kitchen remodels, bathrooms, painting"} value={form.services} onChange={(event) => setForm({ ...form, services: event.target.value })}/></label>
       <label><span>{text.area}</span><input value={form.serviceArea} onChange={(event) => setForm({ ...form, serviceArea: event.target.value })}/></label>
       <div className="field-pair"><label><span>{text.website}</span><input inputMode="url" value={form.website} onChange={(event) => setForm({ ...form, website: event.target.value })}/></label><label><span>{text.phone}</span><input type="tel" value={form.phone} onChange={(event) => setForm({ ...form, phone: event.target.value })}/></label></div>
+      <div className="field-pair"><label><span>{lang === "es" ? "Correo electrónico" : "Email"}</span><input type="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })}/></label><label><span>{lang === "es" ? "Licencia" : "License"}</span><input value={form.licenseNumber} onChange={(event) => setForm({ ...form, licenseNumber: event.target.value })}/></label></div>
+      <label><span>{lang === "es" ? "Dirección" : "Address"}</span><textarea rows={2} value={form.address} onChange={(event) => setForm({ ...form, address: event.target.value })}/></label>
       <fieldset className="profile-social-fields"><legend>{text.social}</legend>
         <label><span>{text.facebook}</span><input inputMode="url" placeholder="https://facebook.com/…" value={form.facebookUrl} onChange={(event) => setForm({ ...form, facebookUrl: event.target.value })}/></label>
         <label><span>{text.instagram}</span><input inputMode="url" placeholder="https://instagram.com/…" value={form.instagramUrl} onChange={(event) => setForm({ ...form, instagramUrl: event.target.value })}/></label>
@@ -13650,6 +13783,7 @@ function SettingsScreen({
     website: "",
     address: "",
     profileDescription: "",
+    services: "",
     serviceArea: "",
     facebookUrl: "",
     instagramUrl: "",
@@ -13694,9 +13828,9 @@ function SettingsScreen({
     notifyInvoiceViewed: true,
     notifyEstimateViewed: true,
     notifyContractViewed: true,
-    reviewRequestsEnabled: true,
+    reviewRequestsEnabled: false,
     reviewRequestDelayDays: 3,
-    weeklyProgressEnabled: true,
+    weeklyProgressEnabled: false,
     simpleMode: true,
     logoUrl: null,
     coverUrl: null,
@@ -14008,6 +14142,33 @@ function SettingsScreen({
                 rows={2}
                 value={form.address}
                 onChange={(e) => setForm({ ...form, address: e.target.value })}
+              />
+            </label>
+            {/* Round 2 UX item 6: description, services and service area
+                live in the same Company section as name/phone/email/
+                address/license (they were profile-editor only). */}
+            <label>
+              <span>{lang === "es" ? "Descripción" : "Description"}</span>
+              <textarea
+                rows={3}
+                value={form.profileDescription}
+                onChange={(e) => setForm({ ...form, profileDescription: e.target.value })}
+              />
+            </label>
+            <label>
+              <span>{lang === "es" ? "Servicios" : "Services"}</span>
+              <textarea
+                rows={2}
+                placeholder={lang === "es" ? "Ej.: Remodelación de cocinas, baños, pintura" : "e.g. Kitchen remodels, bathrooms, painting"}
+                value={form.services}
+                onChange={(e) => setForm({ ...form, services: e.target.value })}
+              />
+            </label>
+            <label>
+              <span>{lang === "es" ? "Área de servicio" : "Service area"}</span>
+              <input
+                value={form.serviceArea}
+                onChange={(e) => setForm({ ...form, serviceArea: e.target.value })}
               />
             </label>
             <label>
@@ -18182,6 +18343,7 @@ function QuoteBuilder({
                     placeholder="$0.00"
                     aria-label={lang === "es" ? "Precio" : "Price"}
                     onChange={(e) => updateLine(i, { amount: e.target.value })}
+                    onBlur={(e) => updateLine(i, { amount: formatMoneyInput(e.target.value) })}
                   />
                 )}
               </div>
@@ -18861,11 +19023,11 @@ function buildPaymentReceipt(invoice: Invoice, settings: Settings | null, lang: 
   doc.setFontSize(9); doc.text(companyContact(settings), 42, 744); return doc.output("blob");
 }
 
-type EditableFinancial = Pick<FinancialDocument, "lineItems" | "discountType" | "discountValue" | "taxType" | "taxValue" | "footnote"> & { issueDate: string; dueDate: string };
+type EditableFinancial = Pick<FinancialDocument, "lineItems" | "discountType" | "discountValue" | "taxType" | "taxValue" | "footnote"> & { issueDate: string; dueDate: string; expiryDate: string };
 function FinancialEditor({ lang, kind, document, onCancel, onSaved, onDelete, settings }: { lang: Lang; kind: "invoice" | "quote"; document: FinancialDocument & { id: number }; onCancel: () => void; onSaved: () => void; onDelete: () => void; settings?: Settings | null }) {
   const t = copy[lang];
   const estTerms = estimateTerms(lang, settings ?? null);
-  const [form, setForm] = useState<EditableFinancial>({ lineItems: document.lineItems.map((item) => ({...item})), discountType: document.discountType, discountValue: document.discountValue, taxType: document.taxType, taxValue: document.taxValue, footnote: document.footnote, issueDate: document.issueDate ?? "", dueDate: document.dueDate ?? "" });
+  const [form, setForm] = useState<EditableFinancial>({ lineItems: document.lineItems.map((item) => ({...item})), discountType: document.discountType, discountValue: document.discountValue, taxType: document.taxType, taxValue: document.taxValue, footnote: document.footnote, issueDate: document.issueDate ?? "", dueDate: document.dueDate ?? "", expiryDate: document.expiryDate ?? "" });
   const [showDiscount, setShowDiscount] = useState(money(document.discountValue) > 0);
   const [showTax, setShowTax] = useState(money(document.taxValue) > 0);
   const [reorder, setReorder] = useState(false);
@@ -18903,7 +19065,7 @@ function FinancialEditor({ lang, kind, document, onCancel, onSaved, onDelete, se
   // made saved documents print the same text twice. A description equal
   // to the name is dropped; the name stands on its own.
   const editableItems = () => form.lineItems.filter((item)=>item.description.trim()||(item.name??"").trim()).map((item)=>{const description=item.description.trim();return {description:item.isTitle?"":(description===(item.name??"").trim()?"":description),amount:item.amount,name:item.name??"",quantity:item.quantity??1,discount:item.discount??"0",unit:item.unit??"none" as const,...(item.id?{id:item.id}:{}),...(item.optional?{optional:true}:{}),...(item.isTitle?{isTitle:true}:{})};});
-  const save = async () => { const items=editableItems(); if(!items.length)return;setSaving(true);try{const payload={id:document.id,lineItems:items,discountType:form.discountType,discountValue:showDiscount?form.discountValue:"0",taxType:form.taxType,taxValue:showTax?form.taxValue:"0",subtotal:usd(totals.subtotal),total:usd(kind==="invoice"?totals.total+(document.cardFeeCents??0)/100:totals.total),footnote:form.footnote,depositType:document.depositType??"none",depositValue:document.depositValue??"0"};if(kind==="invoice")await api.updateInvoiceDocument({...payload,issueDate:form.issueDate,dueDate:form.dueDate});else await api.updateQuoteDocument(payload);onSaved();}finally{setSaving(false);}};
+  const save = async () => { const items=editableItems(); if(!items.length)return;setSaving(true);try{const payload={id:document.id,lineItems:items,discountType:form.discountType,discountValue:showDiscount?form.discountValue:"0",taxType:form.taxType,taxValue:showTax?form.taxValue:"0",subtotal:usd(totals.subtotal),total:usd(kind==="invoice"?totals.total+(document.cardFeeCents??0)/100:totals.total),footnote:form.footnote,depositType:document.depositType??"none",depositValue:document.depositValue??"0"};if(kind==="invoice")await api.updateInvoiceDocument({...payload,issueDate:form.issueDate,dueDate:form.dueDate});else await api.updateQuoteDocument({...payload,expiryDate:form.expiryDate});onSaved();}finally{setSaving(false);}};
   // Build 0.3 (item 3): small Preview PDF in the edit header, built live from
   // the current (unsaved) form values.
   const previewPdf = async () => {
@@ -18963,6 +19125,7 @@ function FinancialEditor({ lang, kind, document, onCancel, onSaved, onDelete, se
           the normal Save; "" is the stored form of "no due date", so
           clearing the input in the sheet clears the date. */}
       {kind === "invoice" && <button className="invoice-summary-line" type="button" onClick={() => setDatesSheetOpen(true)}><span>{dateSummary}</span><b>›</b></button>}
+      {kind === "quote" && <button className="invoice-summary-line" type="button" onClick={() => setDatesSheetOpen(true)}><span>{lang === "es" ? "Válido hasta" : "Valid until"}  →  {form.expiryDate ? formatDate(form.expiryDate, lang) : (lang === "es" ? "Sin vencimiento" : "No expiry")}</span><b>›</b></button>}
       <section className="editor-section editor-items-section"><div className="section-title-row"><h2>{t.lineItems}</h2><button type="button" className="text-button" onClick={() => setReorder(!reorder)}>{reorder ? (lang === "es" ? "Listo" : "Done") : (lang === "es" ? "Reordenar" : "Reorder")}</button></div>{form.lineItems.map((item,index)=>{
         const qty = item.quantity ?? 1;
         const lineTotal = Math.max(0, money(item.amount) * qty - money(item.discount ?? "0"));
@@ -19008,6 +19171,7 @@ function FinancialEditor({ lang, kind, document, onCancel, onSaved, onDelete, se
                 placeholder="$0.00"
                 aria-label={lang === "es" ? "Precio" : "Price"}
                 onChange={(e) => patchLine({ amount: e.target.value })}
+                onBlur={(e) => patchLine({ amount: formatMoneyInput(e.target.value) })}
               />
             )}
           </div>
@@ -19043,6 +19207,7 @@ function FinancialEditor({ lang, kind, document, onCancel, onSaved, onDelete, se
       <span className="doc-save-total">{t.total}: {usd(kind === "invoice" ? totals.total + (document.cardFeeCents ?? 0) / 100 : totals.total)}</span>
       <button type="button" className="primary-button" disabled={saving} onClick={() => void save()}>{saving ? t.saving : t.save}</button>
     </div>
+    {kind === "quote" && datesSheetOpen && <div className={`client-sheet-backdrop${datesSheetClosing ? " closing" : ""}`} role="presentation" onClick={(e) => { if (e.target === e.currentTarget) closeDatesSheet(); }}><section className="client-sheet invoice-option-sheet" role="dialog" aria-modal="true" aria-label={lang === "es" ? "Válido hasta" : "Valid until"}><div className="sheet-handle"/><header><h2>{lang === "es" ? "Válido hasta" : "Valid until"}</h2><button type="button" className="sheet-save-btn" onClick={closeDatesSheet}>{t.done}</button></header><div className="compact-form"><label><span>{lang === "es" ? "Válido hasta" : "Valid until"}</span><input type="date" value={form.expiryDate} onChange={(e) => setForm({ ...form, expiryDate: e.target.value })}/></label></div></section></div>}
     {kind === "invoice" && datesSheetOpen && <div className={`client-sheet-backdrop${datesSheetClosing ? " closing" : ""}`} role="presentation" onClick={(e) => { if (e.target === e.currentTarget) closeDatesSheet(); }}><section className="client-sheet invoice-option-sheet" role="dialog" aria-modal="true" aria-label={lang === "es" ? "Detalles de la factura" : "Invoice Details"}><div className="sheet-handle"/><header><h2>{lang === "es" ? "Detalles de la factura" : "Invoice Details"}</h2><button type="button" className="sheet-save-btn" onClick={closeDatesSheet}>{t.done}</button></header><div className="compact-form"><label><span>{t.issueDate}</span><input type="date" value={form.issueDate} onChange={(e) => setForm({ ...form, issueDate: e.target.value })}/></label><label><span>{t.dueDate}</span><input type="date" value={form.dueDate} onChange={(e) => setForm({ ...form, dueDate: e.target.value })}/></label></div></section></div>}
     {editorPreviewSheet.render && editorPreviewSheet.value && <div className={`sheet-backdrop editor-preview-overlay${editorPreviewSheet.closing ? " closing" : ""}`} role="presentation" onClick={(e)=>{if(e.target===e.currentTarget)closeEditorPreview();}}><section className="more-sheet editor-preview-sheet" role="dialog" aria-modal="true" aria-label={lang === "es" ? "Vista previa del documento" : "Document preview"}><div className="sheet-handle"/><header className="sheet-header-row"><button type="button" className="text-button" onClick={()=>closeEditorPreview()}>{t.close}</button><h2>{lang === "es" ? "Vista previa" : "Preview"}</h2><span className="editor-header-actions"><button type="button" className="sheet-save-btn" onClick={() => setSendSheetOpen(true)}>{lang === "es" ? "Enviar" : "Send"}</button></span></header>{editorPreviewSheet.value ? <div className="editor-preview-paper"><PdfFrame blob={editorPreviewSheet.value} title={lang === "es" ? "Vista previa del documento" : "Document preview"} lang={lang} zoomable /></div> : <div className="loading-block"/>}</section>{sendSheetOpen && editorPreview && <PreviewSendSheet lang={lang} kind={kind} document={document} pdfBlob={editorPreview} onClose={() => setSendSheetOpen(false)} onSent={() => { setSendSheetOpen(false); closeEditorPreview(); }} />}</div>}
     </section>
@@ -19831,8 +19996,9 @@ function QuotePreview({
   useEffect(() => { if (!quote) return; let cancelled = false; void (async () => { const base = await buildQuotePdf(quote, settings, lang, { discount: t.discount, tax: t.tax, paymentInstructions: t.paymentInstructions }); const final = await appendAttachmentsToBlob(base, attachmentsQuery.data, lang); if (!cancelled) setBlob(final); })(); return () => { cancelled = true; }; }, [quote, settings, lang, attachmentsQuery.data]);
   const [duplicateError, setDuplicateError] = useState("");
   const duplicate = useMutation({mutationFn:()=>api.duplicateQuote({id:quoteId}),onMutate:()=>setDuplicateError(""),onSuccess:async(r)=>{await qc.invalidateQueries({queryKey:["quotes"]});setMoreOpen(false);onOpenQuote(r.id);},onError:(e)=>handleLimitError(e,()=>setDuplicateError(actionErrorMessage(e)))});
-  const convert = useMutation({mutationFn:()=>api.convertQuoteToInvoice({quoteId:quoteId,today:localToday()}),onSuccess:async(r)=>{await qc.invalidateQueries({queryKey:["invoices"]});await qc.invalidateQueries({queryKey:["quotes"]});onOpenInvoice(r.invoiceId);},onError:(e)=>handleLimitError(e,()=>{})});
+  const convert = useMutation({mutationFn:(amount?:string)=>api.convertQuoteToInvoice({quoteId:quoteId,today:localToday(),amount}),onSuccess:async(r)=>{await qc.invalidateQueries({queryKey:["invoices"]});await qc.invalidateQueries({queryKey:["quotes"]});onOpenInvoice(r.invoiceId);},onError:(e)=>handleLimitError(e,()=>{})});
   const [confirmConvert, setConfirmConvert] = useState(false);
+  const [convertAmount, setConvertAmount] = useState("");
   const remove = useMutation({mutationFn:()=>api.deleteQuote({id:quoteId}),onSuccess:async()=>{await qc.invalidateQueries({queryKey:["quotes"]});onBack();}});
   // A stale remembered id (deleted estimate, or another account's id left in
   // sessionStorage) lands here with nothing to show. Bounce back instead of
@@ -19925,7 +20091,7 @@ function QuotePreview({
       </FloatPopup>
     )}
     {sendSheetOpen&&<SendSheet lang={lang} kind="quote" id={quote.id} docLabel={capFirst(estTerms.singular)} docNumber={`#${quote.id}`} clientName={quote.clientName} clientEmail={quote.clientEmail} companyName={settings?.companyName ?? ""} blob={blob} filename={filename} title={capFirst(estTerms.singular)} markSent={async()=>{if(!quote.sentAt)await api.sendQuoteVersion({id:quote.id});await refresh();}} onClose={()=>setSendSheetOpen(false)}/>}
-    {moreOpenSheet.render && <div className={`sheet-backdrop${moreOpenSheet.closing ? " closing" : ""}`} role="presentation" onClick={(e)=>{if(e.target===e.currentTarget)setMoreOpen(false);}}><section className="more-sheet" role="dialog" aria-modal="true" aria-label={lang==="es"?"Más acciones":"More actions"}><div className="sheet-handle"/><h2>{lang==="es"?`Opciones de ${estTerms.singular}`:`${capFirst(estTerms.singular)} options`}</h2>{settings?.onlineSignatureEnabled !== false && <button onClick={()=>{setMoreOpen(false);setSignatureOpen(true);}}><Icon><path d="M4 18c5-7 8 3 16-8M5 21h14"/></Icon><span>{signature.data?.signature?(lang==="es"?"Actualizar firma":"Update client signature"):(lang==="es"?"Obtener firma del cliente":"Collect client signature")}</span></button>}{quote.convertedToInvoiceId?<button onClick={()=>onOpenInvoice(quote.convertedToInvoiceId as number)}><FileIcon/><span>{lang==="es"?"Ver factura creada":"View created invoice"}</span></button>:!confirmConvert?<button onClick={()=>setConfirmConvert(true)}><FileIcon/><span>{lang==="es"?`Convertir ${estTerms.singular} en factura`:`Convert ${estTerms.singular} to invoice`}</span></button>:<div className="sheet-delete-confirm"><strong>{lang==="es"?`¿Crear factura por ${usd(money(quote.total))} para ${quote.clientName}?`:`Create a ${usd(money(quote.total))} invoice for ${quote.clientName}?`}</strong><button className="primary-button" disabled={convert.isPending} onClick={()=>{setConfirmConvert(false);convert.mutate();}}>{lang==="es"?"Sí, crear factura":"Yes, create invoice"}</button><button onClick={()=>setConfirmConvert(false)}>{lang==="es"?"Cancelar":"Cancel"}</button></div>}<button disabled={!blob} onClick={()=>blob&&nativeShare(blob,filename,capFirst(estTerms.singular))}><ShareIcon/><span>{lang==="es"?"Compartir PDF":"Share PDF"}</span></button><button disabled={!blob} onClick={()=>blob&&downloadPdfAsImage(blob,filename)}><CameraIcon/><span>{lang==="es"?"Descargar como imagen":"Download as image"}</span></button><button className="duplicate-action" disabled={duplicate.isPending} onClick={()=>duplicate.mutate()}><Icon><path d="M8 8h11v11H8zM5 16H3V3h13v2"/></Icon><span>{lang==="es"?`Duplicar ${estTerms.singular}`:`Duplicate ${estTerms.singular}`}</span></button>{duplicateError&&<p className="status error">{duplicateError}</p>}{!confirmDelete?<button className="danger-row" onClick={()=>setConfirmDelete(true)}><TrashIcon/><span>{lang==="es"?`Eliminar ${estTerms.singular}`:`Delete ${estTerms.singular}`}</span></button>:<div className="sheet-delete-confirm"><strong>{lang==="es"?"¿Eliminar permanentemente?":"Delete permanently?"}</strong><button className="danger-button" onClick={()=>remove.mutate()}>{lang==="es"?"Sí, eliminar":"Yes, delete"}</button><button onClick={()=>setConfirmDelete(false)}>{lang==="es"?"Cancelar":"Cancel"}</button></div>}</section></div>}
+    {moreOpenSheet.render && <div className={`sheet-backdrop${moreOpenSheet.closing ? " closing" : ""}`} role="presentation" onClick={(e)=>{if(e.target===e.currentTarget)setMoreOpen(false);}}><section className="more-sheet" role="dialog" aria-modal="true" aria-label={lang==="es"?"Más acciones":"More actions"}><div className="sheet-handle"/><h2>{lang==="es"?`Opciones de ${estTerms.singular}`:`${capFirst(estTerms.singular)} options`}</h2>{settings?.onlineSignatureEnabled !== false && <button onClick={()=>{setMoreOpen(false);setSignatureOpen(true);}}><Icon><path d="M4 18c5-7 8 3 16-8M5 21h14"/></Icon><span>{signature.data?.signature?(lang==="es"?"Actualizar firma":"Update client signature"):(lang==="es"?"Obtener firma del cliente":"Collect client signature")}</span></button>}{quote.convertedToInvoiceId?<button onClick={()=>onOpenInvoice(quote.convertedToInvoiceId as number)}><FileIcon/><span>{lang==="es"?"Ver factura creada":"View created invoice"}</span></button>:!confirmConvert?<button onClick={()=>setConfirmConvert(true)}><FileIcon/><span>{lang==="es"?`Convertir ${estTerms.singular} en factura`:`Convert ${estTerms.singular} to invoice`}</span></button>:<div className="sheet-delete-confirm"><strong>{lang==="es"?`¿Crear factura por ${usd(money(quote.total))} para ${quote.clientName}?`:`Create a ${usd(money(quote.total))} invoice for ${quote.clientName}?`}</strong><label className="convert-amount-row"><span>{lang==="es"?"Monto parcial (vacío = total)":"Partial amount (blank = full total)"}</span><input inputMode="decimal" value={convertAmount} onChange={(e)=>setConvertAmount(e.target.value)} placeholder={usd(money(quote.total))}/></label><div className="convert-pct-row">{[25,50,75].map((p)=><button type="button" key={p} onClick={()=>setConvertAmount((money(quote.total)*p/100).toFixed(2))}>{p}%</button>)}</div><button className="primary-button" disabled={convert.isPending} onClick={()=>{setConfirmConvert(false);convert.mutate(convertAmount.trim()||undefined);}}>{lang==="es"?"Sí, crear factura":"Yes, create invoice"}</button><button onClick={()=>setConfirmConvert(false)}>{lang==="es"?"Cancelar":"Cancel"}</button></div>}<button disabled={!blob} onClick={()=>blob&&nativeShare(blob,filename,capFirst(estTerms.singular))}><ShareIcon/><span>{lang==="es"?"Compartir PDF":"Share PDF"}</span></button><button disabled={!blob} onClick={()=>blob&&downloadPdfAsImage(blob,filename)}><CameraIcon/><span>{lang==="es"?"Descargar como imagen":"Download as image"}</span></button><button className="duplicate-action" disabled={duplicate.isPending} onClick={()=>duplicate.mutate()}><Icon><path d="M8 8h11v11H8zM5 16H3V3h13v2"/></Icon><span>{lang==="es"?`Duplicar ${estTerms.singular}`:`Duplicate ${estTerms.singular}`}</span></button>{duplicateError&&<p className="status error">{duplicateError}</p>}{!confirmDelete?<button className="danger-row" onClick={()=>setConfirmDelete(true)}><TrashIcon/><span>{lang==="es"?`Eliminar ${estTerms.singular}`:`Delete ${estTerms.singular}`}</span></button>:<div className="sheet-delete-confirm"><strong>{lang==="es"?"¿Eliminar permanentemente?":"Delete permanently?"}</strong><button className="danger-button" onClick={()=>remove.mutate()}>{lang==="es"?"Sí, eliminar":"Yes, delete"}</button><button onClick={()=>setConfirmDelete(false)}>{lang==="es"?"Cancelar":"Cancel"}</button></div>}</section></div>}
   </main>;
 }
 
@@ -19988,6 +20154,7 @@ function InvoicesScreen({
     return () => window.clearTimeout(timer);
   }, [glowQuoteId]);
   const [confirmConvertQuoteId, setConfirmConvertQuoteId] = useState<number | null>(null);
+  const [convertPartialAmount, setConvertPartialAmount] = useState("");
   const [invSearch, setInvSearch] = useState("");
   const [invStatus, setInvStatus] = useState<"all" | InvoiceStatus>("all");
   const [estSearch, setEstSearch] = useState("");
@@ -20036,7 +20203,7 @@ function InvoicesScreen({
   );
   const estTerms = estimateTerms(lang, settings); const estimateWord = capFirst(estTerms.plural);
   const convertQuote = useMutation({ mutationFn: (id: number) => api.convertQuoteToJob({ id, today: localToday() }), onSuccess: () => { qc.invalidateQueries({ queryKey: ["quotes"] }); qc.invalidateQueries({ queryKey: ["jobs"] }); } });
-  const quoteInvoice = useMutation({ mutationFn: (id: number) => api.convertQuoteToInvoice({ quoteId: id, today: localToday() }), onSuccess: (r) => { qc.invalidateQueries({ queryKey: ["invoices"] }); setScreen({ name: "invoicePreview", invoiceId: r.invoiceId }); }, onError: (e) => handleLimitError(e, () => {}) });
+  const quoteInvoice = useMutation({ mutationFn: (v: { id: number; amount?: string }) => api.convertQuoteToInvoice({ quoteId: v.id, today: localToday(), amount: v.amount }), onSuccess: (r) => { qc.invalidateQueries({ queryKey: ["invoices"] }); setScreen({ name: "invoicePreview", invoiceId: r.invoiceId }); }, onError: (e) => handleLimitError(e, () => {}) });
   const status = useMutation({
     mutationFn: ({ id, status }: { id: number; status: InvoiceStatus }) =>
       api.updateInvoiceStatus({ id, status }),
@@ -20283,7 +20450,7 @@ function InvoicesScreen({
               <span className="ck-est-row-ref">#{quote.id} · v{quote.versionNumber}{quote.expiryDate ? ` · ${formatDate(quote.expiryDate, lang)}` : ""}</span>
             </span>
             <button type="button" className={`ck-doc-chev${expanded ? " open" : ""}`} aria-label={expanded ? (lang === "es" ? "Ocultar acciones" : "Hide actions") : (lang === "es" ? "Mostrar acciones" : "Show actions")} aria-expanded={expanded} onClick={() => toggleExpand(rowKey)}><Icon size={15}><path d="m6 9 6 6 6-6" /></Icon></button>
-            {expanded && <div className="row-actions ck-doc-subrow"><button onClick={() => setScreen({ name: "quotePreview", quoteId: quote.id })}>{t.previewPdf}</button>{quote.convertedToInvoiceId ? <button onClick={() => setScreen({ name: "invoicePreview", invoiceId: quote.convertedToInvoiceId as number })}>{lang === "es" ? "Ver factura" : "View invoice"}</button> : confirmConvertQuoteId === quote.id ? <><strong>{lang === "es" ? `¿Crear factura de ${usd(money(quote.total))}?` : `Create ${usd(money(quote.total))} invoice?`}</strong><button className="primary-button" disabled={quoteInvoice.isPending} onClick={() => { setConfirmConvertQuoteId(null); quoteInvoice.mutate(quote.id); }}>{lang === "es" ? "Sí, crear" : "Yes, create"}</button><button onClick={() => setConfirmConvertQuoteId(null)}>{lang === "es" ? "Cancelar" : "Cancel"}</button></> : <button onClick={() => setConfirmConvertQuoteId(quote.id)}>{t.convertInvoice}</button>}{!quote.jobId && <button onClick={() => convertQuote.mutate(quote.id)}>{t.convertJob}</button>}</div>}
+            {expanded && <div className="row-actions ck-doc-subrow"><button onClick={() => setScreen({ name: "quotePreview", quoteId: quote.id })}>{t.previewPdf}</button>{quote.convertedToInvoiceId ? <button onClick={() => setScreen({ name: "invoicePreview", invoiceId: quote.convertedToInvoiceId as number })}>{lang === "es" ? "Ver factura" : "View invoice"}</button> : confirmConvertQuoteId === quote.id ? <><strong>{lang === "es" ? `¿Crear factura de ${usd(money(quote.total))}?` : `Create ${usd(money(quote.total))} invoice?`}</strong><input className="convert-amount-input" inputMode="decimal" value={convertPartialAmount} onChange={(ev) => setConvertPartialAmount(ev.target.value)} placeholder={lang === "es" ? "Monto parcial (vacío = total)" : "Partial amount (blank = full)"} aria-label={lang === "es" ? "Monto parcial" : "Partial amount"} /><button className="primary-button" disabled={quoteInvoice.isPending} onClick={() => { setConfirmConvertQuoteId(null); quoteInvoice.mutate({ id: quote.id, amount: convertPartialAmount.trim() || undefined }); }}>{lang === "es" ? "Sí, crear" : "Yes, create"}</button><button onClick={() => setConfirmConvertQuoteId(null)}>{lang === "es" ? "Cancelar" : "Cancel"}</button></> : <button onClick={() => setConfirmConvertQuoteId(quote.id)}>{t.convertInvoice}</button>}{!quote.jobId && <button onClick={() => convertQuote.mutate(quote.id)}>{t.convertJob}</button>}</div>}
           </TapArticle>
           </SwipeRow>
           );
@@ -20354,6 +20521,7 @@ function InvoiceBuilder({
   const qc = useQueryClient();
   const jobQuery = useQuery({ queryKey: ["job", jobId], enabled: Boolean(jobId), queryFn: () => api.getJob({ id: jobId ?? 0 }) });
   const invoicesQuery = useQuery({ queryKey: ["invoices"], queryFn: () => api.listInvoices({}) });
+  const jobsQuery = useQuery({ queryKey: ["jobs", ""], queryFn: () => api.listJobs({ search: "" }) });
   const [activeSheet, setActiveSheet] = useState<"details" | "discount" | "tax" | null>(null);
   // Danny 2026-10-15: the client picker/name/details stack is one row now;
   // this state opens the sheet that holds all three.
@@ -20549,6 +20717,9 @@ function InvoiceBuilder({
       <FloatingDocHeader lang={lang} title={t.newInvoice} onExit={exitAndSave} onPreview={() => setPreviewOpen(true)} saveLabel={t.save} saving={save.isPending} />
       <div className="floating-doc-body">
       <DocClientRow lang={lang} clientName={form.clientName} jobAddress={form.jobAddress} clientPhone={form.clientPhone} clientEmail={form.clientEmail} onOpen={() => setClientSheetOpen(true)} missing={missing === "client" || missing === "email"} rowRef={clientRowRef} />
+      {/* Round 2 UX item 1: link the invoice to a job from the builder —
+          picking a job also fills the client fields from the job. */}
+      <label className="doc-job-picker"><span>{lang === "es" ? "Trabajo vinculado" : "Linked job"}</span><select value={form.jobId ?? ""} onChange={(e) => { const id = e.target.value ? Number(e.target.value) : null; const job = (jobsQuery.data?.jobs ?? []).find((j) => j.id === id); if (job) setForm({ ...form, jobId: job.id, clientId: job.clientId, clientName: job.clientName, clientPhone: job.clientPhone, clientEmail: job.clientEmail, jobAddress: job.jobAddress, jobType: job.jobType }); else setForm({ ...form, jobId: null }); }}><option value="">{lang === "es" ? "Sin trabajo vinculado" : "No job linked"}</option>{(jobsQuery.data?.jobs ?? []).filter((j) => !form.clientId || j.clientId === form.clientId).map((j) => <option key={j.id} value={j.id}>{j.clientName} · {j.jobType}</option>)}</select></label>
       {draftOffered && <div className="draft-restored-notice" role="status"><span>{lang === "es" ? "Tienes un borrador sin guardar" : "You have an unsaved draft"}</span><span className="draft-notice-actions"><button type="button" className="draft-resume-btn" onClick={resumeDraft}>{lang === "es" ? "Continuar" : "Resume"}</button><button type="button" onClick={discardDraft}>{lang === "es" ? "Descartar" : "Discard"}</button></span></div>}
       <button className="invoice-summary-line" type="button" onClick={() => setActiveSheet("details")}><span>{dateSummary}</span><b>›</b></button>
       {/* Build 2.0: line items stand alone — no card-within-a-card; the
@@ -20563,7 +20734,7 @@ function InvoiceBuilder({
           <div className="doc-line-top"><span className="b06-grip" role="button" tabIndex={0} aria-label={lang === "es" ? `Arrastrar para reordenar la partida ${index + 1}` : `Drag to reorder item ${index + 1}`} onPointerDown={(e) => onGripPointerDown(e, index)} onPointerMove={onGripPointerMove} onPointerUp={endGripDrag} onPointerCancel={endGripDrag} onKeyDown={(e) => onGripKeyDown(e, index)}><Icon size={20}><path d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01" /></Icon></span>{item.isTitle ? <span className="doc-line-title-chip">{lang === "es" ? "Título" : "Headline"}</span> : !itemNamed ? <span className="doc-line-index">{lang === "es" ? `Partida ${index + 1}` : `Item ${index + 1}`}</span> : null}{!item.isTitle && !isBlankLine && <span className="doc-line-total">{usd(lineTotal)}</span>}{form.lineItems.length > 1 && <button type="button" className="doc-line-remove" aria-label={lang === "es" ? "Eliminar partida" : "Remove item"} onClick={() => setForm({ ...form, lineItems: form.lineItems.filter((_, i) => i !== index) })}>×</button>}</div>
           <div className="doc-line-inline">
             <input className="doc-line-name-input" value={item.name ?? ""} placeholder={item.isTitle ? (lang === "es" ? "Materiales / Alcance…" : "Materials / Scope of work…") : (lang === "es" ? "Trabajo / Material" : "Work / Material")} aria-label={item.isTitle ? (lang === "es" ? "Título" : "Headline") : (lang === "es" ? "Nombre" : "Name")} onChange={(e) => patchLine({ name: e.target.value })} />
-            {!item.isTitle && <input className="doc-line-price-input" inputMode="decimal" value={item.amount} placeholder="$0.00" aria-label={lang === "es" ? "Precio" : "Price"} onChange={(e) => patchLine({ amount: e.target.value })} />}
+            {!item.isTitle && <input className="doc-line-price-input" inputMode="decimal" value={item.amount} placeholder="$0.00" aria-label={lang === "es" ? "Precio" : "Price"} onChange={(e) => patchLine({ amount: e.target.value })} onBlur={(e) => patchLine({ amount: formatMoneyInput(e.target.value) })} />}
           </div>
           {!item.isTitle && (
             <button type="button" className="doc-line-summary" onClick={() => setEditingItem(index)} aria-label={`${lang === "es" ? "Editar descripción" : "Edit description"} ${index + 1}`}>
@@ -20622,7 +20793,7 @@ function InvoiceBuilder({
       />
     )}
     {activeSheet && <div className={`client-sheet-backdrop${sheetClosing ? " closing" : ""}`} role="presentation" onClick={(e) => { if (e.target === e.currentTarget) commitAdjustmentAndClose(); }}><section className="client-sheet invoice-option-sheet" role="dialog" aria-modal="true" aria-label={activeSheet === "details" ? "Invoice Details" : activeSheet === "discount" ? t.discount : t.tax}><div className="sheet-handle"/><header><h2>{activeSheet === "details" ? (lang === "es" ? "Detalles de la factura" : "Invoice Details") : activeSheet === "discount" ? t.discount : t.tax}</h2><button type="button" className="sheet-save-btn" onClick={commitAdjustmentAndClose}>{t.done}</button></header>
-      {activeSheet === "details" ? <div className="compact-form"><label><span>{t.issueDate}</span><input type="date" value={form.issueDate} onChange={(e) => setForm({ ...form, issueDate: e.target.value })}/></label><label><span>{t.dueDate}</span><input type="date" value={form.dueDate} onChange={(e) => setForm({ ...form, dueDate: e.target.value })}/></label><label><span>{lang === "es" ? "Número de factura" : "Invoice number"}</span><input value={form.invoiceNumber} onChange={(e) => setForm({ ...form, invoiceNumber: e.target.value })}/><small>{lang === "es" ? "Asignado automáticamente; puedes cambiarlo." : "Assigned automatically — you can change it."}</small></label></div> : <div className="invoice-adjustment-sheet"><AdjustmentField lang={lang} label={activeSheet === "discount" ? t.discount : t.tax} type={activeSheet === "discount" ? form.discountType : form.taxType} value={activeSheet === "discount" ? form.discountValue : form.taxValue} onType={(value) => activeSheet === "discount" ? setForm({ ...form, discountType: value }) : setForm({ ...form, taxType: value })} onValue={(value) => activeSheet === "discount" ? setForm({ ...form, discountValue: value }) : setForm({ ...form, taxValue: value })} onCollapse={commitAdjustmentAndClose}/><button type="button" className="primary-button" onClick={commitAdjustmentAndClose}>{lang === "es" ? "Agregar" : "Add"} {activeSheet === "discount" ? t.discount.toLowerCase() : t.tax.toLowerCase()}</button><button type="button" className="text-button" onClick={() => { activeSheet === "discount" ? setDiscountEnabled(false) : setTaxEnabled(false); closeSheet(); }}>{lang === "es" ? "Quitar" : "Remove"}</button></div>}
+      {activeSheet === "details" ? <div className="compact-form"><label><span>{t.issueDate}</span><input type="date" value={form.issueDate} onChange={(e) => setForm({ ...form, issueDate: e.target.value })}/></label><label><span>{lang === "es" ? "Condiciones de pago" : "Payment terms"}</span><select defaultValue="" onChange={(e) => { const days = e.target.value === "" ? null : Number(e.target.value); if (days === null || !form.issueDate) return; const d = new Date(`${form.issueDate}T12:00:00`); d.setDate(d.getDate() + days); setForm({ ...form, dueDate: d.toLocaleDateString("en-CA") }); }}><option value="">{lang === "es" ? "Fecha personalizada" : "Custom date"}</option><option value="0">{lang === "es" ? "Al recibir" : "Due on receipt"}</option><option value="14">Net 14</option><option value="30">Net 30</option><option value="60">Net 60</option></select><small>{form.dueDate ? `${lang === "es" ? "Vence" : "Due"}: ${formatDate(form.dueDate, lang)}` : (lang === "es" ? "Elige un plazo para fijar el vencimiento." : "Pick a term to set the due date.")}</small></label><label><span>{t.dueDate}</span><input type="date" value={form.dueDate} onChange={(e) => setForm({ ...form, dueDate: e.target.value })}/></label><label><span>{lang === "es" ? "Número de factura" : "Invoice number"}</span><input value={form.invoiceNumber} onChange={(e) => setForm({ ...form, invoiceNumber: e.target.value })}/><small>{lang === "es" ? "Asignado automáticamente; puedes cambiarlo." : "Assigned automatically — you can change it."}</small></label></div> : <div className="invoice-adjustment-sheet"><AdjustmentField lang={lang} label={activeSheet === "discount" ? t.discount : t.tax} type={activeSheet === "discount" ? form.discountType : form.taxType} value={activeSheet === "discount" ? form.discountValue : form.taxValue} onType={(value) => activeSheet === "discount" ? setForm({ ...form, discountType: value }) : setForm({ ...form, taxType: value })} onValue={(value) => activeSheet === "discount" ? setForm({ ...form, discountValue: value }) : setForm({ ...form, taxValue: value })} onCollapse={commitAdjustmentAndClose}/><button type="button" className="primary-button" onClick={commitAdjustmentAndClose}>{lang === "es" ? "Agregar" : "Add"} {activeSheet === "discount" ? t.discount.toLowerCase() : t.tax.toLowerCase()}</button><button type="button" className="text-button" onClick={() => { activeSheet === "discount" ? setDiscountEnabled(false) : setTaxEnabled(false); closeSheet(); }}>{lang === "es" ? "Quitar" : "Remove"}</button></div>}
     </section></div>}
     {previewOpen && <DocumentDesignOverlay lang={lang} kind="invoice" document={preview} settings={settings} onClose={() => setPreviewOpen(false)} onConfirm={async (design, saveDefault) => { setForm((current) => ({ ...current, ...design })); if (saveDefault) await api.saveDocumentDesignDefault(design); setPreviewOpen(false); }}/>}
     </section>
@@ -20846,6 +21017,10 @@ function InvoicePreview({
   // Build 0.4 (item 3): Send opens the send-options sheet.
   const [sendSheetOpen,setSendSheetOpen]=useState(false);
   useEscapeToClose(sendSheetOpen,()=>setSendSheetOpen(false));
+  // Round 2 follow-up item 18: mirror the estimate send confirmation —
+  // Send asks first, then opens the send-options sheet.
+  const [confirmSendOpen, setConfirmSendOpen] = useState(false);
+  useEscapeToClose(confirmSendOpen, () => setConfirmSendOpen(false));
   // Build 0.6 (item 16): "Send payment receipt" opens its own share sheet.
   const [receiptSheetOpen,setReceiptSheetOpen]=useState(false);
   useEscapeToClose(receiptSheetOpen,()=>setReceiptSheetOpen(false));
@@ -20882,7 +21057,7 @@ function InvoicePreview({
   // Payment actions now go through the payment sheet (details + history).
   // Build 0.4 (item 3): Send opens the send-options sheet; each option marks
   // the invoice sent first, then performs its action.
-  const sendInvoice=()=>{buzz(8);setSendSheetOpen(true);};
+  const sendInvoice=()=>{buzz(8);setConfirmSendOpen(true);};
   const markInvoiceSent=async()=>{if(invoice.status==="draft")await api.updateInvoiceStatus({id:invoice.id,status:"sent"});await refresh();};
   return <main className="page financial-detail-page">
     <PageHeader lang={lang} title={invoice.invoiceNumber || `INV${String(invoice.id).padStart(4,"0")}`} onBack={onBack} actions={<button className="customize-button" onClick={()=>setDesignOpen(true)}>{lang==="es"?"Personalizar":"Customize"}</button>}/>
@@ -20972,6 +21147,21 @@ function InvoicePreview({
     {signatureOpen&&<SignatureDialog lang={lang} kind="invoice" id={invoice.id} onClose={()=>setSignatureOpen(false)} onSaved={async()=>{await qc.invalidateQueries({queryKey:["financial-signature","invoice",invoiceId]});setSignatureOpen(false);}}/>}
     {moreOpenSheet.render && <div className={`sheet-backdrop${moreOpenSheet.closing ? " closing" : ""}`} role="presentation" onClick={(e)=>{if(e.target===e.currentTarget)setMoreOpen(false);}}><section className="more-sheet" role="dialog" aria-modal="true" aria-label={lang==="es"?"Más acciones":"More actions"}><div className="sheet-handle"/><h2>{lang==="es"?"Opciones de factura":"Invoice options"}</h2><button disabled={invoice.payments.length===0} onClick={()=>{buzz(8);setMoreOpen(false);setReceiptSheetOpen(true);}}><GlyphInvoice /><span>{lang==="es"?"Enviar recibo de pago":"Send payment receipt"}</span></button><button disabled={!blob} onClick={()=>blob&&nativeShare(blob,filename,t.invoices)}><ShareIcon/><span>{lang==="es"?"Compartir PDF":"Share PDF"}</span></button><button disabled={!blob} onClick={()=>blob&&downloadPdfAsImage(blob,filename)}><CameraIcon/><span>{lang==="es"?"Descargar como imagen":"Download as image"}</span></button>{settings?.onlineSignatureEnabled !== false && <button onClick={()=>{setMoreOpen(false);setSignatureOpen(true);}}><Icon><path d="M4 18c5-7 8 3 16-8M5 21h14"/></Icon><span>{signature.data?.signature?(lang==="es"?"Actualizar firma":"Update client signature"):(lang==="es"?"Obtener firma del cliente":"Collect client signature")}</span></button>}<button className="duplicate-action" disabled={duplicate.isPending} onClick={()=>duplicate.mutate()}><Icon><path d="M8 8h11v11H8zM5 16H3V3h13v2"/></Icon><span>{lang==="es"?"Duplicar factura":"Duplicate invoice"}</span></button>{duplicateError&&<p className="status error">{duplicateError}</p>}{!confirmDelete?<button className="danger-row" onClick={()=>setConfirmDelete(true)}><TrashIcon/><span>{lang==="es"?"Eliminar factura":"Delete invoice"}</span></button>:<div className="sheet-delete-confirm"><strong>{lang==="es"?"¿Eliminar permanentemente?":"Delete permanently?"}</strong><button className="danger-button" onClick={()=>remove.mutate()}>{lang==="es"?"Sí, eliminar":"Yes, delete"}</button><button onClick={()=>setConfirmDelete(false)}>{lang==="es"?"Cancelar":"Cancel"}</button></div>}</section></div>}
 {paymentSheetOpen&&invoice&&<PaymentSheet lang={lang} invoice={invoice} onClose={()=>setPaymentSheetOpen(false)} onSaved={async()=>{await refresh();}}/>}
+{confirmSendOpen && (
+      <FloatPopup lang={lang} title={lang === "es" ? "¿Enviar esta factura?" : "Send this invoice?"} onClose={() => setConfirmSendOpen(false)}>
+        {(close) => (
+          <>
+            <p>{lang === "es"
+              ? `Vas a enviar la factura ${invoice.invoiceNumber || `INV-${String(invoice.id).padStart(4,"0")}`} por ${usd(money(invoice.totalWithLateFee))} a ${invoice.clientName}. Elige cómo enviarla en el siguiente paso.`
+              : `You're about to send invoice ${invoice.invoiceNumber || `INV-${String(invoice.id).padStart(4,"0")}`} for ${usd(money(invoice.totalWithLateFee))} to ${invoice.clientName}. You'll choose how to send it in the next step.`}</p>
+            <div className="dual-actions">
+              <button type="button" className="secondary-button" onClick={close}>{lang === "es" ? "Cancelar" : "Cancel"}</button>
+              <button type="button" className="primary-button" onClick={() => { close(); setSendSheetOpen(true); }}>{lang === "es" ? "Enviar" : "Send"}</button>
+            </div>
+          </>
+        )}
+      </FloatPopup>
+    )}
 {sendSheetOpen&&<SendSheet lang={lang} kind="invoice" id={invoice.id} docLabel={lang==="es"?"Factura":"Invoice"} docNumber={invoice.invoiceNumber || `INV-${String(invoice.id).padStart(4,"0")}`} clientName={invoice.clientName} clientEmail={invoice.clientEmail} companyName={settings?.companyName ?? ""} blob={blob} filename={filename} title={t.invoices} markSent={markInvoiceSent} onClose={()=>setSendSheetOpen(false)}/>}
 {receiptSheetOpen&&<ReceiptSendSheet lang={lang} invoice={invoice} settings={settings} onClose={()=>setReceiptSheetOpen(false)}/>}
   </main>;
@@ -21093,7 +21283,9 @@ function ClientForm({
     queryFn: () => api.listClients({ search: "" }),
   });
   const save = useMutation({
-    mutationFn: () => api.saveClient(form),
+    // Round 2 UX item 14: a primary address left unlabeled is saved as
+    // "Home" so the property label is never a mystery blank later.
+    mutationFn: () => api.saveClient({ ...form, addresses: form.addresses.map((entry) => entry.primary && !entry.label.trim() && entry.address.trim() ? { ...entry, label: lang === "es" ? "Casa" : "Home" } : entry) }),
     onSuccess: (r) => onSaved(r.id),
   });
   const addTag = () => {
@@ -21176,6 +21368,7 @@ function ClientForm({
                 aria-label={t.address}
                 onChange={(e) => patchAddress(index, { address: e.target.value })}
               />
+              <span className="client-address-label-caption">{lang === "es" ? "Propiedad" : "Property"}</span>
               <input
                 className="ck-input client-address-label"
                 value={entry.label}
@@ -21184,7 +21377,7 @@ function ClientForm({
                 aria-label={lang === "es" ? "Etiqueta de la dirección" : "Address label"}
                 onChange={(e) => patchAddress(index, { label: e.target.value })}
               />
-              <small className="client-address-label-hint">{lang === "es" ? "Etiqueta opcional para reconocer esta dirección al elegirla después (ej. Casa, Oficina)." : "Optional label so you can recognize this address when picking it later (e.g. Home, Office)."}</small>
+              <small className="client-address-label-hint">{lang === "es" ? "Qué propiedad es esta dirección, para reconocerla al elegirla después (ej. Casa, Oficina). Si lo dejas vacío, se guarda como Casa en la dirección principal." : "Which property this address is, so you can recognize it when picking it later (e.g. Home, Office). Left blank, the primary address is saved as Home."}</small>
             </div>
             <div className="client-address-actions">
               <button
@@ -21448,6 +21641,11 @@ function ClientDetail({
         </p>
       )}
       <nav className="client-links" aria-label={lang === "es" ? "Registros del cliente" : "Client records"}><button onClick={() => scrollToHistoryGroup("jobs", historyJobsRef)}>{t.jobs} ({query.data?.jobs.length ?? 0})</button><button onClick={() => clientInvoices.length > 0 ? scrollToHistoryGroup("invoices", historyInvoicesRef) : setScreen({ name: "invoices" })}>{t.invoices} ({clientInvoices.length})</button><button onClick={() => (query.data?.quotes.length ?? 0) > 0 ? scrollToHistoryGroup("quotes", historyQuotesRef) : setScreen({ name: "quoteNew", clientId })}>{lang === "es" ? "Presupuestos" : "Estimates"} ({query.data?.quotes.length ?? 0})</button></nav>
+      {/* Round 2 UX item 5: start a job for this client right from their
+          record — the New Job form opens pre-filled with this client. */}
+      <button type="button" className="secondary-button add-item-wide" onClick={() => setScreen({ name: "new", clientId })}>
+        <PlusIcon />{lang === "es" ? "Agregar trabajo para este cliente" : "Add job for this client"}
+      </button>
       <ClientForm
         lang={lang}
         initial={{
@@ -22651,6 +22849,55 @@ function DocumentSigner({
       setError(t.error);
     },
   });
+  // Save draft (Round 2 UX, Danny 2026-12-16): an unsigned contract /
+  // change order can be saved as-is — no signature, no field placement,
+  // nothing sent. It lands on the document detail screen with a Draft
+  // status and can be signed later from there.
+  const saveDraft = useMutation({
+    mutationFn: async () => {
+      let originalDataBase64 = "";
+      if (file) originalDataBase64 = (await fileToBase64(file)).dataBase64;
+      return api.saveDocument({
+        jobId: job?.id ?? 0,
+        kind,
+        title,
+        bodyText,
+        originalFilename: file?.name ?? "",
+        originalDataBase64,
+        description,
+        amount,
+        signerName: "",
+        signatureDataBase64: "",
+        draft: true,
+      });
+    },
+    onSuccess: async (result) => {
+      await client.invalidateQueries({ queryKey: ["job", job?.id] });
+      if (onSaved) {
+        onSaved(result.id);
+        return;
+      }
+      setSignature("");
+      setBodyText("");
+      setDescription("");
+      setAmount("");
+      setFile(null);
+    },
+    onError: () => {
+      setMissing("");
+      setError(t.error);
+    },
+  });
+  const submitDraft = () => {
+    if (!title.trim()) return flagMissing("title", t.signerNeedTitle);
+    if (kind === "contract" && !file && !bodyText.trim())
+      return flagMissing("file", t.signerNeedFile);
+    if (kind === "change_order" && !description.trim())
+      return flagMissing("description", t.signerNeedDescription);
+    setMissing("");
+    setError("");
+    saveDraft.mutate();
+  };
   if (!job) return null;
   return (
     <>
@@ -22861,7 +23108,15 @@ function DocumentSigner({
               {error}
             </p>
           )}
-          <button className="primary-button signer-submit-btn" disabled={save.isPending}>
+          <button
+            type="button"
+            className="secondary-button signer-draft-btn"
+            disabled={save.isPending || saveDraft.isPending}
+            onClick={submitDraft}
+          >
+            {saveDraft.isPending ? t.saving : t.saveDraft}
+          </button>
+          <button className="primary-button signer-submit-btn" disabled={save.isPending || saveDraft.isPending}>
             <Icon size={17}>
               <path d="M4 20l1-4L16.5 4.5a2.1 2.1 0 0 1 3 3L8 19z" />
               <path d="M14.5 6.5l3 3" />
@@ -23173,7 +23428,11 @@ function DocumentEditForm({
       }
       return api.updateDocument(args);
     },
-    onSuccess: onSaved,
+    // Round 2 UX item 15: confirm the save visibly before closing.
+    onSuccess: () => {
+      celebrate(lang === "es" ? "Documento guardado" : "Document saved");
+      onSaved();
+    },
     onError: (e) => setError(actionErrorMessage(e)),
   });
   return (
@@ -23631,14 +23890,19 @@ function DocumentDetailScreen({
           />
           {/* One-line status strip (2026-10-17 overhaul): only segments that
               apply to this document's real state. */}
-          {(doc.signedAt || doc.clientSignedAt || linkInfo.data?.link) && (
+          {(doc.status === "draft" || doc.signedAt || doc.clientSignedAt || linkInfo.data?.link) && (
             <div className="doc-status-strip">
-              {doc.signedAt && (
+              {doc.status === "draft" ? (
+                <span className="doc-status-item">
+                  <span className="doc-status-dot open" aria-hidden="true" />
+                  {t.draft} · {lang === "es" ? "aún sin firmar" : "not signed yet"}
+                </span>
+              ) : doc.signedAt ? (
                 <span className="doc-status-item">
                   <span className="doc-status-dot" aria-hidden="true" />
                   {t.statusSignedByYou} · {formatDate(doc.signedAt, lang)}
                 </span>
-              )}
+              ) : null}
               {doc.clientSignedAt ? (
                 <span className="doc-status-item">
                   <span className="doc-status-dot" aria-hidden="true" />
@@ -23672,12 +23936,14 @@ function DocumentDetailScreen({
               </button>
             </dd>
           </div>
-          <div>
-            <dt>{lang === "es" ? "Firmado por" : "Signed by"}</dt>
-            <dd>
-              {doc.signerName} · {formatDate(doc.signedAt, lang)}
-            </dd>
-          </div>
+          {doc.status !== "draft" && (
+            <div>
+              <dt>{lang === "es" ? "Firmado por" : "Signed by"}</dt>
+              <dd>
+                {doc.signerName} · {formatDate(doc.signedAt, lang)}
+              </dd>
+            </div>
+          )}
           {doc.clientSignedAt && (
             <div>
               <dt>{lang === "es" ? "Cliente" : "Client"}</dt>
@@ -23719,13 +23985,17 @@ function DocumentDetailScreen({
           </small>
         ) : null}
         <small className="signed-label">
-          {doc.clientSignedAt
+          {doc.status === "draft"
             ? lang === "es"
-              ? "Firmado por ambas partes"
-              : "Fully signed"
-            : lang === "es"
-              ? "Firmado por ti — falta el cliente"
-              : "Signed by you — awaiting client"}
+              ? "Borrador — aún sin firmar. Puedes firmarlo cuando estés listo."
+              : "Draft — not signed yet. You can sign it when you're ready."
+            : doc.clientSignedAt
+              ? lang === "es"
+                ? "Firmado por ambas partes"
+                : "Fully signed"
+              : lang === "es"
+                ? "Firmado por ti — falta el cliente"
+                : "Signed by you — awaiting client"}
         </small>
       </section>
       {(doc.fillFields?.length ?? 0) > 0 && (
