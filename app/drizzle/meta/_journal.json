@@ -708,6 +708,13 @@
       "when": 1791739300000,
       "tag": "0101_price_book_description_cleanup",
       "breakpoints": true
+    },
+    {
+      "idx": 101,
+      "version": "6",
+      "when": 1791739400000,
+      "tag": "0102_round2_ux",
+      "breakpoints": true
     }
   ]
 }

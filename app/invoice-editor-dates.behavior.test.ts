@@ -148,12 +148,12 @@ check("form state initializes dates from the document",
   editorSrc.includes('issueDate: document.issueDate ?? ""') && editorSrc.includes('dueDate: document.dueDate ?? ""'));
 check("invoice save payload always sends both dates",
   editorSrc.includes("api.updateInvoiceDocument({...payload,issueDate:form.issueDate,dueDate:form.dueDate})"));
-check("quote save payload unchanged (no dates sent)",
-  editorSrc.includes("await api.updateQuoteDocument(payload)"));
+check("quote save payload sends the Valid until date (Round 2 follow-up item 19)",
+  editorSrc.includes("api.updateQuoteDocument({...payload,expiryDate:form.expiryDate})"));
 check("unused Dates/Fechas heading strings removed", !appSrc.includes('dates: "Dates",') && !appSrc.includes('dates: "Fechas",') && !appSrc.includes("{t.dates}"));
 const quoteAction = serverSrc.slice(serverSrc.indexOf("updateQuoteDocument: defineAction"), serverSrc.indexOf("updateQuoteDocument: defineAction") + 400);
-check("updateQuoteDocument schema still takes no date fields (why quotes get no section)",
-  !quoteAction.includes("issueDate") && !quoteAction.includes("dueDate") && !quoteAction.includes("expiryDate"));
+check("updateQuoteDocument schema takes expiryDate only (Valid until, item 19) — no issue/due dates",
+  !quoteAction.includes("issueDate") && !quoteAction.includes("dueDate") && quoteAction.includes("expiryDate"));
 
 console.log(failures === 0 ? "\nALL PASS" : `\n${failures} FAILURE(S)`);
 process.exit(failures === 0 ? 0 : 1);
