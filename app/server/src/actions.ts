@@ -5018,7 +5018,9 @@ export const BaseActions = {
   }),
   // Records acceptance of the Marketplace Terms of Use. Existing users who
   // signed up before the terms existed accept here; the client shows a
-  // blocking screen until acceptedAt is set and the version is current.
+  // subtle, non-blocking notice until acceptedAt is set and the version
+  // is current (Danny, Dec 16 2026 — re-acceptance must not block the app;
+  // this action only records the acceptance, nothing enforces it).
   acceptMarketplaceTerms: defineAction({
     request: z.object({ version: z.string().trim().min(1).max(20) }),
     response: z.object({ ok: z.literal(true), acceptedAt: z.string(), version: z.string() }),

@@ -58,7 +58,7 @@ import { signalBootReady } from "./SplashScreen";
 import { LegalDocumentPage, type LegalDocumentKind } from "./LegalPages";
 // Phase 4: Google Play Billing (Digital Goods API) for the TWA.
 import { canUsePlayBilling, getPlaySkuDetails, isPlayPurchaseCancelled, purchasePlaySku, type PlaySkuDetails } from "./playBilling";
-import { MARKETPLACE_TERMS_EFFECTIVE_DATE, MARKETPLACE_TERMS_SECTIONS, MARKETPLACE_TERMS_VERSION } from "../../server/src/marketplace-terms";
+import { MARKETPLACE_TERMS_VERSION } from "../../server/src/marketplace-terms";
 import { TERMS_OF_SERVICE_VERSION } from "../../server/src/terms-of-service";
 import crewkatLogo from "./assets/crewkat-wrench-cat.webp";
 import mascotPremium from "./assets/mascot-premium.webp";
@@ -2461,7 +2461,7 @@ function useBlockHostPullToRefresh(shellRef: { current: HTMLDivElement | null })
 }
 
 type AuthUser = ApiResponse<typeof api, "login">["user"];
-const AuthContext = createContext<{ user: AuthUser; signOut: () => Promise<void>; setUserName: (name: string) => void; setTermsAccepted: (acceptedAt: string, version: string) => void } | null>(null);
+const AuthContext = createContext<{ user: AuthUser; signOut: () => Promise<void>; setUserName: (name: string) => void; setTermsAccepted: (acceptedAt: string, version: string) => void; setMarketplaceTermsAccepted: (acceptedAt: string, version: string) => void } | null>(null);
 
 function actionErrorMessage(error: unknown) {
   const message = error instanceof Error ? error.message : "Something went wrong. Try again.";
@@ -3047,43 +3047,10 @@ function AuthScreen({ onAuthenticated, onRestoreSettled }: { onAuthenticated: (u
   </main>;
 }
 
-// Blocking screen for users who have not accepted the current Marketplace
-// Terms of Use (signed up before the terms existed, or the version changed).
-function MarketplaceTermsGate({ onAccepted }: { onAccepted: (acceptedAt: string, version: string) => void }) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const accept = async () => {
-    setBusy(true); setError("");
-    try {
-      const result = await api.acceptMarketplaceTerms({ version: MARKETPLACE_TERMS_VERSION });
-      onAccepted(result.acceptedAt, result.version);
-    } catch (caught) { setError(actionErrorMessage(caught)); } finally { setBusy(false); }
-  };
-  return (
-    <main className="page legal-page">
-      <SafeAreaTopScrim backgroundColor="var(--bg)" />
-      <header className="app-header legal-header">
-        <div className="header-side" />
-        <h1>Marketplace Terms of Use</h1>
-        <div className="header-actions" />
-      </header>
-      <article className="legal-document">
-        <p className="legal-effective"><strong>Effective:</strong> {MARKETPLACE_TERMS_EFFECTIVE_DATE}</p>
-        <p className="legal-intro">We've added terms for the Crewkat Marketplace. Please read and accept them to continue using Crewkat.</p>
-        {MARKETPLACE_TERMS_SECTIONS.map((section) => (
-          <section key={section.heading} className="legal-section">
-            <h2>{section.heading}</h2>
-            {section.paragraphs.map((paragraph, index) => <p key={index}>{paragraph}</p>)}
-          </section>
-        ))}
-      </article>
-      <div className="terms-gate-footer">
-        {error && <p className="status error">{error}</p>}
-        <button type="button" className="primary-button" onClick={accept} disabled={busy}>{busy ? "Saving…" : "I agree to the Marketplace Terms of Use"}</button>
-      </div>
-    </main>
-  );
-}
+// (The Marketplace Terms re-acceptance used to be a blocking full-screen
+// gate here. Danny, Dec 16 2026: "Not very subtle." It is now the subtle
+// in-shell MarketplaceTermsUpdateNotice next to TermsUpdateNotice below —
+// same acceptance record, non-blocking presentation.)
 
 // Admin panel Phase 2: full-screen maintenance card shown to signed-in,
 // non-platform-team users while maintenance mode is on.
@@ -3188,28 +3155,27 @@ export function App() {
   // to turn maintenance off.
   const maintenanceQuery = useQuery({ queryKey: ["platform-maintenance"], queryFn: () => api.getMaintenanceStatus({}), staleTime: 30000, retry: false, enabled: !!user });
   const teamRoleQuery = useQuery({ queryKey: ["pa-my-team-role"], queryFn: () => api.adminMyTeamRole({}), staleTime: 60000, retry: false, enabled: !!user });
-  // Boot splash (2026-10-24): when a signed-in user lands on a gate screen
-  // (Marketplace Terms, maintenance) instead of the app shell,
-  // CrewkatApplication never mounts to report its initial settings load —
-  // the gate IS the destination, so signal boot-ready from here once the
-  // gate state is known. (The splash's 6s failsafe covers any other path.)
-  const termsGatePending = !!user && (!user.marketplaceTermsAcceptedAt || user.marketplaceTermsVersion !== MARKETPLACE_TERMS_VERSION);
+  // Boot splash (2026-10-24): when a signed-in user lands on the
+  // maintenance screen instead of the app shell, CrewkatApplication
+  // never mounts to report its initial settings load — the maintenance
+  // screen IS the destination, so signal boot-ready from here once its
+  // state is known. (The splash's 6s failsafe covers any other path.)
+  // The Marketplace Terms re-acceptance is no longer a gate destination:
+  // since Dec 16 2026 it is a non-blocking notice inside the app shell,
+  // so CrewkatApplication mounts (and signals) for those users too.
   useEffect(() => {
-    if (termsGatePending) signalBootReady();
-  }, [termsGatePending]);
-  useEffect(() => {
-    if (!user || termsGatePending) return;
+    if (!user) return;
     const teamResolvedNow = user.isPlatformAdmin || teamRoleQuery.data !== undefined;
     const isTeamNow = user.isPlatformAdmin || (teamRoleQuery.data?.role ?? null) !== null;
     if (maintenanceQuery.data?.enabled && teamResolvedNow && !isTeamNow) signalBootReady();
-  }, [user, termsGatePending, maintenanceQuery.data, teamRoleQuery.data]);
+  }, [user, maintenanceQuery.data, teamRoleQuery.data]);
   // Convergence (office-crm merge): crew logins land on CrewHome instead
   // of CrewkatApplication, so the app shell never mounts to report its
   // initial settings load — CrewHome IS the destination, so signal
-  // boot-ready from here once a crew user is past the gates above.
+  // boot-ready from here once a crew user lands there.
   // (Without this, crew users would sit on the splash until the 6s
   // failsafe on every cold open.)
-  const crewHomePending = !!user && !termsGatePending && user.credentialType === "crew_pin";
+  const crewHomePending = !!user && user.credentialType === "crew_pin";
   useEffect(() => {
     if (crewHomePending) signalBootReady();
   }, [crewHomePending]);
@@ -3234,13 +3200,9 @@ export function App() {
   if (params.has("booking")) return <PublicEntry kind="booking" token="" />;
   if (!user) return <AuthScreen onAuthenticated={setUser} onRestoreSettled={signalBootReady} />;
   // Existing users who signed up before the Marketplace Terms existed (or a
-  // newer version shipped) must accept before they can use the app.
-  if (!user.marketplaceTermsAcceptedAt || user.marketplaceTermsVersion !== MARKETPLACE_TERMS_VERSION) {
-    // The gate must live inside .app-shell: html/body/#root are overflow:hidden
-    // and the shell is the only scroll container. Without it the terms text
-    // overflows with no way to scroll.
-    return <div className="app-shell"><OfflineBanner lang={browserLang} /><MarketplaceTermsGate onAccepted={(acceptedAt, version) => setUser({ ...user, marketplaceTermsAcceptedAt: acceptedAt, marketplaceTermsVersion: version })} /></div>;
-  }
+  // newer version shipped) are NOT blocked here: the app shell renders a
+  // subtle, persistent MarketplaceTermsUpdateNotice until they accept
+  // (Danny, Dec 16 2026). Acceptance is still recorded server-side.
   // Admin panel Phase 2: maintenance gate. Team membership is isPlatformAdmin
   // or any admin_team_roles row (same signal the admin console uses).
   const isTeam = user.isPlatformAdmin || (teamRoleQuery.data?.role ?? null) !== null;
@@ -3263,9 +3225,9 @@ export function App() {
   // this is purely which shell renders. Email logins, including email
   // Field staff from Track 1c, keep the full app below.
   if (user.credentialType === "crew_pin") {
-    return <AuthContext.Provider value={{ user, signOut, setUserName: (name: string) => setUser({ ...user, name }), setTermsAccepted: (acceptedAt: string, version: string) => setUser({ ...user, termsAcceptedAt: acceptedAt, termsVersion: version }) }}><><OfflineBanner lang={browserLang} /><CrewHome user={user} onSignOut={signOut} /></></AuthContext.Provider>;
+    return <AuthContext.Provider value={{ user, signOut, setUserName: (name: string) => setUser({ ...user, name }), setTermsAccepted: (acceptedAt: string, version: string) => setUser({ ...user, termsAcceptedAt: acceptedAt, termsVersion: version }), setMarketplaceTermsAccepted: (acceptedAt: string, version: string) => setUser({ ...user, marketplaceTermsAcceptedAt: acceptedAt, marketplaceTermsVersion: version }) }}><><OfflineBanner lang={browserLang} /><CrewHome user={user} onSignOut={signOut} /></></AuthContext.Provider>;
   }
-  return <AuthContext.Provider value={{ user, signOut, setUserName: (name: string) => setUser({ ...user, name }), setTermsAccepted: (acceptedAt: string, version: string) => setUser({ ...user, termsAcceptedAt: acceptedAt, termsVersion: version }) }}><CrewkatApplication onBootSettled={signalBootReady} /></AuthContext.Provider>;
+  return <AuthContext.Provider value={{ user, signOut, setUserName: (name: string) => setUser({ ...user, name }), setTermsAccepted: (acceptedAt: string, version: string) => setUser({ ...user, termsAcceptedAt: acceptedAt, termsVersion: version }), setMarketplaceTermsAccepted: (acceptedAt: string, version: string) => setUser({ ...user, marketplaceTermsAcceptedAt: acceptedAt, marketplaceTermsVersion: version }) }}><CrewkatApplication onBootSettled={signalBootReady} /></AuthContext.Provider>;
 }
 
 function SampleDataButton({
@@ -3542,6 +3504,48 @@ function TermsUpdateNotice({ lang, onReadTerms }: { lang: Lang; onReadTerms: () 
     <div className="terms-update-notice" role="status">
       <p>
         <strong>{lang === "es" ? "Nuestros Términos de servicio se actualizaron." : "Our Terms of Service have been updated."}</strong>{" "}
+        {lang === "es" ? "Échales un vistazo y acepta la nueva versión cuando puedas." : "Take a look and accept the new version when you can."}
+      </p>
+      <div className="terms-update-actions">
+        <button type="button" className="terms-update-read" onClick={onReadTerms}>{lang === "es" ? "Leer los términos" : "Read the terms"}</button>
+        <button type="button" className="terms-update-accept" disabled={busy} onClick={accept}>{lang === "es" ? "Aceptar" : "Accept"}</button>
+      </div>
+      {error && <p className="status error">{error}</p>}
+    </div>
+  );
+}
+
+// Marketplace Terms re-acceptance, same subtle pattern as
+// TermsUpdateNotice above (Danny, Dec 16 2026 — the old full-screen
+// blocking gate was "not very subtle"). Shows for users whose stored
+// marketplace acceptance is missing or behind the current version
+// (signed up before the terms existed, or the version changed). There
+// is deliberately NO dismiss: the notice is driven by the server-side
+// acceptance record, so it persists across sessions until the user
+// accepts — but it never blocks the app (Marketplace included); it
+// sits at the top of the shell, quieter than the announcement banner.
+// Exactly two actions: Read the terms (opens the in-app Marketplace
+// Terms page — the notice is still here when they come back) and
+// Accept (records version + timestamp server-side via
+// acceptMarketplaceTerms, the same record the old gate wrote).
+function MarketplaceTermsUpdateNotice({ lang, onReadTerms }: { lang: Lang; onReadTerms: () => void }) {
+  const auth = useContext(AuthContext);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  if (!auth) return null;
+  const updatePending = !auth.user.marketplaceTermsAcceptedAt || auth.user.marketplaceTermsVersion !== MARKETPLACE_TERMS_VERSION;
+  if (!updatePending) return null;
+  const accept = async () => {
+    setBusy(true); setError("");
+    try {
+      const result = await api.acceptMarketplaceTerms({ version: MARKETPLACE_TERMS_VERSION });
+      auth.setMarketplaceTermsAccepted(result.acceptedAt, result.version);
+    } catch (caught) { setError(actionErrorMessage(caught)); } finally { setBusy(false); }
+  };
+  return (
+    <div className="terms-update-notice" role="status">
+      <p>
+        <strong>{lang === "es" ? "Nuestros Términos del Marketplace se actualizaron." : "Our Marketplace Terms have been updated."}</strong>{" "}
         {lang === "es" ? "Échales un vistazo y acepta la nueva versión cuando puedas." : "Take a look and accept the new version when you can."}
       </p>
       <div className="terms-update-actions">
@@ -4186,6 +4190,7 @@ function CrewkatApplication({ onBootSettled }: { onBootSettled?: () => void }) {
         </div>
       )}
       <TermsUpdateNotice lang={lang} onReadTerms={() => setScreen({ name: "legal", document: "terms" })} />
+      <MarketplaceTermsUpdateNotice lang={lang} onReadTerms={() => setScreen({ name: "legal", document: "marketplace" })} />
       <OnboardingTour lang={lang} onActiveChange={setTourActive} />
       <OfflineBanner lang={lang} />
       <ExitSurveySheet lang={lang} />
