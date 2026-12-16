@@ -6,7 +6,7 @@ import { MARKETPLACE_TERMS_EFFECTIVE_DATE, MARKETPLACE_TERMS_SECTIONS } from "..
 export type LegalDocumentKind = "terms" | "privacy" | "marketplace";
 export type LegalLang = "en" | "es";
 
-const EFFECTIVE_DATE = "September 26, 2026";
+const EFFECTIVE_DATE = "December 16, 2026";
 const CONTACT_EMAIL = "support@crewkat.com";
 
 function LegalSection({ title, children }: { title: string; children: ReactNode }) {
@@ -47,19 +47,33 @@ function TermsContent() {
       <LegalSection title="4. Free and Premium plans">
         <p>Crewkat may offer a free plan with limited features or usage and a Premium plan currently priced at $19 per month. The exact features, limits, and price shown at checkout control if they differ from this summary.</p>
         <p>Paid subscriptions renew automatically for the billing period shown at checkout until canceled. You authorize Crewkat and its payment processor to charge the selected payment method, including applicable taxes. You may cancel before the next renewal to avoid future charges; cancellation takes effect at the end of the paid period. Fees already paid are nonrefundable except where required by law or expressly stated at checkout. We will give reasonable notice of a material price change before it applies to a future renewal.</p>
+        <p>If you buy a subscription through the Crewkat mobile app, your purchase is billed by the app store (Google Play or Apple), and managing, canceling, or refunding that subscription is handled through the store under its policies. Subscriptions bought on the web are billed by our payment processor as described in these Terms. A plan is billed through one channel at a time.</p>
+        <p>Crewkat Office is a multi-user plan for companies, currently $49 per month for a company workspace with unlimited users. The workspace owner controls the workspace, its users, and its data, and is responsible for the activity of the users they add. A user removed from a workspace loses access to that workspace’s data.</p>
+        <p>Founding and promotional plans — including lifetime plans and locked-rate offers — are governed by the terms shown when the offer was purchased. Those rates are honored while the plan remains active and in good standing and are not transferable.</p>
       </LegalSection>
 
       <LegalSection title="5. Marketplace">
         <p>The Crewkat Marketplace lets users post or respond to listings for work, services, equipment, rentals, or related business needs. Crewkat provides the platform but is not a party to agreements between Marketplace users. We do not guarantee a user’s identity, qualifications, licensing, insurance, availability, pricing, workmanship, payment, or performance.</p>
         <p>You are responsible for evaluating other users, confirming credentials and insurance, agreeing on terms, and complying with laws before starting work or making a payment. Listings must be accurate, lawful, and relevant to the trades. We may remove or limit listings that violate these Terms or create risk for users or the service.</p>
+        <p>Any listing, message, agreement, payment, or work between you and another user is solely between you and that user. Crewkat is not a party to it, does not supervise it, and — to the fullest extent permitted by law — is not liable for scams, fraud, misrepresentation, non-payment, non-performance, defective work, property damage, personal injury, or any other loss arising from dealings between users, on or off the platform. You release Crewkat from claims connected with your interactions with other users. The Marketplace Terms of Use, which you accept before using the Marketplace, contain the full platform-only and liability terms and are part of these Terms.</p>
       </LegalSection>
 
-      <LegalSection title="6. Your content">
+      <LegalSection title="6. Payments through Crewkat">
+        <p>Crewkat lets Premium users accept client payments through Stripe Connect. When you connect a Stripe account and a client pays one of your invoices through Crewkat, you — not Crewkat — are the seller and merchant of record. Crewkat is not a party to your transaction with your client, does not hold your funds, and is not responsible for the work a payment covers.</p>
+        <p>Payments are processed by Stripe under Stripe’s terms, including the Stripe Connected Account Agreement. Payout timing, processing fees, refunds, chargebacks, and payment disputes are governed by those terms and by your own agreement with your client. You are responsible for refunds you owe your clients, for taxes on your income, and for resolving payment disputes. Crewkat subscription fees are separate from Stripe’s processing fees.</p>
+      </LegalSection>
+
+      <LegalSection title="7. Electronic signatures">
+        <p>Crewkat lets you create, send, and sign contracts and other documents electronically. By signing a document in Crewkat, or sending a document for signature through Crewkat, you consent to use electronic records and signatures and agree that an electronic signature in Crewkat is legally binding to the same extent as a handwritten signature, as permitted by the federal ESIGN Act and applicable state electronic-transactions laws (such as UETA).</p>
+        <p>Crewkat keeps a record of signing activity — such as who signed and when — as part of each document’s history. You are responsible for the content of documents you create and for confirming the identity and authority of the people who sign them.</p>
+      </LegalSection>
+
+      <LegalSection title="8. Your content">
         <p>You retain ownership of information and content you submit, including customer information, job details, photos, documents, messages, and Marketplace listings (“User Content”). You grant Crewkat a nonexclusive, worldwide, royalty-free license to host, process, copy, display, and transmit User Content only as needed to operate, secure, improve, and support the service.</p>
         <p>You confirm that you have the rights and permissions needed to submit User Content and to share personal information about clients, workers, or others. You are responsible for obtaining required consent and for keeping your own copies of important business records.</p>
       </LegalSection>
 
-      <LegalSection title="7. Acceptable use">
+      <LegalSection title="9. Acceptable use">
         <p>You may not use Crewkat to:</p>
         <ul>
           <li>break the law, violate another person’s rights, or facilitate unsafe or fraudulent work;</li>
@@ -71,35 +85,35 @@ function TermsContent() {
         </ul>
       </LegalSection>
 
-      <LegalSection title="8. Third-party services">
+      <LegalSection title="10. Third-party services">
         <p>Crewkat may connect to or rely on third-party services such as hosting, email, payment, maps, device sharing, or app-store providers. Their services and terms are separate from ours. Crewkat is not responsible for third-party services, outages, or content.</p>
       </LegalSection>
 
-      <LegalSection title="9. Availability, changes, and beta features">
+      <LegalSection title="11. Availability, changes, and beta features">
         <p>We work to keep Crewkat available, but uninterrupted or error-free operation is not guaranteed. We may add, change, suspend, or discontinue features; impose reasonable limits; or perform maintenance. Preview, beta, or pre-release features may be incomplete and may change without notice.</p>
       </LegalSection>
 
-      <LegalSection title="10. Suspension and termination">
+      <LegalSection title="12. Suspension and termination">
         <p>You may stop using Crewkat at any time. We may suspend or terminate access if you materially violate these Terms, fail to pay applicable fees, create security or legal risk, or misuse the service. Where reasonable, we will provide notice and an opportunity to resolve the issue. Sections that by their nature should survive termination will remain in effect.</p>
       </LegalSection>
 
-      <LegalSection title="11. Disclaimers">
+      <LegalSection title="13. Disclaimers">
         <p>TO THE MAXIMUM EXTENT PERMITTED BY LAW, CREWKAT IS PROVIDED “AS IS” AND “AS AVAILABLE.” WE DISCLAIM IMPLIED WARRANTIES, INCLUDING MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, TITLE, AND NON-INFRINGEMENT. CREWKAT DOES NOT GUARANTEE BUSINESS RESULTS, CUSTOMER PAYMENT, MARKETPLACE TRANSACTIONS, OR THAT GENERATED DOCUMENTS OR RECORDS SATISFY LEGAL, TAX, ACCOUNTING, LICENSING, OR INSURANCE REQUIREMENTS.</p>
       </LegalSection>
 
-      <LegalSection title="12. Limitation of liability">
+      <LegalSection title="14. Limitation of liability">
         <p>TO THE MAXIMUM EXTENT PERMITTED BY LAW, CREWKAT AND ITS OPERATORS WILL NOT BE LIABLE FOR INDIRECT, INCIDENTAL, SPECIAL, CONSEQUENTIAL, EXEMPLARY, OR PUNITIVE DAMAGES, OR FOR LOST PROFITS, REVENUE, DATA, GOODWILL, OR BUSINESS OPPORTUNITIES. OUR TOTAL LIABILITY FOR CLAIMS RELATING TO THE SERVICE WILL NOT EXCEED THE GREATER OF $100 OR THE AMOUNT YOU PAID TO CREWKAT DURING THE 12 MONTHS BEFORE THE EVENT GIVING RISE TO THE CLAIM. Some jurisdictions do not allow certain limitations, so some of these limits may not apply to you.</p>
       </LegalSection>
 
-      <LegalSection title="13. Indemnity">
+      <LegalSection title="15. Indemnity">
         <p>To the extent permitted by law, you agree to defend and indemnify Crewkat and its operators from claims, losses, and expenses arising from your User Content, your work or Marketplace transactions, your violation of these Terms, or your violation of another person’s rights.</p>
       </LegalSection>
 
-      <LegalSection title="14. Changes to these Terms">
+      <LegalSection title="16. Changes to these Terms">
         <p>We may update these Terms as the service changes. We will post the updated version with a new effective date and provide additional notice when required by law. Continued use after an update takes effect means you accept the revised Terms.</p>
       </LegalSection>
 
-      <LegalSection title="15. Contact">
+      <LegalSection title="17. Contact">
         <p>Questions about these Terms may be sent to <a href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a>.</p>
       </LegalSection>
     </>

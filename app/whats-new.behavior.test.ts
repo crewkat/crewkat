@@ -50,21 +50,27 @@ describe("What's New — data model", () => {
     expect(/"2026-10-14"[\s\S]*?bugFixes: 5/.test(data)).toBe(true);
   });
 
-  test("Nov 1 entry is the newest, so existing users get the dot and stale seen-dates stay unread", () => {
+  test("Dec 16 entry is the newest, so existing users get the dot and stale seen-dates stay unread", () => {
     // The component derives `newest` from WHATS_NEW_ENTRIES[0]; pin that the
-    // first date in the data block is the Nov 1 release.
+    // first date in the data block is the Dec 16 release. (Was the Nov 1
+    // release until the Dec 5 / Dec 9 / Dec 16 entries were added —
+    // Danny's Dec 16 note that What's New had gone stale since Nov 1.)
     const firstDate = data.match(/date: "(\d{4}-\d{2}-\d{2})"/)?.[1];
-    expect(firstDate).toBe("2026-11-01");
+    expect(firstDate).toBe("2026-12-16");
     const isUnread = (newest: string, seen: string) => newest > seen;
-    expect(isUnread("2026-11-01", "2026-10-25")).toBe(true); // saw the previous release
-    expect(isUnread("2026-11-01", "2026-11-01")).toBe(false); // already opened this one
-    // The Nov 1 entry honestly counts the two Oct 31 sheet fixes.
-    expect(/"2026-11-01"[\s\S]*?bugFixes: 2/.test(data)).toBe(true);
-    // Ordering: Nov 1 above Oct 25 above Oct 15 above Oct 14.
+    expect(isUnread("2026-12-16", "2026-11-01")).toBe(true); // saw the previous release
+    expect(isUnread("2026-12-16", "2026-12-16")).toBe(false); // already opened this one
+    // The Dec 16 entry counts the Round 2 fix batch.
+    expect(/"2026-12-16"[\s\S]*?bugFixes: 6/.test(data)).toBe(true);
+    // Ordering: Dec 16 above Dec 9 above Dec 5 above Nov 1.
+    const dec16 = data.indexOf('"2026-12-16"');
+    const dec9 = data.indexOf('"2026-12-09"');
+    const dec5 = data.indexOf('"2026-12-05"');
     const nov = data.indexOf('"2026-11-01"');
-    const oct25 = data.indexOf('"2026-10-25"');
-    expect(nov).toBeGreaterThanOrEqual(0);
-    expect(oct25).toBeGreaterThan(nov);
+    expect(dec16).toBeGreaterThanOrEqual(0);
+    expect(dec9).toBeGreaterThan(dec16);
+    expect(dec5).toBeGreaterThan(dec9);
+    expect(nov).toBeGreaterThan(dec5);
   });
 
   test("Nov 1 seeded EN/ES lines are present", () => {

@@ -2,8 +2,8 @@
 // (sign-up acceptance, version checks) and the client (sign-up checkbox,
 // acceptance gate, and the in-app Marketplace Terms page). This file has no
 // runtime dependencies so it is safe to bundle into the client.
-export const MARKETPLACE_TERMS_VERSION = "1.0";
-export const MARKETPLACE_TERMS_EFFECTIVE_DATE = "September 28, 2026";
+export const MARKETPLACE_TERMS_VERSION = "1.1";
+export const MARKETPLACE_TERMS_EFFECTIVE_DATE = "December 16, 2026";
 
 export interface MarketplaceTermsSection {
   heading: string;
@@ -58,7 +58,16 @@ export const MARKETPLACE_TERMS_SECTIONS: MarketplaceTermsSection[] = [
     ],
   },
   {
-    heading: "6. Changes to these terms",
+    heading: "6. Deals between users are your own risk",
+    paragraphs: [
+      "Crewkat is a platform that lets users find and communicate with each other. We are not involved in, and do not control, what happens between users — in messages, negotiations, agreements, payments, or work performed, whether it happens on the platform or off it.",
+      "To the fullest extent permitted by law, Crewkat is not responsible or liable for scams, fraud, misrepresentation, fake listings, non-payment, non-performance, defective or incomplete work, property damage, personal injury, theft, or any other loss or damage arising from your dealings with another user. A listing, profile, message, screening result, or any badge or label in the app is not an endorsement, verification, or guarantee by Crewkat.",
+      "You agree to release Crewkat, its owner, employees, and agents from claims, demands, and damages of any kind arising out of or connected with your interactions or transactions with any other user. If a deal goes wrong, your recourse is against the other user, not Crewkat.",
+      "Protect yourself: verify the other party's identity, licensing, and insurance; get your agreement in writing; be cautious with advance payments, especially by wire transfer, gift card, or payment app to someone you have not verified; and report suspicious listings so we can review them.",
+    ],
+  },
+  {
+    heading: "7. Changes to these terms",
     paragraphs: [
       "These terms carry a version number. If the terms change materially, the version number will increase and you will be asked to accept the new version before continuing to use Crewkat. Continued use after accepting a new version means you agree to it.",
     ],

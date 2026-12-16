@@ -1295,6 +1295,12 @@ export const authUsers = sqliteTable("auth_users", {
   suspendedAt: integer("suspended_at", { mode: "timestamp_ms" }),
   marketplaceTermsAcceptedAt: integer("marketplace_terms_accepted_at", { mode: "timestamp_ms" }),
   marketplaceTermsVersion: text("marketplace_terms_version"),
+  // Terms of Service acceptance (0103): NULL on every account created
+  // before versioning shipped — those users get the in-app "terms
+  // updated" notice until they accept. New signups are stamped with the
+  // current version at creation (see terms-of-service.ts).
+  termsAcceptedAt: integer("terms_accepted_at", { mode: "timestamp_ms" }),
+  termsVersion: text("terms_version"),
   referralCode: text("referral_code"),
   signupSource: text("signup_source"),
   // Crane Run leaderboard (0073; weekly since 0077): per-user opt-in, default private.

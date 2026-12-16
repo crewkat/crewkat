@@ -92,7 +92,7 @@ async function pageImageCount(pdfBytes: Uint8Array, pageIndex: number): Promise<
 const journal = await import("./drizzle/meta/_journal.json");
 const entries = (journal as any).entries ?? (journal as any).default.entries;
 const byTag = Object.fromEntries(entries.map((e: any) => [e.tag, e]));
-check("newest migration tag is 0102_round2_ux", entries[entries.length - 1].tag === "0102_round2_ux", entries[entries.length - 1].tag);
+check("newest migration tag is 0103_terms_acceptance", entries[entries.length - 1].tag === "0103_terms_acceptance", entries[entries.length - 1].tag);
 check("0079 when strictly greater than 0078", byTag["0079_saved_signature"].when > byTag["0078_signature_fields"].when);
 
 const dir = await mkdtemp(join(tmpdir(), "crewkat-sig-fresh-"));
@@ -284,12 +284,13 @@ check("signer-name prefill comes from the owner, never the client (2026-10-17 na
   && !appSrc.includes("setSignerName] = useState(job?.clientName"));
 const barStartFs = appSrc.indexOf('className="doc-action-bar"');
 const BAR_FS = appSrc.slice(barStartFs, appSrc.indexOf("<DocumentLinkPanel", barStartFs));
-check("one signing moment: no Sign action in the detail action bar — the sheet opens only from Edit's Sign/Redo entry, note intact",
+check("signing entries: Edit's Sign/Redo entry plus the draft-only action-bar Sign (Dec 16 — drafts saved unsigned need a visible path; signed docs keep no bar Sign), note intact",
   barStartFs > -1 && !BAR_FS.includes("Sign document") && !BAR_FS.includes("Firmar documento")
+  && BAR_FS.includes('doc.status === "draft" ? (') && BAR_FS.includes("t.actSign")
   && appSrc.includes('className="doc-edit-sign-entry"')
   && appSrc.includes('"Redo signature"') && appSrc.includes('"Rehacer firma"')
   && appSrc.includes("alreadySignedDate")
-  && (appSrc.split("setSignSheetOpen(true)").length - 1) === 1);
+  && (appSrc.split("setSignSheetOpen(true)").length - 1) === 3);
 check("placement editor offers contractor fields", appSrc.includes('"contractorSignature"') || appSrc.includes('key: "contractorSignature"'));
 const themeCss = await readFile("client/src/theme.css", "utf8");
 check("the dead notice style is removed", !themeCss.includes(".status-link"));
