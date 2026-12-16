@@ -157,11 +157,13 @@ describe("Marketplace Terms 1.1 (approved Dec 16 draft, section A)", () => {
     expect(MKT_TERMS).toContain("your recourse is against the other user, not Crewkat");
   });
 
-  test("the re-acceptance gate fires on the version bump", () => {
-    // Client: the gate compares the stored version against the constant.
+  test("the re-acceptance notice fires on the version bump", () => {
+    // Client: the notice compares the stored version against the constant
+    // (since Dec 16 2026 it is a subtle in-shell notice, not a blocking
+    // gate — see marketplace-terms-notice.behavior.test.ts).
     expect(APP).toContain("user.marketplaceTermsVersion !== MARKETPLACE_TERMS_VERSION");
     // Server: accepting any version other than the current one is rejected,
-    // so a stored "1.0" acceptance cannot satisfy the 1.1 gate.
+    // so a stored "1.0" acceptance cannot satisfy the 1.1 notice.
     expect(ACTIONS).toContain("args.version !== MARKETPLACE_TERMS_VERSION");
   });
 });

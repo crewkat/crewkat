@@ -54,8 +54,12 @@ describe("boot wiring", () => {
     expect(APP).toContain("<CrewkatApplication onBootSettled={signalBootReady} />");
     expect(APP).toContain("if (settings.isSuccess || settings.isError)");
     expect(APP).toContain("onBootSettled?.();");
-    // gate destinations (terms / maintenance) signal from App directly
-    expect(APP).toContain("if (termsGatePending) signalBootReady();");
+    // the maintenance destination signals from App directly; the
+    // Marketplace Terms re-acceptance is no longer a gate destination
+    // (Dec 16 2026: subtle in-shell notice), so those users reach
+    // CrewkatApplication, which signals via onBootSettled like everyone
+    expect(APP).not.toContain("MarketplaceTermsGate");
+    expect(APP).toContain("function MarketplaceTermsUpdateNotice");
     // crew destination (Tier 2 convergence): CrewHome replaces the app
     // shell for crew_pin logins, so App signals from the same effect row
     expect(APP).toContain("if (crewHomePending) signalBootReady();");
