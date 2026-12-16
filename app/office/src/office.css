@@ -83,6 +83,18 @@ h1, h2, h3 { margin: 0; color: var(--navy-900); }
 .activity-add select:focus, .activity-add textarea:focus {
   border-color: var(--navy-700); box-shadow: 0 0 0 3px rgba(18, 57, 92, 0.12);
 }
+/* Password show/hide toggle (Danny 2026-12-16): button sits inside the
+   field's right edge, input text padded clear of it. */
+.password-field { position: relative; display: block; }
+.password-field input { padding-right: 42px; }
+.password-toggle {
+  position: absolute; right: 4px; top: 50%; transform: translateY(-50%);
+  width: 32px; height: 32px; display: grid; place-items: center;
+  padding: 0; border: 0; border-radius: 8px; background: none;
+  color: var(--muted); cursor: pointer;
+}
+.password-toggle:hover { background: var(--line-soft); color: var(--ink); }
+
 .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .form-grid .span2 { grid-column: span 2; }
 

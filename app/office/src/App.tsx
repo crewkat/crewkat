@@ -19,6 +19,7 @@ import {
 import type { AuthUser, DocKind, ViewKey } from "./types";
 import { STAGE_LABELS } from "./types";
 import { cleanError, initials } from "./utils";
+import { PasswordField } from "./components/PasswordField";
 import { AdminView, type PlatformRole } from "./views/Admin";
 import { ClientsView } from "./views/Clients";
 import { DashboardView } from "./views/Dashboard";
@@ -577,7 +578,7 @@ function LoginScreen({ onAuthenticated }: { onAuthenticated: (user: AuthUser) =>
             </label>
             <label className="field">
               <span>Password</span>
-              <input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required placeholder="Your password" />
+              <PasswordField autoComplete="current-password" value={password} onChange={setPassword} required placeholder="Your password" />
             </label>
           </>
         )}
