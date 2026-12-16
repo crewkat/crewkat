@@ -41,9 +41,9 @@ const A = BaseActions as any;
 const journal = JSON.parse(await readFile(join("drizzle", "meta", "_journal.json"), "utf8"));
 const entries: Array<{ idx: number; when: number; tag: string }> = journal.entries;
 const last = entries[entries.length - 1]!;
-check("newest migration tag is 0102_round2_ux", last.tag === "0102_round2_ux", last.tag);
-check("0102 journal idx is 101", last.idx === 101, String(last.idx));
-check("0102 when is 1791739400000", last.when === 1791739400000, String(last.when));
+check("newest migration tag is 0103_terms_acceptance", last.tag === "0103_terms_acceptance", last.tag);
+check("0103 journal idx is 102", last.idx === 102, String(last.idx));
+check("0103 when is 1791739500000", last.when === 1791739500000, String(last.when));
 check("newest journal when exceeds every earlier entry", last.when > Math.max(...entries.slice(0, -1).map((e) => e.when)), `last=${last.when}`);
 
 // --- 2. Scratch DB ------------------------------------------------------------

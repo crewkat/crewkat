@@ -58,7 +58,7 @@ const journal = await import("./drizzle/meta/_journal.json");
 const entries = journal.entries;
 const last = entries[entries.length - 1];
 const prev = entries[entries.length - 2];
-check("newest migration tag is 0102_round2_ux", last.tag === "0102_round2_ux", last.tag);
+check("newest migration tag is 0103_terms_acceptance", last.tag === "0103_terms_acceptance", last.tag);
 check("newest when is strictly newer than previous (drizzle skips older)", last.when > prev.when, `${last.when} vs ${prev.when}`);
 
 // --- 3. Migration 0073 schema ----------------------------------------------------

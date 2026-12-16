@@ -59,6 +59,7 @@ import { LegalDocumentPage, type LegalDocumentKind } from "./LegalPages";
 // Phase 4: Google Play Billing (Digital Goods API) for the TWA.
 import { canUsePlayBilling, getPlaySkuDetails, isPlayPurchaseCancelled, purchasePlaySku, type PlaySkuDetails } from "./playBilling";
 import { MARKETPLACE_TERMS_EFFECTIVE_DATE, MARKETPLACE_TERMS_SECTIONS, MARKETPLACE_TERMS_VERSION } from "../../server/src/marketplace-terms";
+import { TERMS_OF_SERVICE_VERSION } from "../../server/src/terms-of-service";
 import crewkatLogo from "./assets/crewkat-wrench-cat.webp";
 import mascotPremium from "./assets/mascot-premium.webp";
 import crewkatC from "./assets/crewkat-c.png";
@@ -401,7 +402,7 @@ type Screen =
   | { name: "platformAdmin"; tab?: PlatformAdminTab; refundEmail?: string }
   | { name: "platformAdminUser"; userId: number }
   | { name: "tool"; jobId: number; mode: ToolMode; photoId?: number }
-  | { name: "document"; jobId: number; documentId: number };
+  | { name: "document"; jobId: number; documentId: number; sign?: boolean };
 
 const copy = {
   en: {
@@ -713,6 +714,7 @@ const copy = {
     signerNextNote: "Next you'll place this signature and the client's on the document's signature page — then send the signing link.",
     actView: "View",
     actPlace: "Place",
+    actSign: "Sign",
     actEdit: "Edit",
     actDelete: "Delete",
     statusSignedByYou: "Signed by you",
@@ -1065,6 +1067,7 @@ const copy = {
     signerNextNote: "Luego colocarás esta firma y la del cliente en la página de firmas del documento — y enviarás el enlace de firma.",
     actView: "Ver",
     actPlace: "Colocar",
+    actSign: "Firmar",
     actEdit: "Editar",
     actDelete: "Eliminar",
     statusSignedByYou: "Firmado por ti",
@@ -2458,7 +2461,7 @@ function useBlockHostPullToRefresh(shellRef: { current: HTMLDivElement | null })
 }
 
 type AuthUser = ApiResponse<typeof api, "login">["user"];
-const AuthContext = createContext<{ user: AuthUser; signOut: () => Promise<void>; setUserName: (name: string) => void } | null>(null);
+const AuthContext = createContext<{ user: AuthUser; signOut: () => Promise<void>; setUserName: (name: string) => void; setTermsAccepted: (acceptedAt: string, version: string) => void } | null>(null);
 
 function actionErrorMessage(error: unknown) {
   const message = error instanceof Error ? error.message : "Something went wrong. Try again.";
@@ -3260,9 +3263,9 @@ export function App() {
   // this is purely which shell renders. Email logins, including email
   // Field staff from Track 1c, keep the full app below.
   if (user.credentialType === "crew_pin") {
-    return <AuthContext.Provider value={{ user, signOut, setUserName: (name: string) => setUser({ ...user, name }) }}><><OfflineBanner lang={browserLang} /><CrewHome user={user} onSignOut={signOut} /></></AuthContext.Provider>;
+    return <AuthContext.Provider value={{ user, signOut, setUserName: (name: string) => setUser({ ...user, name }), setTermsAccepted: (acceptedAt: string, version: string) => setUser({ ...user, termsAcceptedAt: acceptedAt, termsVersion: version }) }}><><OfflineBanner lang={browserLang} /><CrewHome user={user} onSignOut={signOut} /></></AuthContext.Provider>;
   }
-  return <AuthContext.Provider value={{ user, signOut, setUserName: (name: string) => setUser({ ...user, name }) }}><CrewkatApplication onBootSettled={signalBootReady} /></AuthContext.Provider>;
+  return <AuthContext.Provider value={{ user, signOut, setUserName: (name: string) => setUser({ ...user, name }), setTermsAccepted: (acceptedAt: string, version: string) => setUser({ ...user, termsAcceptedAt: acceptedAt, termsVersion: version }) }}><CrewkatApplication onBootSettled={signalBootReady} /></AuthContext.Provider>;
 }
 
 function SampleDataButton({
@@ -3509,6 +3512,44 @@ function CrewDayScreen({ lang, onBack, setScreen }: { lang: Lang; onBack: () => 
         </PullToRefresh>
       )}
     </main>
+  );
+}
+
+// Terms of Service update notice (Dec 16, 2026): a small, non-blocking
+// card for EXISTING users who have not accepted the current ToS version.
+// Accounts created before versioning shipped have termsVersion NULL;
+// new signups are stamped with the current version at creation and
+// never see this. There is deliberately NO dismiss: the notice is
+// driven by the server-side acceptance record, so it persists across
+// sessions until the user accepts — but it never blocks the app; it
+// sits at the top of the shell, quieter than the announcement banner.
+// Exactly two actions: Read the terms (opens the in-app Terms page —
+// the notice is still here when they come back) and Accept (records
+// version + timestamp server-side via acceptTermsOfService).
+function TermsUpdateNotice({ lang, onReadTerms }: { lang: Lang; onReadTerms: () => void }) {
+  const auth = useContext(AuthContext);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  if (!auth || auth.user.termsVersion === TERMS_OF_SERVICE_VERSION) return null;
+  const accept = async () => {
+    setBusy(true); setError("");
+    try {
+      const result = await api.acceptTermsOfService({ version: TERMS_OF_SERVICE_VERSION });
+      auth.setTermsAccepted(result.acceptedAt, result.version);
+    } catch (caught) { setError(actionErrorMessage(caught)); } finally { setBusy(false); }
+  };
+  return (
+    <div className="terms-update-notice" role="status">
+      <p>
+        <strong>{lang === "es" ? "Nuestros Términos de servicio se actualizaron." : "Our Terms of Service have been updated."}</strong>{" "}
+        {lang === "es" ? "Échales un vistazo y acepta la nueva versión cuando puedas." : "Take a look and accept the new version when you can."}
+      </p>
+      <div className="terms-update-actions">
+        <button type="button" className="terms-update-read" onClick={onReadTerms}>{lang === "es" ? "Leer los términos" : "Read the terms"}</button>
+        <button type="button" className="terms-update-accept" disabled={busy} onClick={accept}>{lang === "es" ? "Aceptar" : "Accept"}</button>
+      </div>
+      {error && <p className="status error">{error}</p>}
+    </div>
   );
 }
 
@@ -4144,6 +4185,7 @@ function CrewkatApplication({ onBootSettled }: { onBootSettled?: () => void }) {
           <button type="button" aria-label={lang === "es" ? "Cerrar anuncio" : "Dismiss announcement"} onClick={() => { const v = auth.user.announcementBanner.trim(); setDismissedBanner(v); window.localStorage.setItem("crewkat-banner-dismissed", v); }}>×</button>
         </div>
       )}
+      <TermsUpdateNotice lang={lang} onReadTerms={() => setScreen({ name: "legal", document: "terms" })} />
       <OnboardingTour lang={lang} onActiveChange={setTourActive} />
       <OfflineBanner lang={lang} />
       <ExitSurveySheet lang={lang} />
@@ -4415,6 +4457,7 @@ function CrewkatApplication({ onBootSettled }: { onBootSettled?: () => void }) {
           settings={appSettings}
           onBack={goBack}
           setScreen={setScreen}
+          autoSign={screen.sign === true}
         />
       )}
       {screen.name !== "legal" && !hideMasterNav && <BottomNav lang={lang} active={activeRootTab} onSelect={openRoot} />}
@@ -9843,6 +9886,12 @@ function WorkspaceDocumentsPanel({ lang, jobId, documents, setScreen, contractSu
                 <GlyphEye />
                 <span>{lang === "es" ? "Ver documento" : "View document"}</span>
               </button>
+              {selected.status === "draft" && (
+                <button type="button" onClick={() => { const docId = selected.id; setSelected(null); setScreen({ name: "document", jobId, documentId: docId, sign: true }); }}>
+                  <Icon><path d="M12 3l4 7-4 11L8 10z" /><circle cx="12" cy="11" r="1.4" /></Icon>
+                  <span>{lang === "es" ? "Firmar" : "Sign"}</span>
+                </button>
+              )}
               <button type="button" onClick={() => { const docId = selected.id; setSelected(null); setScreen({ name: "document", jobId, documentId: docId }); }}>
                 <GlyphDoc />
                 <span>{lang === "es" ? "Detalles del documento" : "Document details"}</span>
@@ -12465,7 +12514,12 @@ function JobDetail({
   // photos). First applicable rule wins: link estimate → create
   // estimate → view contract → record payment → mark complete.
   const contractDocs = query.data.documents.filter((doc) => doc.kind === "contract");
-  const awaitingContractDoc = contractDocs.find((doc) => !doc.clientSignedAt);
+  // A draft contract is NOT "awaiting signature": it was saved unsigned
+  // (Round 2 Save draft) and is waiting on the contractor to sign it.
+  // The old find() caught drafts too, so a job whose only contract was
+  // a draft claimed "signed by you, waiting for the client" (Dec 16).
+  const draftContractDoc = contractDocs.find((doc) => doc.status === "draft");
+  const awaitingContractDoc = contractDocs.find((doc) => doc.status !== "draft" && !doc.clientSignedAt);
   const hasFullySignedContract = contractDocs.some((doc) => doc.clientSignedAt);
   const isJobCompleted = Boolean(job.completedAt || optimisticCompleted);
   const unlinkedClientQuotes = (quotesQuery.data?.quotes ?? []).filter(
@@ -12502,7 +12556,15 @@ function JobDetail({
               : "Create the estimate for this job — it links automatically and fills in Financials.",
             onClick: () => setScreen({ name: "quoteNew", jobId }),
           }
-        : awaitingContractDoc
+        : draftContractDoc
+          ? {
+              label: lang === "es" ? "Firmar contrato" : "Sign contract",
+              text: lang === "es"
+                ? "El contrato está guardado como borrador — aún no lo has firmado. Fírmalo cuando estés listo."
+                : "The contract is saved as a draft — you haven't signed it yet. Sign it when you're ready.",
+              onClick: () => setScreen({ name: "document", jobId, documentId: draftContractDoc.id, sign: true }),
+            }
+          : awaitingContractDoc
           ? {
               label: lang === "es" ? "Ver contrato" : "View contract",
               text: lang === "es"
@@ -12536,7 +12598,9 @@ function JobDetail({
       ? { label: lang === "es" ? "Contrato firmado" : "Contract signed", cls: "is-green" }
       : awaitingContractDoc
         ? { label: lang === "es" ? "Esperando firma" : "Awaiting signature", cls: "is-gray" }
-        : null;
+        : draftContractDoc
+          ? { label: lang === "es" ? "Contrato en borrador" : "Contract draft", cls: "is-gray" }
+          : null;
   return (
     <DetailHero fromRect={heroRect}>
     <main className="page detail-page">
@@ -13354,6 +13418,60 @@ type WhatsNewEntry = {
   bugFixes: number;
 };
 const WHATS_NEW_ENTRIES: WhatsNewEntry[] = [
+  {
+    date: "2026-12-16",
+    features: {
+      en: [
+        "Save contracts as drafts: start a contract or change order now and sign it later — no signature needed to save",
+        "Signing a saved draft is one tap: open the contract and tap Sign",
+        "Invoices link to jobs: pick the job on an invoice and the job's money fills in by itself",
+        "Progress invoices: bill part of an estimate — 25%, 50%, 75% or any amount — and the rest stays ready to bill",
+        "Jobs have a status now: Not started, In progress, Punch list, Completed, Paid in full",
+        "Company settings live in one place, with a Services field — and new accounts no longer email clients automatically",
+      ],
+      es: [
+        "Guarda contratos como borrador: empieza un contrato u orden de cambio ahora y fírmalo después — no necesitas firma para guardar",
+        "Firmar un borrador guardado es un solo toque: abre el contrato y toca Firmar",
+        "Las facturas se vinculan a los trabajos: elige el trabajo en una factura y el dinero del trabajo se llena solo",
+        "Facturas parciales: cobra parte de un estimado — 25%, 50%, 75% o cualquier monto — y el resto queda listo para cobrar",
+        "Los trabajos ahora tienen estado: Sin empezar, En progreso, Lista de detalles, Completado, Pagado por completo",
+        "Los ajustes de la empresa están en un solo lugar, con un campo de Servicios — y las cuentas nuevas ya no envían correos a los clientes automáticamente",
+      ],
+    },
+    bugFixes: 6,
+  },
+  {
+    date: "2026-12-09",
+    features: {
+      en: [
+        "Editing estimates and invoices is faster: tap a line's name or price to fix it right there",
+        "Long items wrap inside the screen instead of running off it, and your total stays in view while you edit",
+        "Sending an estimate now asks you to confirm first — no more accidental sends",
+        "Client addresses show in full on estimates and invoices, on screen and on the PDF",
+      ],
+      es: [
+        "Editar estimados y facturas es más rápido: toca el nombre o el precio de una línea para corregirlo ahí mismo",
+        "Los conceptos largos se ajustan dentro de la pantalla en vez de salirse, y el total se mantiene visible mientras editas",
+        "Enviar un estimado ahora pide confirmación primero — no más envíos accidentales",
+        "Las direcciones de los clientes se muestran completas en estimados y facturas, en pantalla y en el PDF",
+      ],
+    },
+    bugFixes: 6,
+  },
+  {
+    date: "2026-12-05",
+    features: {
+      en: [
+        "Your Stripe dashboard is one tap away: Settings → Payments, or tap any card payment to jump straight to it in Stripe",
+        "Check payouts, balances and payment details without hunting through Stripe's website",
+      ],
+      es: [
+        "Tu panel de Stripe está a un toque: Ajustes → Pagos, o toca cualquier pago con tarjeta para ir directo a verlo en Stripe",
+        "Consulta desembolsos, saldos y detalles de pago sin buscar en el sitio web de Stripe",
+      ],
+    },
+    bugFixes: 0,
+  },
   {
     date: "2026-11-01",
     features: {
@@ -22834,6 +22952,10 @@ function DocumentSigner({
     // payload instead of flashing its no-longer-exists state.
     onSuccess: async (result) => {
       await client.invalidateQueries({ queryKey: ["job", job?.id] });
+      // The job's Docs tab reads the ["documents"] list, not the job
+      // payload — without this the just-saved document was missing
+      // there ("No documents on this job") until a reload (Dec 16).
+      await client.invalidateQueries({ queryKey: ["documents"] });
       if (onSaved) {
         onSaved(result.id);
         return;
@@ -22873,6 +22995,9 @@ function DocumentSigner({
     },
     onSuccess: async (result) => {
       await client.invalidateQueries({ queryKey: ["job", job?.id] });
+      // Same Docs-tab freshness as the signed save above: the draft
+      // must be in the ["documents"] list when the user returns to it.
+      await client.invalidateQueries({ queryKey: ["documents"] });
       if (onSaved) {
         onSaved(result.id);
         return;
@@ -23199,42 +23324,48 @@ async function buildSignedDocumentPdf(
     }
     y += 20;
   }
-  if (y > 560) {
-    page.addPage();
-    y = 48;
-  }
-  page.setDrawColor(201, 209, 206);
-  page.line(42, y, w - 42, y);
-  y += 24;
-  page.setFont("helvetica", "bold");
-  page.text(t.signature, 42, y);
-  if (sigData) {
-    try {
-      page.addImage(sigData, sigFormat, 42, y + 10, 230, 70);
-    } catch {
-      sigData = "";
+  // Drafts are unsigned by definition: never stamp a signature block
+  // onto one (signedAt on a draft row is just its creation time — the
+  // column is NOT NULL — so an ungated block printed the signer name and
+  // today's date on an unsigned document).
+  if (document.status !== "draft") {
+    if (y > 560) {
+      page.addPage();
+      y = 48;
     }
-  }
-  if (!sigData) {
-    // Signature image unavailable (deleted file, bad format) — keep the page
-    // instead of a broken build.
-    page.setFont("helvetica", "italic");
-    page.setFontSize(10);
-    page.setTextColor(120, 120, 120);
-    page.text(lang === "es" ? "(Imagen de firma no disponible)" : "(Signature image unavailable)", 42, y + 34);
+    page.setDrawColor(201, 209, 206);
+    page.line(42, y, w - 42, y);
+    y += 24;
+    page.setFont("helvetica", "bold");
+    page.text(t.signature, 42, y);
+    if (sigData) {
+      try {
+        page.addImage(sigData, sigFormat, 42, y + 10, 230, 70);
+      } catch {
+        sigData = "";
+      }
+    }
+    if (!sigData) {
+      // Signature image unavailable (deleted file, bad format) — keep the page
+      // instead of a broken build.
+      page.setFont("helvetica", "italic");
+      page.setFontSize(10);
+      page.setTextColor(120, 120, 120);
+      page.text(lang === "es" ? "(Imagen de firma no disponible)" : "(Signature image unavailable)", 42, y + 34);
+      page.setFont("helvetica", "normal");
+      page.setTextColor(24, 32, 30);
+    }
     page.setFont("helvetica", "normal");
-    page.setTextColor(24, 32, 30);
+    page.text(document.signerName, 42, y + 94);
+    page.text(
+      new Intl.DateTimeFormat(lang === "es" ? "es-US" : "en-US", {
+        dateStyle: "long",
+        timeStyle: "short",
+      }).format(new Date(document.signedAt)),
+      42,
+      y + 110,
+    );
   }
-  page.setFont("helvetica", "normal");
-  page.text(document.signerName, 42, y + 94);
-  page.text(
-    new Intl.DateTimeFormat(lang === "es" ? "es-US" : "en-US", {
-      dateStyle: "long",
-      timeStyle: "short",
-    }).format(new Date(document.signedAt)),
-    42,
-    y + 110,
-  );
   let blob = page.output("blob");
   if (document.originalUrl) {
     try {
@@ -23401,10 +23532,13 @@ function DocumentEditForm({
   onSignRequest: () => void;
 }) {
   const t = copy[lang];
-  // Signed state = the exact condition the detail status strip uses for
-  // "Signed by you" (doc.signedAt), so the entry label can never
-  // disagree with the status line.
-  const contractorSigned = !!doc.signedAt;
+  // Signed state keys off doc.status, the same source the detail status
+  // strip uses — never the signedAt field: the signed_at column is NOT
+  // NULL, so a draft carries its creation time there and a truthiness
+  // check on it read every draft as already signed ("Redo signature",
+  // and the facts above showed a signed-by block for an unsigned draft
+  // — Danny's Dec 16 walk). A draft is unsigned by definition.
+  const contractorSigned = doc.status !== "draft";
   const [title, setTitle] = useState(doc.title);
   const [bodyText, setBodyText] = useState(doc.bodyText);
   const [description, setDescription] = useState(doc.description);
@@ -23546,9 +23680,9 @@ function DocumentEditForm({
 // Draw-to-sign sheet (Danny 2026-10-17): a FRESH signature is drawn
 // for every signing — nothing is stored on the account, so a hijacked
 // account cannot sign in the owner's name with one tap. Opened from the
-// one quiet Sign/Redo entry inside the document Edit form (there is no
-// Sign action in the main action bar — creation is the signing moment);
-// signing replaces the contractor stamp.
+// Sign/Redo entry inside the document Edit form, from the action bar's
+// Sign action on drafts, or directly via the sign intent; signing
+// replaces the contractor stamp.
 function DocumentSignSheet({
   lang,
   initialName,
@@ -23681,6 +23815,7 @@ function DocumentDetailScreen({
   settings,
   onBack,
   setScreen,
+  autoSign,
 }: {
   lang: Lang;
   jobId: number;
@@ -23688,6 +23823,10 @@ function DocumentDetailScreen({
   settings: Settings | null;
   onBack: () => void;
   setScreen: (s: Screen) => void;
+  // Arriving with the sign intent (Docs-tab Sign entry, the job's
+  // next-step card): open the draw-to-sign sheet as soon as the draft
+  // loads, once — the user asked to sign, so don't make them hunt.
+  autoSign?: boolean;
 }) {
   const t = copy[lang];
   const client = useQueryClient();
@@ -23709,6 +23848,13 @@ function DocumentDetailScreen({
   const [signSheetOpen, setSignSheetOpen] = useState(false);
   const [editing, setEditing] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const autoSignOpened = useRef(false);
+  useEffect(() => {
+    if (autoSign && doc?.status === "draft" && !autoSignOpened.current) {
+      autoSignOpened.current = true;
+      setSignSheetOpen(true);
+    }
+  }, [autoSign, doc?.status]);
   useEscapeToClose(preview !== null, () => setPreview(null));
   const invalidate = () => {
     client.invalidateQueries({ queryKey: ["job", jobId] });
@@ -23716,9 +23862,10 @@ function DocumentDetailScreen({
   };
   // Draw-to-sign (Danny 2026-10-17): the contractor draws a FRESH
   // signature every time — no signature is stored on the account. The
-  // sheet opens from the Edit form's one Sign/Redo entry (no Sign
-  // action in the main action bar): signing an unsigned document is the
-  // rescue path, re-signing a signed one replaces the contractor stamp.
+  // sheet opens from the Edit form's Sign/Redo entry, from the action
+  // bar's Sign action (drafts only, Dec 16 follow-up), or directly when
+  // the screen is opened with the sign intent: signing a draft is its
+  // whole point, re-signing a signed one replaces the contractor stamp.
   const handleDrawnSign = async (signatureDataBase64: string, signerName: string) => {
     await api.signDocumentWithDrawnSignature({
       documentId,
@@ -23791,9 +23938,13 @@ function DocumentDetailScreen({
         <section className="saved-section doc-actions-section">
           {/* Design overhaul (Danny 2026-10-17): the document actions as
               one compact icon bar — icon over a tiny label, tap by shape.
-              Same handlers as the old button wrap. NO Sign action here
-              by design (Danny): signing happens at creation; the redo /
-              rescue entry lives inside Edit. */}
+              Same handlers as the old button wrap. Signed documents keep
+              the 2026-10-17 rule (no Sign action here — signing happened
+              at creation; redo lives inside Edit), but a DRAFT was saved
+              unsigned on purpose (Round 2 Save draft), so for drafts the
+              bar carries the Sign action the detail text promises —
+              Danny's Dec 16 walk needed five screens to find signing
+              inside Edit. */}
           <div
             className="doc-action-bar"
             role="group"
@@ -23851,6 +24002,23 @@ function DocumentDetailScreen({
                   <path d="M12 2.5v4M12 17.5v4M2.5 12h4M17.5 12h4" />
                 </Icon>
                 <span>{t.actPlace}</span>
+              </button>
+            ) : null}
+            {doc.status === "draft" ? (
+              <button
+                type="button"
+                className="doc-action"
+                aria-label={lang === "es" ? "Firmar" : "Sign"}
+                onClick={() => {
+                  setViewError("");
+                  setSignSheetOpen(true);
+                }}
+              >
+                <Icon size={21}>
+                  <path d="M12 3l4 7-4 11L8 10z" />
+                  <circle cx="12" cy="11" r="1.4" />
+                </Icon>
+                <span>{t.actSign}</span>
               </button>
             ) : null}
             <button
@@ -24115,7 +24283,7 @@ function DocumentDetailScreen({
         <DocumentSignSheet
           lang={lang}
           initialName={ownerSignerName(auth?.user.name)}
-          alreadySignedDate={doc.signedAt && doc.signerName ? formatDate(doc.signedAt, lang) : null}
+          alreadySignedDate={doc.status !== "draft" && doc.signedAt && doc.signerName ? formatDate(doc.signedAt, lang) : null}
           onClose={() => setSignSheetOpen(false)}
           onSign={handleDrawnSign}
         />

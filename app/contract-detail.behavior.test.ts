@@ -56,8 +56,8 @@ const throwsAsync = async (name: string, fn: () => Promise<unknown>) => {
 const appSrc = await readFile("client/src/App.tsx", "utf8");
 const actionsSrc = await readFile("server/src/actions.ts", "utf8");
 
-check("Screen union carries a document detail variant with documentId",
-  appSrc.includes('| { name: "document"; jobId: number; documentId: number }'));
+check("Screen union carries a document detail variant with documentId (+ optional sign intent, Dec 16)",
+  appSrc.includes('| { name: "document"; jobId: number; documentId: number; sign?: boolean }'));
 check("document screen maps to the jobs tab",
   appSrc.includes('["jobs", "new", "detail", "proof", "tool", "document"]'));
 check("router renders DocumentDetailScreen for the document screen",
@@ -193,6 +193,13 @@ check("link panel body prints the first-viewed date when the link was opened",
 // The only other path to the sheet is ONE quiet entry inside the Edit
 // form ("Sign this document" while unsigned / "Redo signature" once
 // signed), which is why the already-signed note above stays meaningful.
+// --- Revised (Danny, Dec 16, after Round 2 added Save draft): drafts
+// are created UNSIGNED on purpose, so the one-signing-moment rule now
+// has a draft exception — the action bar carries a Sign action for
+// drafts only, the Docs tab routes here with the sign intent, and the
+// sheet auto-opens. Signed documents keep the 2026-10-17 rule above.
+// The Edit form's signed condition also moved from doc.signedAt (the
+// NOT NULL column holds a draft's creation time) to doc.status.
 const sheetStart = appSrc.indexOf("function DocumentSignSheet");
 const SHEET = appSrc.slice(sheetStart, appSrc.indexOf("// ONE canonical PDF", sheetStart));
 check("creation signer name never seeds from the job's client name",
@@ -211,29 +218,29 @@ check("sign sheet shows the already-signed note only when a signed date is passe
   SHEET.includes("alreadySignedDate?: string | null") && SHEET.includes("{alreadySignedDate && (")
   && SHEET.includes("You already signed this document on ${alreadySignedDate}. Signing again replaces your signature.")
   && SHEET.includes("Ya firmaste este documento el ${alreadySignedDate}. Firmar de nuevo reemplaza tu firma."));
-check("detail passes the recorded signing date to the sheet (note stays hidden pre-signing)",
-  DETAIL.includes("alreadySignedDate={doc.signedAt && doc.signerName ? formatDate(doc.signedAt, lang) : null}"));
+check("detail passes the recorded signing date to the sheet (note stays hidden pre-signing — and for drafts)",
+  DETAIL.includes("alreadySignedDate={doc.status !== \"draft\" && doc.signedAt && doc.signerName ? formatDate(doc.signedAt, lang) : null}"));
 check("the recorded signer name still displays in the detail facts (audit line untouched)",
   DETAIL.includes("{doc.signerName} · {formatDate(doc.signedAt, lang)}"));
 
 const barStart = DETAIL.indexOf('className="doc-action-bar"');
 const BAR = DETAIL.slice(barStart, DETAIL.indexOf("<DocumentLinkPanel", barStart));
-check("the main action bar has NO Sign action (View / Place / Edit / Delete only, signed or not)",
+check("the main action bar carries a Sign action for DRAFTS only (signed docs keep the no-Sign rule)",
   barStart > -1
   && BAR.includes("t.actView") && BAR.includes("t.actPlace")
   && BAR.includes("t.actEdit") && BAR.includes("t.actDelete")
-  && !BAR.includes("Sign document") && !BAR.includes("Firmar documento")
-  && !BAR.includes("setSignSheetOpen"));
-check("the dead actSign copy keys are gone with the action",
-  !appSrc.includes("actSign"));
-check("Edit carries the one Sign/Redo entry, labeled by the status strip's signed condition (doc.signedAt)",
-  EDIT.includes("const contractorSigned = !!doc.signedAt;")
+  && BAR.includes('doc.status === "draft" ? (') && BAR.includes("t.actSign")
+  && BAR.includes("setSignSheetOpen(true)"));
+check("the actSign copy keys are live — the draft Sign action's label (EN + ES)",
+  appSrc.includes('actSign: "Sign"') && appSrc.includes('actSign: "Firmar"'));
+check("Edit carries the Sign/Redo entry, labeled by the document status (a draft is unsigned; its signedAt is just creation time)",
+  EDIT.includes("const contractorSigned = doc.status !== \"draft\";")
   && EDIT.includes('className="doc-edit-sign-entry"') && EDIT.includes("onClick={onSignRequest}")
   && EDIT.includes('"Sign this document"') && EDIT.includes('"Firmar este documento"')
   && EDIT.includes('"Redo signature"') && EDIT.includes('"Rehacer firma"'));
-check("the detail wires the Edit entry to the sheet — the app's only sheet opener",
+check("the detail wires all three sheet openers: Edit entry, draft action-bar Sign, autoSign intent",
   DETAIL.includes("onSignRequest={() => {")
-  && (appSrc.split("setSignSheetOpen(true)").length - 1) === 1);
+  && (appSrc.split("setSignSheetOpen(true)").length - 1) === 3);
 
 // --- Server behavior ------------------------------------------------------------
 const dir = await mkdtemp(join(tmpdir(), "crewkat-contract-detail-"));

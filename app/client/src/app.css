@@ -29,7 +29,11 @@
 
 /* Pro showcase gating: section stays visible, tap opens the upgrade sheet. */
 .pro-showcase { position: relative; cursor: pointer; }
-.pro-showcase-badge { position: absolute; top: 8px; right: 8px; z-index: 2; margin-left: 0; }
+/* The badge gets its own line at the panel's top-right, above the
+   explainer note (Dec 16): as an absolutely-positioned corner pill it
+   rendered ON TOP of the note's first lines and covered words
+   mid-sentence on Home and everywhere else this gate pattern appears. */
+.pro-showcase-badge { display: block; width: fit-content; margin: 0 0 2px auto; }
 .pro-showcase-inner { pointer-events: none; user-select: none; }
 
 /* Build0.2: make document action bar more prominent */

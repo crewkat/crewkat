@@ -422,6 +422,7 @@ export const platformAdminPhase2SettingsActions = {
         teamRole: z.enum(["admin", "office", "field"]),
         tier: z.enum(["free", "premium"]), isPlatformAdmin: z.boolean(),
         marketplaceTermsAcceptedAt: z.string().nullable(), marketplaceTermsVersion: z.string().nullable(),
+        termsAcceptedAt: z.string().nullable(), termsVersion: z.string().nullable(),
         announcementBanner: z.string(), createdAt: z.string(),
         // Tier 2 (0089): kept in sync with authUserSchema in actions.ts —
         // the handler returns authUserShape(), which carries both.

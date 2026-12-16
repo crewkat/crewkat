@@ -92,6 +92,7 @@ import { platformAdminPhase2Actions } from "./platform-admin-phase2";
 import { invoiceFlyImportActions, canonicalInvoiceNumber, invoiceNumberNumericValue, normalizeInvoiceNumberKey } from "./invoiceImport";
 import { scanListingText } from "./moderation";
 import { MARKETPLACE_TERMS_VERSION } from "./marketplace-terms";
+import { TERMS_OF_SERVICE_VERSION } from "./terms-of-service";
 import { getVapidPublicKey, sendPushToCompany, sendPushToUser } from "./push";
 import { compositeFillFields, compositeSignatureStamps, parseFillFields, parseFillValues, parseSignatureFields, serializeFillFields, serializeSignatureFields, type FillField, type FillValues, type SignatureFields, type SignatureStamp } from "../../client/src/signatureComposite";
 
@@ -1232,7 +1233,7 @@ const accessOverridesPatchSchema = z.object({
 const effectiveAccessSchema = z.object({
   seeMoney: z.boolean(), seeClientContact: z.boolean(), sendDocuments: z.boolean(), seeAllJobs: z.boolean(), recordPayments: z.boolean(),
 });
-const authUserSchema = z.object({ id: z.number(), name: z.string(), email: z.string(), companyId: z.number(), role: z.enum(["owner", "admin", "office", "field"]), teamRole: z.enum(["admin", "office", "field"]), tier: z.enum(["free", "premium"]), isPlatformAdmin: z.boolean(), marketplaceTermsAcceptedAt: z.string().nullable(), marketplaceTermsVersion: z.string().nullable(), announcementBanner: z.string(), createdAt: z.string(),
+const authUserSchema = z.object({ id: z.number(), name: z.string(), email: z.string(), companyId: z.number(), role: z.enum(["owner", "admin", "office", "field"]), teamRole: z.enum(["admin", "office", "field"]), tier: z.enum(["free", "premium"]), isPlatformAdmin: z.boolean(), marketplaceTermsAcceptedAt: z.string().nullable(), marketplaceTermsVersion: z.string().nullable(), termsAcceptedAt: z.string().nullable(), termsVersion: z.string().nullable(), announcementBanner: z.string(), createdAt: z.string(),
   // Tier 2: how this login authenticates ("crew_pin" = company code +
   // PIN, no email) and the member's EFFECTIVE access switches (role
   // preset + admin overrides resolved server-side). The phone client
@@ -1392,7 +1393,7 @@ async function derivePassword(password: string, saltHex: string, iterations: num
   return Array.from(new Uint8Array(bits)).map((item) => item.toString(16).padStart(2, "0")).join("");
 }
 export function authUserShape(row: typeof schema.authUsers.$inferSelect, announcementBanner: string) {
-  return { id: row.id, name: row.name, email: row.email, companyId: row.companyId, role: row.role, teamRole: productRoleOf(row.role), tier: row.tier, isPlatformAdmin: row.isPlatformAdmin, marketplaceTermsAcceptedAt: row.marketplaceTermsAcceptedAt ? row.marketplaceTermsAcceptedAt.toISOString() : null, marketplaceTermsVersion: row.marketplaceTermsVersion, announcementBanner, createdAt: row.createdAt.toISOString(), credentialType: row.credentialType ?? "email", access: effectiveAccess(productRoleOf(row.role), parseAccessOverrides(row.accessOverrides)) };
+  return { id: row.id, name: row.name, email: row.email, companyId: row.companyId, role: row.role, teamRole: productRoleOf(row.role), tier: row.tier, isPlatformAdmin: row.isPlatformAdmin, marketplaceTermsAcceptedAt: row.marketplaceTermsAcceptedAt ? row.marketplaceTermsAcceptedAt.toISOString() : null, marketplaceTermsVersion: row.marketplaceTermsVersion, termsAcceptedAt: row.termsAcceptedAt ? row.termsAcceptedAt.toISOString() : null, termsVersion: row.termsVersion, announcementBanner, createdAt: row.createdAt.toISOString(), credentialType: row.credentialType ?? "email", access: effectiveAccess(productRoleOf(row.role), parseAccessOverrides(row.accessOverrides)) };
 }
 async function issueAuthCode(ctx: Ctx, userId: number, purpose: "verify_email" | "reset_password") {
   const db = ctx.db<typeof schema>();
@@ -4668,7 +4669,7 @@ export const BaseActions = {
       const companyId = firstAccount ? 1 : Math.max(1, ...users.map((user) => user.companyId)) + 1;
       const counts = firstAccount ? await Promise.all([db.select({ id: schema.jobs.id }).from(schema.jobs), db.select({ id: schema.clients.id }).from(schema.clients), db.select({ id: schema.invoices.id }).from(schema.invoices)]) : [[], [], []];
       const referralCode = await uniqueReferralCode(db);
-      const made = (await db.insert(schema.authUsers).values({ name: args.name.trim(), email, passwordHash: await derivePassword(args.password, salt, AUTH_PASSWORD_ITERATIONS), passwordSalt: salt, passwordIterations: AUTH_PASSWORD_ITERATIONS, companyId, role: "owner", tier: firstAccount ? "premium" : "free", subscriptionStatus: firstAccount ? "founder" : "inactive", marketplaceTermsAcceptedAt: now, marketplaceTermsVersion: MARKETPLACE_TERMS_VERSION, referralCode, signupSource: args.signupSource ?? null, createdAt: now, updatedAt: now }).returning({ id: schema.authUsers.id }))[0];
+      const made = (await db.insert(schema.authUsers).values({ name: args.name.trim(), email, passwordHash: await derivePassword(args.password, salt, AUTH_PASSWORD_ITERATIONS), passwordSalt: salt, passwordIterations: AUTH_PASSWORD_ITERATIONS, companyId, role: "owner", tier: firstAccount ? "premium" : "free", subscriptionStatus: firstAccount ? "founder" : "inactive", marketplaceTermsAcceptedAt: now, marketplaceTermsVersion: MARKETPLACE_TERMS_VERSION, termsAcceptedAt: now, termsVersion: TERMS_OF_SERVICE_VERSION, referralCode, signupSource: args.signupSource ?? null, createdAt: now, updatedAt: now }).returning({ id: schema.authUsers.id }))[0];
       if (!made) throw new Error("The account could not be created.");
       // Tier 2: mint the company's row (crew code + tier flag) up front;
       // best-effort — ensureCompanyRow also creates it lazily on the
@@ -4879,6 +4880,7 @@ export const BaseActions = {
           emailVerifiedAt: now, dataClaimedAt: now, googleSub: payload.sub,
           companyId, role: "owner", tier: firstAccount ? "premium" : "free",
           subscriptionStatus: firstAccount ? "founder" : "inactive",
+          termsAcceptedAt: now, termsVersion: TERMS_OF_SERVICE_VERSION,
           referralCode, signupSource: args.signupSource ?? null, createdAt: now, updatedAt: now,
         }).returning())[0];
         if (!made) throw new Error("The account could not be created.");
@@ -5027,6 +5029,22 @@ export const BaseActions = {
       await db.update(schema.authUsers).set({ marketplaceTermsAcceptedAt: now, marketplaceTermsVersion: MARKETPLACE_TERMS_VERSION, updatedAt: now }).where(eq(schema.authUsers.id, identity.workspaceUserId));
       ctx.invalidateQueries();
       return { ok: true, acceptedAt: now.toISOString(), version: MARKETPLACE_TERMS_VERSION };
+    },
+  }),
+  // Records acceptance of the current Terms of Service. Accounts created
+  // before ToS versioning shipped have termsVersion NULL; the client
+  // shows them a subtle, non-blocking notice until they accept here.
+  // New signups never call this — creation stamps the current version.
+  acceptTermsOfService: defineAction({
+    request: z.object({ version: z.string().trim().min(1).max(20) }),
+    response: z.object({ ok: z.literal(true), acceptedAt: z.string(), version: z.string() }),
+    async handler(ctx, args): Promise<{ ok: true; acceptedAt: string; version: string }> {
+      if (args.version !== TERMS_OF_SERVICE_VERSION) throw new Error("These Terms of Service are out of date. Please review the latest version.");
+      const db = ctx.db<typeof schema>(); const now = new Date();
+      const identity = workspaceIdentity(ctx);
+      await db.update(schema.authUsers).set({ termsAcceptedAt: now, termsVersion: TERMS_OF_SERVICE_VERSION, updatedAt: now }).where(eq(schema.authUsers.id, identity.workspaceUserId));
+      ctx.invalidateQueries();
+      return { ok: true, acceptedAt: now.toISOString(), version: TERMS_OF_SERVICE_VERSION };
     },
   }),
   // Let the owner rename their account (set once at signup; editable from
@@ -7172,7 +7190,7 @@ if(quote){const state=parseOptionSelection(quote.optionSelectionJson);const next
         // (Billing itself stays on the owner's row — subscription fields
         // are NOT copied; the staff row is not a subscriber.)
         tier: admin.tier,
-        marketplaceTermsAcceptedAt: now, marketplaceTermsVersion: MARKETPLACE_TERMS_VERSION,
+        marketplaceTermsAcceptedAt: now, marketplaceTermsVersion: MARKETPLACE_TERMS_VERSION, termsAcceptedAt: now, termsVersion: TERMS_OF_SERVICE_VERSION,
         referralCode, createdAt: now, updatedAt: now,
       }).returning({ id: schema.authUsers.id }))[0];
       if (!made) throw new Error("The staff account could not be created.");
@@ -7254,7 +7272,7 @@ if(quote){const state=parseOptionSelection(quote.optionSelectionJson);const next
         pinSalt,
         accessOverrides: overrides,
         tier: admin.tier,
-        marketplaceTermsAcceptedAt: now, marketplaceTermsVersion: MARKETPLACE_TERMS_VERSION,
+        marketplaceTermsAcceptedAt: now, marketplaceTermsVersion: MARKETPLACE_TERMS_VERSION, termsAcceptedAt: now, termsVersion: TERMS_OF_SERVICE_VERSION,
         referralCode, createdAt: now, updatedAt: now,
       }).returning({ id: schema.authUsers.id }))[0];
       if (!made) throw new Error("The crew login could not be created.");
