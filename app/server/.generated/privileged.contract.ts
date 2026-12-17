@@ -372,9 +372,31 @@ export const privileged = definePrivilegedContracts({
   // purchase token (drives the Upgrade screen's Play vs Stripe presentation).
   getPlayBillingStatus: {
     request: z.object({}),
-    response: z.object({ configured: z.boolean(), sku: z.string(), packageName: z.string() }),
+    response: z.object({ configured: z.boolean(), sku: z.string(), lifetimeSku: z.string(), packageName: z.string() }),
     capabilities: [],
     timeoutMs: 10_000,
+  },
+  // Play lifetime (0104): verifies a ONE-TIME product purchase token against
+  // the Play Developer API (purchases.products.get) for the founding-member
+  // lifetime SKU (PLAY_LIFETIME_SKU, default crewkat_premium_lifetime).
+  // Same reporting contract as verifyPlayPurchase — it never grants
+  // anything itself; the action layer decides on entitlement. A purchased,
+  // unconsumed product is acknowledged server-side (never consumed, so the
+  // purchase stays restorable/verifiable forever).
+  // Unconfigured -> configured:false (graceful, no crash, no grant).
+  verifyPlayLifetimePurchase: {
+    request: z.object({ purchaseToken: z.string().min(1).max(2000), sku: z.string().min(1).max(200) }),
+    response: z.object({
+      configured: z.boolean(),
+      verified: z.boolean(),
+      active: z.boolean(),
+      orderId: z.string().nullable(),
+      expiryTimeMillis: z.string().nullable(),
+      autoRenewing: z.boolean(),
+      error: z.string().nullable(),
+    }),
+    capabilities: [],
+    timeoutMs: 20_000,
   },
   // AI features (0098, first AI hookup): ONE provider integration —
   // OpenAI-compatible chat completions, server-side only. The key

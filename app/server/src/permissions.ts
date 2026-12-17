@@ -65,7 +65,7 @@ export const ADMIN_ACTIONS: ReadonlySet<string> = new Set([
   "saveCrewPayRate", "updateSettings", "updateAutomationSettings", "uploadLogo",
   "uploadCompanyCover", "getBillingOverview", "getSubscription",
   "createBillingPortalSession", "startPremiumCheckout", "createCreditPackCheckout",
-  "startListingBumpCheckout", "verifyPlaySubscription", "refreshPlaySubscription",
+  "startListingBumpCheckout", "verifyPlaySubscription", "refreshPlaySubscription", "verifyPlayLifetimePurchase",
   "exportBackup", "restoreBackup", "verifyBackupRoundTrip",
   "getBackupStatus", "runAutomatedBackup", "deleteClient", "mergeClients",
   "deleteLead", "deleteBusinessExpense",

@@ -10,6 +10,15 @@
 //   - graceful failure when Play Billing is not configured
 //   - refreshPlaySubscription downgrade on expiry
 //   - getSubscription provider field ("play" vs "stripe" vs "none")
+// Play lifetime (0104) coverage: migration columns for the lifetime
+// token, the real verifyPlayLifetimePurchase handler against a stubbed
+// Play Developer API (purchased / refunded / consumed / pending states +
+// server-side acknowledge), and the action layer:
+//   - lifetime purchase grants PERMANENT premium (founding_member)
+//   - lifetime with no subscription = premium; lifetime beats an expired
+//     subscription on refresh; a refunded lifetime ends premium; an
+//     unverifiable lifetime is never downgraded on a Google hiccup
+//   - subscription verification/refresh behavior unchanged
 //
 // No real Google credentials or network are used: executePrivileged is stubbed
 // and the privileged handlers are invoked directly only for paths that return
@@ -68,7 +77,7 @@ check("journal when values are non-decreasing", nonDecreasing);
 const last = entries[entries.length - 1]!;
 const maxBefore = Math.max(...entries.slice(0, -1).map((e) => e.when));
 check("newest migration when is strictly greater than every earlier entry", last.when > maxBefore);
-check("newest migration tag is 0103_terms_acceptance", last.tag === "0103_terms_acceptance", last.tag);
+check("newest migration tag is 0104_play_lifetime", last.tag === "0104_play_lifetime", last.tag);
 
 // --- 2. Apply all migrations on a scratch DB ---------------------------------
 const dir = await mkdtemp(join(tmpdir(), "crewkat-phase4-"));
@@ -81,6 +90,8 @@ const tables = (await sqlite.execute("SELECT name FROM sqlite_master WHERE type=
 const userCols = (await sqlite.execute("PRAGMA table_info(auth_users)").then((r) => (r.rows as Array<{ name: string }>).map((c) => c.name)));
 check("migrations applied: auth_users.play_purchase_token exists", userCols.includes("play_purchase_token"));
 check("migrations applied: auth_users.play_order_id exists", userCols.includes("play_order_id"));
+check("migrations applied: auth_users.play_lifetime_purchase_token exists (0104)", userCols.includes("play_lifetime_purchase_token"));
+check("migrations applied: auth_users.play_lifetime_order_id exists (0104)", userCols.includes("play_lifetime_order_id"));
 check("migrations applied: play_billing_purchases table exists", tables.includes("play_billing_purchases"));
 const purchaseCols = (await sqlite.execute("PRAGMA table_info(play_billing_purchases)").then((r) => (r.rows as Array<{ name: string }>).map((c) => c.name)));
 check("migrations applied: play_billing_purchases has purchase_token", purchaseCols.includes("purchase_token"));
@@ -93,6 +104,7 @@ const savedEnv = { ...process.env };
 delete process.env.PLAY_SERVICE_ACCOUNT_JSON;
 delete process.env.PLAY_SERVICE_ACCOUNT_JSON_PATH;
 delete process.env.PLAY_PREMIUM_SKU;
+delete process.env.PLAY_LIFETIME_SKU;
 delete process.env.PLAY_PACKAGE_NAME;
 
 function findHandler(contract: unknown): (args: never) => Promise<unknown> {
@@ -102,10 +114,12 @@ function findHandler(contract: unknown): (args: never) => Promise<unknown> {
 }
 const verifyHandler = findHandler(realPrivileged.verifyPlayPurchase);
 const statusHandler = findHandler(realPrivileged.getPlayBillingStatus);
+const verifyLifetimeHandler = findHandler(realPrivileged.verifyPlayLifetimePurchase);
 
-const status = await statusHandler({} as never) as { configured: boolean; sku: string; packageName: string };
+const status = await statusHandler({} as never) as { configured: boolean; sku: string; lifetimeSku: string; packageName: string };
 check("getPlayBillingStatus: unconfigured without env", status.configured === false);
 check("getPlayBillingStatus: default SKU", status.sku === "crewkat_premium_monthly", status.sku);
+check("getPlayBillingStatus: default lifetime SKU (0104)", status.lifetimeSku === "crewkat_premium_lifetime", status.lifetimeSku);
 check("getPlayBillingStatus: default package name", status.packageName === "com.crewkat.app", status.packageName);
 
 const unconfigured = await verifyHandler({ purchaseToken: "tok", sku: "crewkat_premium_monthly" } as never) as { configured: boolean; verified: boolean; active: boolean };
@@ -115,12 +129,84 @@ check("verifyPlayPurchase: nothing verified when unconfigured", unconfigured.ver
 const wrongSku = await verifyHandler({ purchaseToken: "tok", sku: "not_our_sku" } as never) as { verified: boolean; error: string | null };
 check("verifyPlayPurchase: unknown SKU rejected before any Google call", wrongSku.verified === false && wrongSku.error === "Unknown product.", JSON.stringify(wrongSku));
 
+const unconfiguredLifetime = await verifyLifetimeHandler({ purchaseToken: "tok", sku: "crewkat_premium_lifetime" } as never) as { configured: boolean; verified: boolean; active: boolean };
+check("verifyPlayLifetimePurchase: configured=false when no service account", unconfiguredLifetime.configured === false);
+check("verifyPlayLifetimePurchase: nothing verified when unconfigured", unconfiguredLifetime.verified === false && unconfiguredLifetime.active === false);
+
+const wrongLifetimeSku = await verifyLifetimeHandler({ purchaseToken: "tok", sku: "crewkat_premium_monthly" } as never) as { verified: boolean; error: string | null };
+check("verifyPlayLifetimePurchase: subscription SKU rejected as unknown product", wrongLifetimeSku.verified === false && wrongLifetimeSku.error === "Unknown product.", JSON.stringify(wrongLifetimeSku));
+
+// --- 3b. Real lifetime handler against a stubbed Play Developer API ---------
+// A throwaway RSA key stands in for the service account; fetch is stubbed
+// at the Google boundary (OAuth token + purchases.products.get/acknowledge).
+const { generateKeyPairSync } = await import("node:crypto");
+const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+const fakePrivateKeyPem = (privateKey.export({ type: "pkcs8", format: "pem" }) as unknown as string);
+process.env.PLAY_SERVICE_ACCOUNT_JSON = JSON.stringify({ client_email: "play-test@example.iam.gserviceaccount.com", private_key: fakePrivateKeyPem });
+
+type ProductScenario = { status: number; body?: Record<string, unknown> };
+let productScenario: ProductScenario = { status: 200, body: {} };
+let productUrls: string[] = [];
+let acknowledgeCalls = 0;
+const realFetch = globalThis.fetch;
+globalThis.fetch = (async (input: unknown, init?: { method?: string }) => {
+  const url = typeof input === "string" ? input : (input as { url: string }).url;
+  if (url.startsWith("https://oauth2.googleapis.com/token")) {
+    return new Response(JSON.stringify({ access_token: "test-access-token" }), { status: 200, headers: { "Content-Type": "application/json" } });
+  }
+  if (url.includes("/purchases/products/")) {
+    productUrls.push(url);
+    if (url.endsWith(":acknowledge")) {
+      acknowledgeCalls++;
+      return new Response("", { status: 200 });
+    }
+    return new Response(productScenario.body ? JSON.stringify(productScenario.body) : "", { status: productScenario.status, headers: { "Content-Type": "application/json" } });
+  }
+  throw new Error(`unexpected fetch: ${url}`);
+}) as typeof fetch;
+
+type LifetimeVerifyResult = { configured: boolean; verified: boolean; active: boolean; orderId: string | null; error: string | null };
+productScenario = { status: 200, body: { purchaseState: 0, consumptionState: 0, acknowledgementState: 0, orderId: "GPA.5555-6666-7777-88888", purchaseTimeMillis: "1797000000000" } };
+acknowledgeCalls = 0;
+productUrls = [];
+const ownedLifetime = await verifyLifetimeHandler({ purchaseToken: "lifetime-token-1", sku: "crewkat_premium_lifetime" } as never) as LifetimeVerifyResult;
+check("verifyPlayLifetimePurchase (real): purchased+unconsumed product is verified+active", ownedLifetime.configured === true && ownedLifetime.verified === true && ownedLifetime.active === true, JSON.stringify(ownedLifetime));
+check("verifyPlayLifetimePurchase (real): order id passes through", ownedLifetime.orderId === "GPA.5555-6666-7777-88888");
+check("verifyPlayLifetimePurchase (real): products.get URL targets the lifetime SKU + package", productUrls.some((u) => u.includes("/applications/com.crewkat.app/purchases/products/crewkat_premium_lifetime/tokens/lifetime-token-1")), productUrls.join(" | "));
+check("verifyPlayLifetimePurchase (real): unacknowledged purchase is acknowledged server-side", acknowledgeCalls === 1, `ack calls=${acknowledgeCalls}`);
+check("verifyPlayLifetimePurchase (real): purchase is never consumed (no consume call)", !productUrls.some((u) => u.includes(":consume")), productUrls.join(" | "));
+
+productScenario = { status: 200, body: { purchaseState: 0, consumptionState: 0, acknowledgementState: 1, orderId: "GPA.5555-6666-7777-88888" } };
+acknowledgeCalls = 0;
+const ownedAcked = await verifyLifetimeHandler({ purchaseToken: "lifetime-token-1", sku: "crewkat_premium_lifetime" } as never) as LifetimeVerifyResult;
+check("verifyPlayLifetimePurchase (real): already-acknowledged purchase stays active, no re-acknowledge", ownedAcked.active === true && acknowledgeCalls === 0, `ack calls=${acknowledgeCalls}`);
+
+productScenario = { status: 200, body: { purchaseState: 1, consumptionState: 0, acknowledgementState: 1, orderId: "GPA.5555" } };
+const refundedLifetime = await verifyLifetimeHandler({ purchaseToken: "lifetime-token-1", sku: "crewkat_premium_lifetime" } as never) as LifetimeVerifyResult;
+check("verifyPlayLifetimePurchase (real): canceled/refunded purchase is verified but NOT active", refundedLifetime.verified === true && refundedLifetime.active === false, JSON.stringify(refundedLifetime));
+
+productScenario = { status: 200, body: { purchaseState: 0, consumptionState: 1, acknowledgementState: 1, orderId: "GPA.5555" } };
+const consumedLifetime = await verifyLifetimeHandler({ purchaseToken: "lifetime-token-1", sku: "crewkat_premium_lifetime" } as never) as LifetimeVerifyResult;
+check("verifyPlayLifetimePurchase (real): consumed purchase is NOT active", consumedLifetime.verified === true && consumedLifetime.active === false, JSON.stringify(consumedLifetime));
+
+productScenario = { status: 200, body: { purchaseState: 2, consumptionState: 0, acknowledgementState: 0, orderId: "GPA.5555" } };
+const pendingLifetime = await verifyLifetimeHandler({ purchaseToken: "lifetime-token-1", sku: "crewkat_premium_lifetime" } as never) as LifetimeVerifyResult;
+check("verifyPlayLifetimePurchase (real): pending-payment purchase is NOT active", pendingLifetime.verified === true && pendingLifetime.active === false, JSON.stringify(pendingLifetime));
+
+productScenario = { status: 404 };
+const missingLifetime = await verifyLifetimeHandler({ purchaseToken: "nope", sku: "crewkat_premium_lifetime" } as never) as LifetimeVerifyResult;
+check("verifyPlayLifetimePurchase (real): unknown token -> not verified, 'Purchase not found.'", missingLifetime.verified === false && missingLifetime.active === false && missingLifetime.error === "Purchase not found.", JSON.stringify(missingLifetime));
+
+globalThis.fetch = realFetch;
+delete process.env.PLAY_SERVICE_ACCOUNT_JSON;
+
 // --- 4. Action layer with mocked Google responses ----------------------------
 type VerifyResult = {
   configured: boolean; verified: boolean; active: boolean;
   orderId: string | null; expiryTimeMillis: string | null; autoRenewing: boolean; error: string | null;
 };
 let mockedVerify: VerifyResult | null = null;
+let mockedLifetimeVerify: VerifyResult | null = null;
 let privilegedCalls = 0;
 
 const [owner] = await db.insert(schema.authUsers).values({ companyId: 1, name: "Play Owner", email: "owner@phase4.test", passwordHash: "x", passwordSalt: "y", passwordIterations: 1, referralCode: "PHASE400" }).returning({ id: schema.authUsers.id });
@@ -138,8 +224,12 @@ const ctx = {
       if (!mockedVerify) throw new Error("no mocked Google response");
       return mockedVerify;
     }
+    if (fn === privileged.verifyPlayLifetimePurchase) {
+      if (!mockedLifetimeVerify) throw new Error("no mocked Google lifetime response");
+      return mockedLifetimeVerify;
+    }
     if (fn === privileged.getPlayBillingStatus) {
-      return { configured: true, sku: "crewkat_premium_monthly", packageName: "com.crewkat.app" };
+      return { configured: true, sku: "crewkat_premium_monthly", lifetimeSku: "crewkat_premium_lifetime", packageName: "com.crewkat.app" };
     }
     throw new Error("unexpected privileged call");
   },
@@ -197,8 +287,9 @@ await checkThrows("verifyPlaySubscription: unconfigured Play Billing fails grace
 check("verifyPlaySubscription: account still free when unconfigured", (await getUser()).tier === "free");
 
 // 4e. getPlayBillingConfig passes server config through (no secrets).
-const config = await BaseActions.getPlayBillingConfig.handler(ctx as never, {} as never) as { configured: boolean; sku: string; packageName: string };
+const config = await BaseActions.getPlayBillingConfig.handler(ctx as never, {} as never) as { configured: boolean; sku: string; lifetimeSku: string; packageName: string };
 check("getPlayBillingConfig: returns configured/sku/packageName", config.configured === true && config.sku === "crewkat_premium_monthly" && config.packageName === "com.crewkat.app");
+check("getPlayBillingConfig: returns the lifetime SKU (0104)", config.lifetimeSku === "crewkat_premium_lifetime", config.lifetimeSku);
 
 // 4f. refreshPlaySubscription: active stored token keeps premium.
 await db.update(schema.authUsers).set({ tier: "premium", subscriptionStatus: "active", playPurchaseToken: "play-token-1", playOrderId: "GPA.1234-5678-9012-34567" }).where(eq(schema.authUsers.id, owner!.id));
@@ -226,6 +317,95 @@ check("getSubscription: provider=stripe for Stripe-billed account", stripeSub.pr
 await db.update(schema.authUsers).set({ tier: "free", subscriptionStatus: "none", stripeSubscriptionId: null }).where(eq(schema.authUsers.id, owner!.id));
 const freeSub = await BaseActions.getSubscription.handler(ctx as never, {} as never) as { provider: string };
 check("getSubscription: provider=none for free account", freeSub.provider === "none", freeSub.provider);
+
+// --- 5. Play lifetime (0104): action layer -----------------------------------
+const activeLifetime: VerifyResult = { configured: true, verified: true, active: true, orderId: "GPA.5555-6666-7777-88888", expiryTimeMillis: null, autoRenewing: false, error: null };
+const invalidLifetime: VerifyResult = { configured: true, verified: false, active: false, orderId: null, expiryTimeMillis: null, autoRenewing: false, error: "Purchase not found." };
+const refundedLifetimeResult: VerifyResult = { configured: true, verified: true, active: false, orderId: "GPA.5555-6666-7777-88888", expiryTimeMillis: null, autoRenewing: false, error: null };
+const unconfiguredLifetimeResult: VerifyResult = { configured: false, verified: false, active: false, orderId: null, expiryTimeMillis: null, autoRenewing: false, error: "Google Play Billing verification is not configured." };
+const resetOwner = async (values: Record<string, unknown>) => {
+  await db.update(schema.authUsers).set({ tier: "free", subscriptionStatus: "none", playPurchaseToken: null, playOrderId: null, playLifetimePurchaseToken: null, playLifetimeOrderId: null, subscriptionCurrentPeriodEnd: null, stripeSubscriptionId: null, ...values }).where(eq(schema.authUsers.id, owner!.id));
+};
+
+// 5a. Valid lifetime purchase -> PERMANENT premium (founding_member).
+await resetOwner({});
+mockedLifetimeVerify = activeLifetime;
+const lifetimeGranted = await BaseActions.verifyPlayLifetimePurchase.handler(ctx as never, { purchaseToken: "lifetime-token-1", sku: "crewkat_premium_lifetime" } as never);
+check("verifyPlayLifetimePurchase: valid purchase grants premium", (lifetimeGranted as { tier: string }).tier === "premium");
+const afterLifetime = await getUser();
+check("verifyPlayLifetimePurchase: founding_member status, no period end (permanent)", afterLifetime.tier === "premium" && afterLifetime.subscriptionStatus === "founding_member" && afterLifetime.subscriptionCurrentPeriodEnd === null, JSON.stringify({ status: afterLifetime.subscriptionStatus, end: afterLifetime.subscriptionCurrentPeriodEnd }));
+check("verifyPlayLifetimePurchase: lifetime token + order id linked, subscription token untouched", afterLifetime.playLifetimePurchaseToken === "lifetime-token-1" && afterLifetime.playLifetimeOrderId === "GPA.5555-6666-7777-88888" && afterLifetime.playPurchaseToken === null);
+const lifetimeRows = await db.select().from(schema.playBillingPurchases).where(eq(schema.playBillingPurchases.purchaseToken, "lifetime-token-1"));
+check("verifyPlayLifetimePurchase: verified-purchase row persisted with the lifetime SKU", lifetimeRows.length === 1 && lifetimeRows[0]!.sku === "crewkat_premium_lifetime" && lifetimeRows[0]!.userId === owner!.id);
+await BaseActions.verifyPlayLifetimePurchase.handler(ctx as never, { purchaseToken: "lifetime-token-1", sku: "crewkat_premium_lifetime" } as never);
+const lifetimeRows2 = await db.select().from(schema.playBillingPurchases).where(eq(schema.playBillingPurchases.purchaseToken, "lifetime-token-1"));
+check("verifyPlayLifetimePurchase: re-verifying the same token is idempotent", lifetimeRows2.length === 1);
+// Lifetime with NO subscription still reports the Play provider.
+const lifetimeSub = await BaseActions.getSubscription.handler(ctx as never, {} as never) as { tier: string; provider: string; status: string };
+check("getSubscription: lifetime-only account is premium via play, founding_member status", lifetimeSub.tier === "premium" && lifetimeSub.provider === "play" && lifetimeSub.status === "founding_member", JSON.stringify(lifetimeSub));
+// ...and counts toward the shared first-100 founding cap.
+const founding = await BaseActions.getFoundingMemberAvailability.handler(ctx as never, {} as never) as { claimed: number; totalSpots: number };
+check("founding availability: Play lifetime buyer counts toward the 100 spots", founding.claimed === 1 && founding.totalSpots === 100, JSON.stringify(founding));
+
+// 5b. Invalid lifetime purchase -> rejected, account stays free.
+await resetOwner({});
+mockedLifetimeVerify = invalidLifetime;
+await checkThrows("verifyPlayLifetimePurchase: invalid purchase throws and grants nothing", () => BaseActions.verifyPlayLifetimePurchase.handler(ctx as never, { purchaseToken: "bogus", sku: "crewkat_premium_lifetime" } as never), "Purchase not found.");
+check("verifyPlayLifetimePurchase: account still free after invalid purchase", (await getUser()).tier === "free");
+
+// 5c. Refunded lifetime purchase -> rejected at buy time, account stays free.
+mockedLifetimeVerify = refundedLifetimeResult;
+await checkThrows("verifyPlayLifetimePurchase: refunded purchase throws and grants nothing", () => BaseActions.verifyPlayLifetimePurchase.handler(ctx as never, { purchaseToken: "refunded-token", sku: "crewkat_premium_lifetime" } as never), "could not be verified");
+check("verifyPlayLifetimePurchase: account still free after refunded purchase", (await getUser()).tier === "free");
+
+// 5d. Unconfigured server -> graceful error, no grant.
+mockedLifetimeVerify = unconfiguredLifetimeResult;
+await checkThrows("verifyPlayLifetimePurchase: unconfigured Play Billing fails gracefully", () => BaseActions.verifyPlayLifetimePurchase.handler(ctx as never, { purchaseToken: "lifetime-token-9", sku: "crewkat_premium_lifetime" } as never), "not connected yet");
+check("verifyPlayLifetimePurchase: account still free when unconfigured", (await getUser()).tier === "free");
+
+// 5e. Refresh: lifetime-only account, still owned -> premium, permanent.
+await resetOwner({ tier: "premium", subscriptionStatus: "founding_member", playLifetimePurchaseToken: "lifetime-token-1", playLifetimeOrderId: "GPA.5555-6666-7777-88888" });
+mockedLifetimeVerify = activeLifetime;
+const refreshedLifetime = await BaseActions.refreshPlaySubscription.handler(ctx as never, {} as never) as { tier: string; status: string; currentPeriodEnd: string | null };
+check("refreshPlaySubscription: active lifetime keeps premium (founding_member, no end)", refreshedLifetime.tier === "premium" && refreshedLifetime.status === "founding_member" && refreshedLifetime.currentPeriodEnd === null, JSON.stringify(refreshedLifetime));
+
+// 5f. Refresh: lifetime beats an EXPIRED subscription (no downgrade).
+await resetOwner({ tier: "premium", subscriptionStatus: "active", playPurchaseToken: "play-token-1", playLifetimePurchaseToken: "lifetime-token-1" });
+mockedVerify = expiredGoogle;
+mockedLifetimeVerify = activeLifetime;
+const lifetimeWins = await BaseActions.refreshPlaySubscription.handler(ctx as never, {} as never) as { tier: string; status: string };
+check("refreshPlaySubscription: lifetime owner is NOT downgraded by an expired subscription", lifetimeWins.tier === "premium" && lifetimeWins.status === "founding_member", JSON.stringify(lifetimeWins));
+
+// 5g. Refresh: refunded lifetime + active subscription -> falls back to the subscription.
+await resetOwner({ tier: "premium", subscriptionStatus: "founding_member", playPurchaseToken: "play-token-1", playLifetimePurchaseToken: "lifetime-token-1" });
+mockedLifetimeVerify = refundedLifetimeResult;
+mockedVerify = activeGoogle;
+const fallback = await BaseActions.refreshPlaySubscription.handler(ctx as never, {} as never) as { tier: string; status: string };
+check("refreshPlaySubscription: refunded lifetime falls back to an active subscription", fallback.tier === "premium" && fallback.status === "active", JSON.stringify(fallback));
+check("refreshPlaySubscription: refunded lifetime token unlinked, subscription token kept", (await getUser()).playLifetimePurchaseToken === null && (await getUser()).playPurchaseToken === "play-token-1");
+
+// 5h. Refresh: refunded lifetime + NO subscription -> premium ends.
+await resetOwner({ tier: "premium", subscriptionStatus: "founding_member", playLifetimePurchaseToken: "lifetime-token-1" });
+mockedLifetimeVerify = refundedLifetimeResult;
+const refundedRefresh = await BaseActions.refreshPlaySubscription.handler(ctx as never, {} as never) as { tier: string; status: string };
+check("refreshPlaySubscription: refunded lifetime with no subscription downgrades to free", refundedRefresh.tier === "free" && refundedRefresh.status === "expired", JSON.stringify(refundedRefresh));
+check("refreshPlaySubscription: lifetime token cleared after refund", (await getUser()).playLifetimePurchaseToken === null && (await getUser()).tier === "free");
+
+// 5i. Refresh: lifetime unverifiable (unconfigured) -> entitlement untouched.
+await resetOwner({ tier: "premium", subscriptionStatus: "founding_member", playLifetimePurchaseToken: "lifetime-token-1" });
+mockedLifetimeVerify = unconfiguredLifetimeResult;
+const untouched = await BaseActions.refreshPlaySubscription.handler(ctx as never, {} as never) as { tier: string; status: string };
+check("refreshPlaySubscription: unverifiable lifetime is never downgraded on a hiccup", untouched.tier === "premium" && untouched.status === "founding_member", JSON.stringify(untouched));
+check("refreshPlaySubscription: lifetime token kept while unverifiable", (await getUser()).playLifetimePurchaseToken === "lifetime-token-1" && (await getUser()).tier === "premium");
+
+// --- 6. Client static pins: lifetime offer on the Upgrade screen -------------
+const appSource = await readFile(join("client", "src", "App.tsx"), "utf8");
+const playBillingSource = await readFile(join("client", "src", "playBilling.ts"), "utf8");
+check("client: Upgrade screen verifies lifetime purchases", appSource.includes("verifyPlayLifetimePurchase"));
+check("client: founding-member lifetime offer copy (EN)", appSource.includes("Founding member") && appSource.includes("Pro for life"));
+check("client: founding-member lifetime offer copy (ES)", appSource.includes("Miembro fundador") && appSource.includes("Pro de por vida"));
+check("client: lifetime restore uses owned purchases (listPurchases)", playBillingSource.includes("listPurchases") && playBillingSource.includes("getOwnedPlayPurchaseToken"));
+check("client: Upgrade screen restores an owned lifetime purchase", appSource.includes("getOwnedPlayPurchaseToken"));
 
 process.env = savedEnv;
 

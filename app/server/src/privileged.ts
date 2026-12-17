@@ -416,9 +416,31 @@ export const privileged = definePrivilegedContracts({
   // purchase token (drives the Upgrade screen's Play vs Stripe presentation).
   getPlayBillingStatus: {
     request: z.object({}),
-    response: z.object({ configured: z.boolean(), sku: z.string(), packageName: z.string() }),
+    response: z.object({ configured: z.boolean(), sku: z.string(), lifetimeSku: z.string(), packageName: z.string() }),
     capabilities: [],
     timeoutMs: 10_000,
+  },
+  // Play lifetime (0104): verifies a ONE-TIME product purchase token against
+  // the Play Developer API (purchases.products.get) for the founding-member
+  // lifetime SKU (PLAY_LIFETIME_SKU, default crewkat_premium_lifetime).
+  // Same reporting contract as verifyPlayPurchase — it never grants
+  // anything itself; the action layer decides on entitlement. A purchased,
+  // unconsumed product is acknowledged server-side (never consumed, so the
+  // purchase stays restorable/verifiable forever).
+  // Unconfigured -> configured:false (graceful, no crash, no grant).
+  verifyPlayLifetimePurchase: {
+    request: z.object({ purchaseToken: z.string().min(1).max(2000), sku: z.string().min(1).max(200) }),
+    response: z.object({
+      configured: z.boolean(),
+      verified: z.boolean(),
+      active: z.boolean(),
+      orderId: z.string().nullable(),
+      expiryTimeMillis: z.string().nullable(),
+      autoRenewing: z.boolean(),
+      error: z.string().nullable(),
+    }),
+    capabilities: [],
+    timeoutMs: 20_000,
   },
   // AI features (0098, first AI hookup): ONE provider integration —
   // OpenAI-compatible chat completions, server-side only. The key
@@ -582,6 +604,69 @@ async function stripeConnectError(response: Response, fallback: string): Promise
 // NOTE for restricted live keys: Stripe's doc says the key needs the
 // `v2_account_storer_write` permission for v2 account creation.
 const STRIPE_CONNECT_V2_VERSION = "2026-10-28.preview";
+
+// Play lifetime (0104): service-account loading + OAuth for the Play
+// Developer API, shared by verifyPlayLifetimePurchase. (verifyPlayPurchase
+// predates these helpers and keeps its own inline copy — untouched.)
+// The credential comes from PLAY_SERVICE_ACCOUNT_JSON (inline JSON) or
+// PLAY_SERVICE_ACCOUNT_JSON_PATH (file path); it is never logged and
+// never returned. Returns null when unconfigured or unreadable.
+async function loadPlayServiceAccount(): Promise<{ client_email: string; private_key: string } | null> {
+  let serviceAccountJson = process.env.PLAY_SERVICE_ACCOUNT_JSON?.trim() || "";
+  if (!serviceAccountJson) {
+    const jsonPath = process.env.PLAY_SERVICE_ACCOUNT_JSON_PATH?.trim() || "";
+    if (!jsonPath) return null;
+    try {
+      serviceAccountJson = (await readFile(jsonPath, "utf8")).trim();
+    } catch (error) {
+      console.error("[crewkat][play-billing] could not read service-account file:", error);
+      return null;
+    }
+  }
+  let serviceAccount: { client_email?: unknown; private_key?: unknown };
+  try {
+    serviceAccount = JSON.parse(serviceAccountJson);
+  } catch {
+    console.error("[crewkat][play-billing] service-account JSON is invalid.");
+    return null;
+  }
+  if (typeof serviceAccount.client_email !== "string" || typeof serviceAccount.private_key !== "string") {
+    console.error("[crewkat][play-billing] service-account JSON is missing client_email/private_key.");
+    return null;
+  }
+  return { client_email: serviceAccount.client_email, private_key: serviceAccount.private_key };
+}
+
+// OAuth2 service-account flow for the Android Publisher scope. Returns
+// null on any Google-side failure (the caller reports it gracefully).
+async function playAccessToken(serviceAccount: { client_email: string; private_key: string }): Promise<string | null> {
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  const header = Buffer.from(JSON.stringify({ alg: "RS256", typ: "JWT" })).toString("base64url");
+  const claims = Buffer.from(JSON.stringify({
+    iss: serviceAccount.client_email,
+    scope: "https://www.googleapis.com/auth/androidpublisher",
+    aud: "https://oauth2.googleapis.com/token",
+    iat: nowSeconds,
+    exp: nowSeconds + 3600,
+  })).toString("base64url");
+  const signer = createSign("RSA-SHA256");
+  signer.update(`${header}.${claims}`);
+  const signature = signer.sign(serviceAccount.private_key, "base64url");
+  const assertion = `${header}.${claims}.${signature}`;
+  const tokenResponse = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion }),
+    redirect: "error",
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!tokenResponse.ok) {
+    console.error("[crewkat][play-billing] Google OAuth token request failed:", tokenResponse.status);
+    return null;
+  }
+  const tokenJson = await tokenResponse.json() as { access_token?: unknown };
+  return typeof tokenJson.access_token === "string" && tokenJson.access_token ? tokenJson.access_token : null;
+}
 
 export const privilegedHandlers = definePrivilegedHandlers(privileged, {
   async renderPdfPages(args) {
@@ -1533,9 +1618,10 @@ export const privilegedHandlers = definePrivilegedHandlers(privileged, {
   // the action layer can fail gracefully without granting premium.
   async getPlayBillingStatus() {
     const sku = process.env.PLAY_PREMIUM_SKU?.trim() || "crewkat_premium_monthly";
+    const lifetimeSku = process.env.PLAY_LIFETIME_SKU?.trim() || "crewkat_premium_lifetime";
     const packageName = process.env.PLAY_PACKAGE_NAME?.trim() || "com.crewkat.app";
     const configured = Boolean(process.env.PLAY_SERVICE_ACCOUNT_JSON?.trim() || process.env.PLAY_SERVICE_ACCOUNT_JSON_PATH?.trim());
-    return { configured, sku, packageName };
+    return { configured, sku, lifetimeSku, packageName };
   },
   // AI features (0098): status is env-only (key presence + the cap) —
   // no provider call, so the UIs can render their setup/upgrade states
@@ -1683,6 +1769,90 @@ export const privilegedHandlers = definePrivilegedHandlers(privileged, {
       };
     } catch (error) {
       console.error("[crewkat][play-billing] verification failed:", error);
+      return failed("Google Play verification failed.");
+    }
+  },
+  // Play lifetime (0104): one-time product verification via
+  // purchases.products.get. A product purchase is entitled while
+  // purchaseState is 0 (purchased) and consumptionState is 0 (not
+  // consumed — Crewkat NEVER consumes the lifetime product, so it stays
+  // restorable and re-verifiable forever). purchaseState 1 means
+  // canceled/refunded: verified, but no longer entitled. A purchased,
+  // not-yet-acknowledged product is acknowledged here server-side
+  // (best-effort): Google auto-refunds unacknowledged purchases after
+  // 3 days, and acknowledging on every verify makes the flow
+  // self-healing if an earlier attempt failed.
+  async verifyPlayLifetimePurchase(args) {
+    const failed = (error: string) => ({
+      configured: true, verified: false, active: false,
+      orderId: null as string | null, expiryTimeMillis: null as string | null,
+      autoRenewing: false, error,
+    });
+    const unconfigured = {
+      configured: false, verified: false, active: false,
+      orderId: null as string | null, expiryTimeMillis: null as string | null,
+      autoRenewing: false, error: "Google Play Billing verification is not configured.",
+    };
+    const lifetimeSku = process.env.PLAY_LIFETIME_SKU?.trim() || "crewkat_premium_lifetime";
+    const packageName = process.env.PLAY_PACKAGE_NAME?.trim() || "com.crewkat.app";
+    // Defense in depth: only our own lifetime SKU may be verified here.
+    if (args.sku !== lifetimeSku) {
+      console.error("[crewkat][play-billing] rejected unexpected lifetime SKU:", args.sku);
+      return failed("Unknown product.");
+    }
+    const serviceAccount = await loadPlayServiceAccount();
+    if (!serviceAccount) return unconfigured;
+    try {
+      const accessToken = await playAccessToken(serviceAccount);
+      if (!accessToken) return failed("Google authentication failed.");
+      const productUrl = `https://androidpublisher.googleapis.com/androidpublisher/v3/applications/${encodeURIComponent(packageName)}/purchases/products/${encodeURIComponent(lifetimeSku)}/tokens/${encodeURIComponent(args.purchaseToken)}`;
+      const purchaseResponse = await fetch(productUrl, {
+        headers: { Authorization: `Bearer ${accessToken}` },
+        redirect: "error",
+        signal: AbortSignal.timeout(15_000),
+      });
+      if (purchaseResponse.status === 404) return failed("Purchase not found.");
+      if (!purchaseResponse.ok) {
+        console.error("[crewkat][play-billing] Play Developer API error (product):", purchaseResponse.status);
+        return failed("Google Play verification failed.");
+      }
+      const purchase = await purchaseResponse.json() as {
+        purchaseState?: unknown;
+        consumptionState?: unknown;
+        acknowledgementState?: unknown;
+        orderId?: unknown;
+      };
+      const purchaseState = typeof purchase.purchaseState === "number" ? purchase.purchaseState : -1;
+      const consumptionState = typeof purchase.consumptionState === "number" ? purchase.consumptionState : -1;
+      // 0 = purchased, 1 = canceled (refunded/voided), 2 = pending payment.
+      // Only a completed, unconsumed purchase grants the lifetime.
+      const active = purchaseState === 0 && consumptionState === 0;
+      if (active && purchase.acknowledgementState === 0) {
+        try {
+          const ackResponse = await fetch(`${productUrl}:acknowledge`, {
+            method: "POST",
+            headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" },
+            body: JSON.stringify({}),
+            redirect: "error",
+            signal: AbortSignal.timeout(15_000),
+          });
+          if (!ackResponse.ok) console.error("[crewkat][play-billing] lifetime acknowledge failed:", ackResponse.status);
+        } catch (ackError) {
+          // Best-effort: the grant stands; the next verify retries.
+          console.error("[crewkat][play-billing] lifetime acknowledge failed:", ackError);
+        }
+      }
+      return {
+        configured: true,
+        verified: true,
+        active,
+        orderId: typeof purchase.orderId === "string" ? purchase.orderId : null,
+        expiryTimeMillis: null,
+        autoRenewing: false,
+        error: null,
+      };
+    } catch (error) {
+      console.error("[crewkat][play-billing] lifetime verification failed:", error);
       return failed("Google Play verification failed.");
     }
   },

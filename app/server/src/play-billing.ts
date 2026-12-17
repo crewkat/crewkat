@@ -43,12 +43,43 @@ async function grantPlayPremium(db: Db, userId: number, verification: { orderId:
   }
 }
 
+// Play lifetime (0104): grants PERMANENT premium for a verified one-time
+// product purchase (the founding-member deal). The account takes the same
+// "founding_member" status as the Stripe lifetime grant, so Play lifetime
+// buyers count toward the same first-100 founding cap
+// (getFoundingMemberAvailability counts founding_member accounts). The
+// lifetime token lives in its own columns — the subscription token and
+// period end are left untouched, and there is no period end: it never
+// expires.
+async function grantPlayLifetimePremium(db: Db, userId: number, verification: { orderId: string | null }, purchaseToken: string, sku: string) {
+  const now = new Date();
+  await db.update(schema.authUsers).set({
+    tier: "premium",
+    subscriptionStatus: "founding_member",
+    subscriptionCurrentPeriodEnd: null,
+    cancelAtPeriodEnd: false,
+    playLifetimePurchaseToken: purchaseToken,
+    playLifetimeOrderId: verification.orderId,
+    updatedAt: now,
+  }).where(eq(schema.authUsers.id, userId));
+  // Idempotent: re-verifying the same purchase token never double-grants.
+  await db.insert(schema.playBillingPurchases).values({
+    userId, purchaseToken, orderId: verification.orderId, sku, verifiedAt: now,
+  }).onConflictDoNothing({ target: schema.playBillingPurchases.purchaseToken });
+  // Mission Control: log the founding claim (idempotent — only if this
+  // user has no prior founding_claimed event).
+  const existing = await db.select({ id: schema.subscriptionEvents.id }).from(schema.subscriptionEvents).where(and(eq(schema.subscriptionEvents.userId, userId), eq(schema.subscriptionEvents.eventType, "founding_claimed"))).limit(1);
+  if (!existing[0]) {
+    await db.insert(schema.subscriptionEvents).values({ userId, eventType: "founding_claimed", plan: "lifetime", createdAt: now });
+  }
+}
+
 export const playBillingActions = {
   // What the Upgrade screen needs to decide between the Play Billing and the
   // Stripe presentation. Never exposes secrets.
   getPlayBillingConfig: defineAction({
     request: z.object({}),
-    response: z.object({ configured: z.boolean(), sku: z.string(), packageName: z.string() }),
+    response: z.object({ configured: z.boolean(), sku: z.string(), lifetimeSku: z.string(), packageName: z.string() }),
     privileged: [privileged.getPlayBillingStatus],
     async handler(ctx) {
       return await ctx.executePrivileged(privileged.getPlayBillingStatus, {});
@@ -73,19 +104,78 @@ export const playBillingActions = {
       return { ok: true, tier: "premium", currentPeriodEnd: user?.subscriptionCurrentPeriodEnd?.toISOString() ?? null };
     },
   }),
-  // Re-checks the stored Play purchase against Google (cancellations, expiry).
-  // Downgrades to free when the subscription is no longer entitled. The app
-  // calls this when the Upgrade screen opens for a Play-billed account.
+  // Play lifetime (0104): called by the Play app right after the one-time
+  // product purchase completes — and on the restore path, with the token
+  // of a purchase the user already owns. Verifies the token with Google
+  // (purchases.products.get), then grants PERMANENT premium
+  // (founding_member). Throws (never grants) when unconfigured or
+  // unverifiable. The product is never consumed, so the same token can
+  // be re-verified on any device, forever.
+  verifyPlayLifetimePurchase: defineAction({
+    request: z.object({ purchaseToken: z.string().min(1).max(2000), sku: z.string().min(1).max(200) }),
+    response: z.object({ ok: z.literal(true), tier: z.literal("premium") }),
+    privileged: [privileged.verifyPlayLifetimePurchase],
+    async handler(ctx, args): Promise<{ ok: true; tier: "premium" }> {
+      const identity = workspaceIdentity(ctx);
+      const db = ctx.db<typeof schema>();
+      const result = await ctx.executePrivileged(privileged.verifyPlayLifetimePurchase, { purchaseToken: args.purchaseToken, sku: args.sku });
+      if (!result.configured) throw new Error("Google Play Billing is not connected yet. The owner needs to finish the Play Console setup first.");
+      if (!result.verified || !result.active) throw new Error(result.error || "This Google Play purchase could not be verified.");
+      await grantPlayLifetimePremium(db, identity.workspaceUserId, result, args.purchaseToken, args.sku);
+      ctx.invalidateQueries();
+      return { ok: true, tier: "premium" };
+    },
+  }),
+  // Re-checks the stored Play purchases against Google. The lifetime
+  // purchase (0104) is checked first and is permanent; the subscription
+  // is checked second (cancellations, expiry) and downgrades to free
+  // when it is no longer entitled. The app calls this when the Upgrade
+  // screen opens for a Play-billed account.
   refreshPlaySubscription: defineAction({
     request: z.object({}),
     response: z.object({ tier: z.enum(["free", "premium"]), status: z.string(), currentPeriodEnd: z.string().nullable() }),
-    privileged: [privileged.verifyPlayPurchase],
+    privileged: [privileged.verifyPlayPurchase, privileged.verifyPlayLifetimePurchase, privileged.getPlayBillingStatus],
     async handler(ctx): Promise<{ tier: "free" | "premium"; status: string; currentPeriodEnd: string | null }> {
       const identity = workspaceIdentity(ctx);
       const db = ctx.db<typeof schema>();
       const user = (await db.select().from(schema.authUsers).where(eq(schema.authUsers.id, identity.workspaceUserId)).limit(1))[0];
       if (!user) throw new Error("Sign in to continue.");
+      // Play lifetime (0104) first: a verified lifetime purchase is
+      // permanent, so it is checked before the subscription and can
+      // never be downgraded by a subscription state (e.g. an expired
+      // monthly plan the user also once held).
+      let lifetimeCleared = false;
+      if (user.playLifetimePurchaseToken) {
+        const status = await ctx.executePrivileged(privileged.getPlayBillingStatus, {});
+        const lifetime = await ctx.executePrivileged(privileged.verifyPlayLifetimePurchase, { purchaseToken: user.playLifetimePurchaseToken, sku: status.lifetimeSku });
+        if (lifetime.configured && lifetime.verified && lifetime.active) {
+          await grantPlayLifetimePremium(db, user.id, lifetime, user.playLifetimePurchaseToken, status.lifetimeSku);
+          ctx.invalidateQueries();
+          return { tier: "premium", status: "founding_member", currentPeriodEnd: null };
+        }
+        if (lifetime.configured && lifetime.verified && !lifetime.active) {
+          // Google affirmatively reports the lifetime purchase is gone
+          // (refunded/canceled): unlink it and fall through to the
+          // subscription check before deciding the tier.
+          await db.update(schema.authUsers).set({ playLifetimePurchaseToken: null, playLifetimeOrderId: null, updatedAt: new Date() }).where(eq(schema.authUsers.id, user.id));
+          lifetimeCleared = true;
+        } else if (!user.playPurchaseToken) {
+          // Unconfigured or unverifiable right now, and no subscription
+          // to consult: a permanent purchase is never downgraded on a
+          // Google hiccup — report the current state untouched.
+          return { tier: user.tier, status: user.subscriptionStatus, currentPeriodEnd: user.subscriptionCurrentPeriodEnd?.toISOString() ?? null };
+        }
+        // Unverifiable WITH a subscription token: fall through and let
+        // the subscription decide; the lifetime link is kept either way.
+      }
       if (!user.playPurchaseToken) {
+        if (lifetimeCleared) {
+          // The lifetime purchase was refunded and there is no
+          // subscription to fall back on: premium ends.
+          await db.update(schema.authUsers).set({ tier: "free", subscriptionStatus: "expired", cancelAtPeriodEnd: false, subscriptionCurrentPeriodEnd: null, updatedAt: new Date() }).where(eq(schema.authUsers.id, user.id));
+          ctx.invalidateQueries();
+          return { tier: "free", status: "expired", currentPeriodEnd: null };
+        }
         return { tier: user.tier, status: user.subscriptionStatus, currentPeriodEnd: user.subscriptionCurrentPeriodEnd?.toISOString() ?? null };
       }
       const status = await ctx.executePrivileged(privileged.getPlayBillingStatus, {});
@@ -95,6 +185,12 @@ export const playBillingActions = {
         const refreshed = (await db.select({ subscriptionCurrentPeriodEnd: schema.authUsers.subscriptionCurrentPeriodEnd }).from(schema.authUsers).where(eq(schema.authUsers.id, user.id)).limit(1))[0];
         ctx.invalidateQueries();
         return { tier: "premium", status: "active", currentPeriodEnd: refreshed?.subscriptionCurrentPeriodEnd?.toISOString() ?? null };
+      }
+      // A still-linked lifetime purchase that could not be re-verified
+      // this pass (not affirmatively refunded) blocks the downgrade: the
+      // permanent entitlement stands until Google says otherwise.
+      if (user.playLifetimePurchaseToken && !lifetimeCleared) {
+        return { tier: user.tier, status: user.subscriptionStatus, currentPeriodEnd: user.subscriptionCurrentPeriodEnd?.toISOString() ?? null };
       }
       // No longer entitled (expired, revoked, or unverifiable): drop to free.
       // The purchase token is kept so a later resubscribe re-verifies cleanly.

@@ -57,7 +57,7 @@ import { ScreenErrorBoundary } from "./ErrorBoundary";
 import { signalBootReady } from "./SplashScreen";
 import { LegalDocumentPage, type LegalDocumentKind } from "./LegalPages";
 // Phase 4: Google Play Billing (Digital Goods API) for the TWA.
-import { canUsePlayBilling, getPlaySkuDetails, isPlayPurchaseCancelled, purchasePlaySku, type PlaySkuDetails } from "./playBilling";
+import { canUsePlayBilling, getOwnedPlayPurchaseToken, getPlaySkuDetails, isPlayPurchaseCancelled, purchasePlaySku, type PlaySkuDetails } from "./playBilling";
 import { MARKETPLACE_TERMS_VERSION } from "../../server/src/marketplace-terms";
 import { TERMS_OF_SERVICE_VERSION } from "../../server/src/terms-of-service";
 import crewkatLogo from "./assets/crewkat-wrench-cat.webp";
@@ -7520,8 +7520,10 @@ function UpgradeScreen({ lang, onBack }: { lang: Lang; onBack: () => void }) {
   const [playOffered, setPlayOffered] = useState(false);
   const foundingQuery = useQuery({ queryKey: ["founding-availability"], queryFn: () => api.getFoundingMemberAvailability({}), enabled: !isPremium && !playOffered });
   const usageQuery = useQuery({ queryKey: ["usage-limits"], queryFn: () => api.getUsageLimits({}), enabled: !isPremium });
-  const [playConfig, setPlayConfig] = useState<{ configured: boolean; sku: string } | null>(null);
+  const [playConfig, setPlayConfig] = useState<{ configured: boolean; sku: string; lifetimeSku: string } | null>(null);
   const [playDetails, setPlayDetails] = useState<PlaySkuDetails | null>(null);
+  const [playLifetimeDetails, setPlayLifetimeDetails] = useState<PlaySkuDetails | null>(null);
+  const [playPlan, setPlayPlan] = useState<"monthly" | "lifetime">("monthly");
   const [playBusy, setPlayBusy] = useState(false);
   const [playError, setPlayError] = useState("");
   useEffect(() => {
@@ -7532,13 +7534,15 @@ function UpgradeScreen({ lang, onBack }: { lang: Lang; onBack: () => void }) {
       try {
         const config = await api.getPlayBillingConfig({});
         if (!alive) return;
-        setPlayConfig({ configured: config.configured, sku: config.sku });
+        setPlayConfig({ configured: config.configured, sku: config.sku, lifetimeSku: config.lifetimeSku });
         if (config.configured) {
           const details = await getPlaySkuDetails(config.sku);
           if (alive) setPlayDetails(details);
+          const lifetimeDetails = await getPlaySkuDetails(config.lifetimeSku);
+          if (alive) setPlayLifetimeDetails(lifetimeDetails);
         }
       } catch {
-        if (alive) setPlayConfig({ configured: false, sku: "" });
+        if (alive) setPlayConfig({ configured: false, sku: "", lifetimeSku: "" });
       }
     })();
     return () => { alive = false; };
@@ -7573,9 +7577,63 @@ function UpgradeScreen({ lang, onBack }: { lang: Lang; onBack: () => void }) {
       setPlayBusy(false);
     }
   };
+  // Play lifetime (0104): the founding-member one-time product. If this
+  // Google account already owns it (bought on another device, or before
+  // signing in here), restore silently when the screen opens — the
+  // product is never consumed, so the owned token re-verifies forever.
+  const playLifetimeRestoreDone = useRef(false);
+  useEffect(() => {
+    if (playLifetimeRestoreDone.current || !playOffered || isPremium) return;
+    if (!playConfig?.configured || !playConfig.lifetimeSku) return;
+    playLifetimeRestoreDone.current = true;
+    void (async () => {
+      const ownedToken = await getOwnedPlayPurchaseToken(playConfig.lifetimeSku);
+      if (!ownedToken) return;
+      try {
+        await api.verifyPlayLifetimePurchase({ purchaseToken: ownedToken, sku: playConfig.lifetimeSku });
+        await qc.invalidateQueries({ queryKey: ["subscription"] });
+      } catch {
+        // Not restorable right now — the buy button offers the same path.
+      }
+    })();
+  }, [playOffered, isPremium, playConfig, qc]);
+  const buyLifetimeWithPlay = async () => {
+    if (!playConfig?.lifetimeSku || playBusy) return;
+    setPlayBusy(true);
+    setPlayError("");
+    buzz(10);
+    try {
+      // Already owned: restore instead of opening the purchase sheet.
+      let purchaseToken = await getOwnedPlayPurchaseToken(playConfig.lifetimeSku);
+      if (!purchaseToken) {
+        try {
+          purchaseToken = await purchasePlaySku(playConfig.lifetimeSku, { currency: "USD", value: "149.00" });
+        } catch (error) {
+          if (isPlayPurchaseCancelled(error)) throw error;
+          // The sheet refuses an already-owned item — re-check ownership
+          // before surfacing the failure.
+          purchaseToken = await getOwnedPlayPurchaseToken(playConfig.lifetimeSku);
+          if (!purchaseToken) throw error;
+        }
+      }
+      await api.verifyPlayLifetimePurchase({ purchaseToken, sku: playConfig.lifetimeSku });
+      celebrate(lang === "es" ? "¡Premium de por vida activado!" : "Lifetime Premium activated!");
+      await qc.invalidateQueries({ queryKey: ["subscription"] });
+    } catch (error) {
+      // Dismissing the Play sheet is not an error worth surfacing.
+      if (!isPlayPurchaseCancelled(error)) {
+        setPlayError(error instanceof Error && error.message ? error.message : actionErrorMessage(error));
+      }
+    } finally {
+      setPlayBusy(false);
+    }
+  };
   const playPriceLabel = playDetails?.price
     ? `${playDetails.price.currency === "USD" ? "$" : `${playDetails.price.currency} `}${Number(playDetails.price.value).toFixed(2).replace(/\.00$/, "")}`
     : "$19";
+  const playLifetimePriceLabel = playLifetimeDetails?.price
+    ? `${playLifetimeDetails.price.currency === "USD" ? "$" : `${playLifetimeDetails.price.currency} `}${Number(playLifetimeDetails.price.value).toFixed(2).replace(/\.00$/, "")}`
+    : "$149";
   const outcomes: Array<{ title: string; body: string; icon: ReactNode }> = lang === "es"
     ? [
         { title: "Consigue el trabajo", body: "El puntaje de prospectos destaca a tus clientes más listos para contratar, y las automatizaciones mantienen los seguimientos para que ningún prospecto se enfríe.", icon: <Icon><circle cx="12" cy="8" r="4" /><path d="M4 21c0-4 3-7 8-7s8 3 8 7" /></Icon> },
@@ -7649,13 +7707,21 @@ function UpgradeScreen({ lang, onBack }: { lang: Lang; onBack: () => void }) {
         </div>
       )}
       {isPremium && <div className="upgrade-price"><strong>$19</strong><span>{lang === "es" ? "USD al mes" : "USD per month"}</span></div>}
-      {/* Phase 4: Play Billing plan card — monthly SKU through Google Play. */}
+      {/* Phase 4: Play Billing plan selector — the monthly subscription
+          SKU and the founding-member lifetime one-time product, both
+          through Google Play. */}
       {!isPremium && playOffered && playConfig?.configured && (
         <div className="plan-selector" role="radiogroup" aria-label={lang === "es" ? "Elige tu plan" : "Choose your plan"}>
-          <button type="button" role="radio" aria-checked className="plan-option selected" disabled>
+          <button type="button" role="radio" aria-checked={playPlan === "monthly"} className={`plan-option${playPlan === "monthly" ? " selected" : ""}`} onClick={() => setPlayPlan("monthly")}>
             <span className="plan-option-name">{lang === "es" ? "Mensual" : "Monthly"}</span>
             <span className="plan-option-price"><strong>{playPriceLabel}</strong><small>{lang === "es" ? "/mes" : "/mo"}</small></span>
             <span className="plan-option-note">{lang === "es" ? "Facturado por Google Play" : "Billed through Google Play"}</span>
+          </button>
+          <button type="button" role="radio" aria-checked={playPlan === "lifetime"} className={`plan-option${playPlan === "lifetime" ? " selected" : ""}`} onClick={() => setPlayPlan("lifetime")}>
+            <span className="plan-option-badge">{lang === "es" ? "Primeros 100" : "First 100"}</span>
+            <span className="plan-option-name">{lang === "es" ? "Miembro fundador" : "Founding member"}</span>
+            <span className="plan-option-price"><strong>{playLifetimePriceLabel}</strong><small>{lang === "es" ? "pago único" : "one-time"}</small></span>
+            <span className="plan-option-note">{lang === "es" ? "Pro de por vida · Sin mensualidades" : "Pro for life · No monthly fees"}</span>
           </button>
         </div>
       )}
@@ -7702,29 +7768,30 @@ function UpgradeScreen({ lang, onBack }: { lang: Lang; onBack: () => void }) {
       </div>
     )}
     {!isPremium && !playOffered && <button className="primary-button upgrade-button" type="button" disabled={checkout.isPending} onClick={() => void startCheckout()}>{checkout.isPending ? (lang === "es" ? "Abriendo Stripe…" : "Opening Stripe…") : (plan === "annual" ? (lang === "es" ? "Mejorar anual con Stripe" : "Upgrade annual with Stripe") : (lang === "es" ? "Mejorar con Stripe" : "Upgrade with Stripe"))}</button>}
-    {/* Phase 4: Play Billing subscribe button (TWA only — no Stripe link here). */}
+    {/* Phase 4: Play Billing buy button (TWA only — no Stripe link here).
+        Acts on the selected plan: monthly subscription or lifetime. */}
     {!isPremium && playOffered && playConfig?.configured && (
       <>
         {playError && <p className="status error" role="alert">{playError}</p>}
-        <button className="primary-button upgrade-button" type="button" disabled={playBusy} onClick={() => void buyWithPlay()}>{playBusy ? (lang === "es" ? "Abriendo Google Play…" : "Opening Google Play…") : (lang === "es" ? "Suscribirse con Google Play" : "Subscribe with Google Play")}</button>
+        <button className="primary-button upgrade-button" type="button" disabled={playBusy} onClick={() => void (playPlan === "lifetime" ? buyLifetimeWithPlay() : buyWithPlay())}>{playBusy ? (lang === "es" ? "Abriendo Google Play…" : "Opening Google Play…") : playPlan === "lifetime" ? (lang === "es" ? "Comprar de por vida con Google Play" : "Buy lifetime with Google Play") : (lang === "es" ? "Suscribirse con Google Play" : "Subscribe with Google Play")}</button>
       </>
     )}
-    {isPremium && <div className="active-plan-note" role="status"><strong>{lang === "es" ? "Premium activo" : "Premium active"}</strong><span>{subscription.data?.provider === "play" ? (lang === "es" ? "Facturado por Google Play · adminístralo en la app Play Store." : "Billed through Google Play · manage it in the Play Store app.") : subscription.data?.status === "founder" ? (lang === "es" ? "Plan fundador" : "Founder plan") : subscription.data?.cancelAtPeriodEnd ? (lang === "es" ? "Activo hasta el final del período" : "Active through the end of the billing period") : (lang === "es" ? "Todas las herramientas Pro están desbloqueadas" : "All Pro tools are unlocked")}</span></div>}
+    {isPremium && <div className="active-plan-note" role="status"><strong>{lang === "es" ? "Premium activo" : "Premium active"}</strong><span>{subscription.data?.status === "founding_member" ? (lang === "es" ? "Miembro fundador · Pro de por vida" : "Founding member · Pro for life") : subscription.data?.provider === "play" ? (lang === "es" ? "Facturado por Google Play · adminístralo en la app Play Store." : "Billed through Google Play · manage it in the Play Store app.") : subscription.data?.status === "founder" ? (lang === "es" ? "Plan fundador" : "Founder plan") : subscription.data?.cancelAtPeriodEnd ? (lang === "es" ? "Activo hasta el final del período" : "Active through the end of the billing period") : (lang === "es" ? "Todas las herramientas Pro están desbloqueadas" : "All Pro tools are unlocked")}</span></div>}
     <h2 className="upgrade-section-title">{lang === "es" ? "Preguntas" : "Questions"}</h2>
     <section className="upgrade-faq" aria-label={lang === "es" ? "Preguntas frecuentes" : "Frequently asked questions"}>
       {faqs.map((faq) => (
         <div key={faq.q}><strong>{faq.q}</strong><p>{faq.a}</p></div>
       ))}
     </section>
-    <p className="upgrade-fine-print">{playOffered && !isPremium ? (lang === "es" ? "Pago mensual a través de Google Play. Cancela cuando quieras en la app Play Store; Premium permanece activo hasta el final del período pagado." : "Monthly billing through Google Play. Cancel anytime in the Play Store app; Premium remains active through the paid billing period.") : (lang === "es" ? "Pago mensual o anual. Cancela cuando quieras; Premium permanece activo hasta el final del período pagado." : "Monthly or annual billing. Cancel anytime; Premium remains active through the paid billing period.")}</p>
+    <p className="upgrade-fine-print">{playOffered && !isPremium ? (playPlan === "lifetime" ? (lang === "es" ? "Pago único a través de Google Play. Pro permanece activo de por vida: sin renovaciones ni mensualidades." : "One-time payment through Google Play. Pro stays active for life — no renewals, no monthly fees.") : (lang === "es" ? "Pago mensual a través de Google Play. Cancela cuando quieras en la app Play Store; Premium permanece activo hasta el final del período pagado." : "Monthly billing through Google Play. Cancel anytime in the Play Store app; Premium remains active through the paid billing period.")) : (lang === "es" ? "Pago mensual o anual. Cancela cuando quieras; Premium permanece activo hasta el final del período pagado." : "Monthly or annual billing. Cancel anytime; Premium remains active through the paid billing period.")}</p>
     {showStickyBar && (
       <div className="upgrade-sticky-bar">
         <div className="sticky-plan">
-          <strong>{playOffered ? `${playPriceLabel}${lang === "es" ? "/mes" : "/mo"}` : plan === "annual" ? (lang === "es" ? "$189/año" : "$189/yr") : (lang === "es" ? "$19/mes" : "$19/mo")}</strong>
-          <span>{playOffered ? (lang === "es" ? "Facturado por Google Play" : "Billed through Google Play") : plan === "annual" ? (lang === "es" ? "$15.75/mes · Cancela cuando quieras" : "$15.75/mo · Cancel anytime") : (lang === "es" ? "Cancela cuando quieras" : "Cancel anytime")}</span>
+          <strong>{playOffered ? (playPlan === "lifetime" ? playLifetimePriceLabel : `${playPriceLabel}${lang === "es" ? "/mes" : "/mo"}`) : plan === "annual" ? (lang === "es" ? "$189/año" : "$189/yr") : (lang === "es" ? "$19/mes" : "$19/mo")}</strong>
+          <span>{playOffered ? (playPlan === "lifetime" ? (lang === "es" ? "Pago único · Pro de por vida" : "One-time · Pro for life") : (lang === "es" ? "Facturado por Google Play" : "Billed through Google Play")) : plan === "annual" ? (lang === "es" ? "$15.75/mes · Cancela cuando quieras" : "$15.75/mo · Cancel anytime") : (lang === "es" ? "Cancela cuando quieras" : "Cancel anytime")}</span>
         </div>
         {playOffered ? (
-          <button className="primary-button" type="button" disabled={playBusy} onClick={() => void buyWithPlay()}>{playBusy ? (lang === "es" ? "Abriendo Google Play…" : "Opening Google Play…") : (lang === "es" ? "Suscribirse" : "Subscribe")}</button>
+          <button className="primary-button" type="button" disabled={playBusy} onClick={() => void (playPlan === "lifetime" ? buyLifetimeWithPlay() : buyWithPlay())}>{playBusy ? (lang === "es" ? "Abriendo Google Play…" : "Opening Google Play…") : playPlan === "lifetime" ? (lang === "es" ? "De por vida" : "Go lifetime") : (lang === "es" ? "Suscribirse" : "Subscribe")}</button>
         ) : (
           <button className="primary-button" type="button" disabled={checkout.isPending} onClick={() => void startCheckout()}>{checkout.isPending ? (lang === "es" ? "Abriendo Stripe…" : "Opening Stripe…") : (lang === "es" ? "Mejorar a Premium" : "Upgrade to Premium")}</button>
         )}

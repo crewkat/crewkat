@@ -391,7 +391,7 @@ export const platformAdminActions = {
       const email = args.email.toLowerCase();
       const user = (await db.select().from(schema.authUsers).where(sql`lower(${schema.authUsers.email}) = ${email}`).limit(1))[0];
       if (!user) return { found: false, profile: null, counts: null, recentActivity: null };
-      const provider = user.playPurchaseToken ? "play" : user.stripeSubscriptionId ? "stripe" : user.subscriptionStatus === "founder" ? "founder" : user.subscriptionStatus === "manual" ? "manual" : "none";
+      const provider = user.playPurchaseToken || user.playLifetimePurchaseToken ? "play" : user.stripeSubscriptionId ? "stripe" : user.subscriptionStatus === "founder" ? "founder" : user.subscriptionStatus === "manual" ? "manual" : "none";
       const [jobs, clients, invoices, quotes] = await Promise.all([
         db.select({ n: sql<number>`count(*)` }).from(schema.jobs).where(eq(schema.jobs.companyId, user.companyId)),
         db.select({ n: sql<number>`count(*)` }).from(schema.clients).where(eq(schema.clients.companyId, user.companyId)),

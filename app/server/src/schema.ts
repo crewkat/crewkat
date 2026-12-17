@@ -1287,6 +1287,13 @@ export const authUsers = sqliteTable("auth_users", {
   // verified Play purchase; null for Stripe/manual/founder premium.
   playPurchaseToken: text("play_purchase_token"),
   playOrderId: text("play_order_id"),
+  // Play lifetime (0104): the founding-member one-time product. Separate
+  // columns from the subscription token above — a lifetime token is
+  // verified through purchases.products.get (never the subscriptions API)
+  // and grants premium permanently; subscription refresh checks it first
+  // and never downgrades a verified lifetime owner.
+  playLifetimePurchaseToken: text("play_lifetime_purchase_token"),
+  playLifetimeOrderId: text("play_lifetime_order_id"),
   subscriptionStatus: text("subscription_status").notNull().default("inactive"),
   subscriptionCurrentPeriodEnd: integer("subscription_current_period_end", { mode: "timestamp_ms" }),
   cancelAtPeriodEnd: integer("cancel_at_period_end", { mode: "boolean" }).notNull().default(false),

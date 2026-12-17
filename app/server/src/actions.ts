@@ -5111,7 +5111,7 @@ export const BaseActions = {
       const identity = workspaceIdentity(ctx);
       const user = (await ctx.db<typeof schema>().select().from(schema.authUsers).where(eq(schema.authUsers.id, identity.workspaceUserId)).limit(1))[0];
       if (!user) throw new Error("Sign in to continue.");
-      const provider: "stripe" | "play" | "manual" | "founder" | "none" = user.playPurchaseToken ? "play" : user.stripeSubscriptionId ? "stripe" : user.subscriptionStatus === "founder" ? "founder" : user.subscriptionStatus === "manual" ? "manual" : "none";
+      const provider: "stripe" | "play" | "manual" | "founder" | "none" = user.playPurchaseToken || user.playLifetimePurchaseToken ? "play" : user.stripeSubscriptionId ? "stripe" : user.subscriptionStatus === "founder" ? "founder" : user.subscriptionStatus === "manual" ? "manual" : "none";
       return { tier: user.tier, status: user.subscriptionStatus, cancelAtPeriodEnd: user.cancelAtPeriodEnd, currentPeriodEnd: user.subscriptionCurrentPeriodEnd?.toISOString() ?? null, provider };
     },
   }),
@@ -5134,7 +5134,7 @@ export const BaseActions = {
       const db = ctx.db<typeof schema>();
       const user = (await db.select().from(schema.authUsers).where(eq(schema.authUsers.id, identity.workspaceUserId)).limit(1))[0];
       if (!user) throw new Error("Sign in to continue.");
-      const provider: "stripe" | "play" | "none" = user.playPurchaseToken ? "play" : user.stripeSubscriptionId ? "stripe" : "none";
+      const provider: "stripe" | "play" | "none" = user.playPurchaseToken || user.playLifetimePurchaseToken ? "play" : user.stripeSubscriptionId ? "stripe" : "none";
       type BillingPayment = { id: string; source: "subscription" | "promotion"; date: string; description: string; amountCents: number | null; currency: string; status: string; receiptUrl: string | null };
       const payments: BillingPayment[] = [];
       if (user.stripeCustomerId) {
@@ -5169,7 +5169,7 @@ export const BaseActions = {
         payments.push({ id: `credits:${pack.id}`, source: "promotion", date: pack.createdAt.toISOString(), description: `Marketplace credits — ${pack.packSize} pack`, amountCents: pack.amountCents, currency: "usd", status: pack.status, receiptUrl: null });
       }
       payments.sort((a, b) => b.date.localeCompare(a.date));
-      const manageKind: "stripe" | "play" | "none" = user.stripeCustomerId ? "stripe" : user.playPurchaseToken ? "play" : "none";
+      const manageKind: "stripe" | "play" | "none" = user.stripeCustomerId ? "stripe" : user.playPurchaseToken || user.playLifetimePurchaseToken ? "play" : "none";
       return {
         plan: { tier: user.tier, status: user.subscriptionStatus, provider, currentPeriodEnd: user.subscriptionCurrentPeriodEnd?.toISOString() ?? null, cancelAtPeriodEnd: user.cancelAtPeriodEnd },
         payments: payments.slice(0, 25),
