@@ -48,8 +48,8 @@ check("journal when values are non-decreasing", nonDecreasing);
 const last = entries[entries.length - 1]!;
 const maxBefore = Math.max(...entries.slice(0, -1).map((e) => e.when));
 check("newest migration when is strictly greater than every earlier entry", last.when > maxBefore, `last=${last.when} maxBefore=${maxBefore}`);
-check("newest migration tag is 0103_terms_acceptance", last.tag === "0103_terms_acceptance", last.tag);
-check("newest migration idx is 102", last.idx === 102, String(last.idx));
+check("newest migration tag is 0104_play_lifetime", last.tag === "0104_play_lifetime", last.tag);
+check("newest migration idx is 103", last.idx === 103, String(last.idx));
 
 // --- 2. Apply all migrations on a scratch DB ----------------------------------
 const dir = await mkdtemp(join(tmpdir(), "crewkat-office-crm-"));

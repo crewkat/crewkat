@@ -30,6 +30,14 @@ export interface PlaySkuDetails {
 
 interface DigitalGoodsService {
   getDetails(itemIds: string[]): Promise<PlaySkuDetails[]>;
+  // Digital Goods API 2.1+: the purchases this Google account already
+  // owns. Used to restore the (never consumed) lifetime product.
+  listPurchases?: () => Promise<Array<{ itemId?: unknown; purchaseToken?: unknown }>>;
+}
+
+export interface PlayOwnedPurchase {
+  itemId: string;
+  purchaseToken: string;
 }
 
 declare global {
@@ -75,17 +83,50 @@ export async function getPlaySkuDetails(sku: string): Promise<PlaySkuDetails | n
   }
 }
 
+/** Purchases this Google account already owns in the Play app (empty when unavailable). */
+export async function listPlayPurchases(): Promise<PlayOwnedPurchase[]> {
+  try {
+    if (typeof window === "undefined" || typeof window.getDigitalGoodsService !== "function") return [];
+    const service = await window.getDigitalGoodsService(PLAY_BILLING_METHOD);
+    if (!service || typeof service.listPurchases !== "function") return [];
+    const purchases = await service.listPurchases();
+    if (!Array.isArray(purchases)) return [];
+    const owned: PlayOwnedPurchase[] = [];
+    for (const purchase of purchases) {
+      if (typeof purchase?.itemId === "string" && typeof purchase?.purchaseToken === "string" && purchase.purchaseToken) {
+        owned.push({ itemId: purchase.itemId, purchaseToken: purchase.purchaseToken });
+      }
+    }
+    return owned;
+  } catch {
+    return [];
+  }
+}
+
 /**
- * Runs the Play Billing purchase sheet for a subscription SKU and resolves
- * with the purchase token. Rejects with DOMException AbortError when the user
- * cancels; rejects otherwise on failure.
+ * The purchase token of an already-owned SKU (e.g. the lifetime product
+ * bought on another device), or null. The lifetime product is never
+ * consumed, so an owned purchase stays listed here forever and can be
+ * re-verified server-side at any time.
  */
-export async function purchasePlaySku(sku: string): Promise<string> {
+export async function getOwnedPlayPurchaseToken(sku: string): Promise<string | null> {
+  const owned = await listPlayPurchases();
+  return owned.find((purchase) => purchase.itemId === sku)?.purchaseToken ?? null;
+}
+
+/**
+ * Runs the Play Billing purchase sheet for a SKU and resolves with the
+ * purchase token. Rejects with DOMException AbortError when the user
+ * cancels; rejects otherwise on failure. The fallback price is only the
+ * PaymentRequest display total when Play's own SKU details are
+ * unavailable — Play always charges the price set in Play Console.
+ */
+export async function purchasePlaySku(sku: string, fallbackPrice: PlaySkuPrice = { currency: "USD", value: "19.00" }): Promise<string> {
   if (typeof window === "undefined" || typeof window.getDigitalGoodsService !== "function") {
     throw new Error("Google Play Billing is not available here.");
   }
   const details = await getPlaySkuDetails(sku);
-  const price: PlaySkuPrice = details?.price ?? { currency: "USD", value: "19.00" };
+  const price: PlaySkuPrice = details?.price ?? fallbackPrice;
   const request = new PaymentRequest(
     [{ supportedMethods: PLAY_BILLING_METHOD, data: { sku } }],
     { total: { label: details?.title ?? "Crewkat Premium", amount: price } },
