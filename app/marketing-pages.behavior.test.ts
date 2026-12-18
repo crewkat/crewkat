@@ -83,7 +83,7 @@ describe("each page is a real, distinct, crawlable document", () => {
       expect(desc.length).toBeLessThanOrEqual(170);
       expect(page).toContain(`<link rel="canonical" href="https://crewkat.com/${slug}">`);
       expect(page).toContain('property="og:title"');
-      expect(page).toContain('property="og:image" content="https://crewkat.com/marketing/og-image.jpg"');
+      expect(page).toContain('property="og:image" content="https://www.crewkat.com/marketing/og-image.jpg"');
       expect(page).toContain('href="/marketing/styles.css"');
     });
 
@@ -226,7 +226,7 @@ describe("office marketing page (2026-11-01)", () => {
     expect(desc.length).toBeLessThanOrEqual(170);
     expect(OFFICE).toContain('<link rel="canonical" href="https://crewkat.com/office-tour">');
     expect(OFFICE).toContain('property="og:title"');
-    expect(OFFICE).toContain('property="og:image" content="https://crewkat.com/marketing/og-image.jpg"');
+    expect(OFFICE).toContain('property="og:image" content="https://www.crewkat.com/marketing/og-image.jpg"');
     expect(OFFICE).toContain('href="/marketing/styles.css"');
   });
 
@@ -379,7 +379,7 @@ describe("trade-solution pages /for/<trade> (Item 4, 2026-11-01)", () => {
       expect(desc.length).toBeLessThanOrEqual(170);
       expect(page).toContain(`<link rel="canonical" href="https://crewkat.com/for/${slug}">`);
       expect(page).toContain('property="og:title"');
-      expect(page).toContain('property="og:image" content="https://crewkat.com/marketing/og-image.jpg"');
+      expect(page).toContain('property="og:image" content="https://www.crewkat.com/marketing/og-image.jpg"');
       expect(page).toContain('href="/marketing/styles.css"');
     });
 
