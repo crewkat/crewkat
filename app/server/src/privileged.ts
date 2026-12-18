@@ -416,7 +416,7 @@ export const privileged = definePrivilegedContracts({
   // purchase token (drives the Upgrade screen's Play vs Stripe presentation).
   getPlayBillingStatus: {
     request: z.object({}),
-    response: z.object({ configured: z.boolean(), sku: z.string(), lifetimeSku: z.string(), packageName: z.string() }),
+    response: z.object({ configured: z.boolean(), sku: z.string(), yearlySku: z.string(), lifetimeSku: z.string(), packageName: z.string() }),
     capabilities: [],
     timeoutMs: 10_000,
   },
@@ -1618,10 +1618,11 @@ export const privilegedHandlers = definePrivilegedHandlers(privileged, {
   // the action layer can fail gracefully without granting premium.
   async getPlayBillingStatus() {
     const sku = process.env.PLAY_PREMIUM_SKU?.trim() || "crewkat_premium_monthly";
+    const yearlySku = process.env.PLAY_YEARLY_SKU?.trim() || "crewkat_premium_yearly";
     const lifetimeSku = process.env.PLAY_LIFETIME_SKU?.trim() || "crewkat_premium_lifetime";
     const packageName = process.env.PLAY_PACKAGE_NAME?.trim() || "com.crewkat.app";
     const configured = Boolean(process.env.PLAY_SERVICE_ACCOUNT_JSON?.trim() || process.env.PLAY_SERVICE_ACCOUNT_JSON_PATH?.trim());
-    return { configured, sku, lifetimeSku, packageName };
+    return { configured, sku, yearlySku, lifetimeSku, packageName };
   },
   // AI features (0098): status is env-only (key presence + the cap) —
   // no provider call, so the UIs can render their setup/upgrade states
@@ -1674,9 +1675,13 @@ export const privilegedHandlers = definePrivilegedHandlers(privileged, {
       autoRenewing: false, error: "Google Play Billing verification is not configured.",
     };
     const sku = process.env.PLAY_PREMIUM_SKU?.trim() || "crewkat_premium_monthly";
+    const yearlySku = process.env.PLAY_YEARLY_SKU?.trim() || "crewkat_premium_yearly";
     const packageName = process.env.PLAY_PACKAGE_NAME?.trim() || "com.crewkat.app";
-    // Defense in depth: only our own Premium SKU may be verified here.
-    if (args.sku !== sku) {
+    // Defense in depth: only our own Premium SKUs may be verified here —
+    // the monthly product and the separate yearly product (Play's Digital
+    // Goods purchase call cannot preselect a base plan, so yearly is its
+    // own subscription product; see App.tsx UpgradeScreen).
+    if (args.sku !== sku && args.sku !== yearlySku) {
       console.error("[crewkat][play-billing] rejected unexpected SKU:", args.sku);
       return { ...failed("Unknown product."), error: "Unknown product." };
     }
@@ -1747,7 +1752,7 @@ export const privilegedHandlers = definePrivilegedHandlers(privileged, {
       };
       const lineItem = Array.isArray(purchase.lineItems) ? purchase.lineItems[0] : undefined;
       const productId = typeof lineItem?.productId === "string" ? lineItem.productId : "";
-      if (productId !== sku) {
+      if (productId !== args.sku) {
         console.error("[crewkat][play-billing] product mismatch:", productId);
         return failed("Purchase does not match this product.");
       }

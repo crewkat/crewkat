@@ -57,7 +57,7 @@ import { ScreenErrorBoundary } from "./ErrorBoundary";
 import { signalBootReady } from "./SplashScreen";
 import { LegalDocumentPage, type LegalDocumentKind } from "./LegalPages";
 // Phase 4: Google Play Billing (Digital Goods API) for the TWA.
-import { canUsePlayBilling, getOwnedPlayPurchaseToken, getPlaySkuDetails, getPlaySkuDetailsList, isPlayPurchaseCancelled, purchasePlaySku, type PlaySkuDetails } from "./playBilling";
+import { canUsePlayBilling, getOwnedPlayPurchaseToken, getPlaySkuDetails, isPlayPurchaseCancelled, purchasePlaySku, type PlaySkuDetails } from "./playBilling";
 import { MARKETPLACE_TERMS_VERSION } from "../../server/src/marketplace-terms";
 import { TERMS_OF_SERVICE_VERSION } from "../../server/src/terms-of-service";
 import crewkatLogo from "./assets/crewkat-wrench-cat.webp";
@@ -7520,7 +7520,7 @@ function UpgradeScreen({ lang, onBack }: { lang: Lang; onBack: () => void }) {
   const [playOffered, setPlayOffered] = useState(false);
   const foundingQuery = useQuery({ queryKey: ["founding-availability"], queryFn: () => api.getFoundingMemberAvailability({}), enabled: !isPremium && !playOffered });
   const usageQuery = useQuery({ queryKey: ["usage-limits"], queryFn: () => api.getUsageLimits({}), enabled: !isPremium });
-  const [playConfig, setPlayConfig] = useState<{ configured: boolean; sku: string; lifetimeSku: string } | null>(null);
+  const [playConfig, setPlayConfig] = useState<{ configured: boolean; sku: string; yearlySku: string; lifetimeSku: string } | null>(null);
   const [playDetails, setPlayDetails] = useState<PlaySkuDetails | null>(null);
   const [playYearlyDetails, setPlayYearlyDetails] = useState<PlaySkuDetails | null>(null);
   const [playLifetimeDetails, setPlayLifetimeDetails] = useState<PlaySkuDetails | null>(null);
@@ -7535,27 +7535,25 @@ function UpgradeScreen({ lang, onBack }: { lang: Lang; onBack: () => void }) {
       try {
         const config = await api.getPlayBillingConfig({});
         if (!alive) return;
-        setPlayConfig({ configured: config.configured, sku: config.sku, lifetimeSku: config.lifetimeSku });
+        setPlayConfig({ configured: config.configured, sku: config.sku, yearlySku: config.yearlySku, lifetimeSku: config.lifetimeSku });
         if (config.configured) {
-          // One subscription SKU, two base plans: getDetails returns an
-          // entry per base plan — split monthly from yearly by billing
-          // period, falling back to price when a build omits the period.
-          const planList = await getPlaySkuDetailsList(config.sku);
-          if (alive) {
-            const monthlyDetails = planList.find((d) => d.subscriptionPeriod === "P1M")
-              ?? planList.find((d) => Number(d.price?.value ?? Number.POSITIVE_INFINITY) < 100)
-              ?? planList[0] ?? null;
-            const yearlyDetails = planList.find((d) => d.subscriptionPeriod === "P1Y")
-              ?? planList.find((d) => d !== monthlyDetails && Number(d.price?.value ?? 0) >= 100)
-              ?? null;
-            setPlayDetails(monthlyDetails);
-            setPlayYearlyDetails(yearlyDetails);
+          // Monthly and yearly are SEPARATE Play subscription products:
+          // the Digital Goods purchase call names only a product, never a
+          // base plan, so a yearly base plan under the monthly product
+          // could never be selected in Google's sheet (it defaulted to
+          // $19/mo — Danny, Dec 18 2026). Each product has one base plan,
+          // so each card buys its own SKU.
+          const monthlyDetails = await getPlaySkuDetails(config.sku);
+          if (alive) setPlayDetails(monthlyDetails);
+          if (config.yearlySku) {
+            const yearlyDetails = await getPlaySkuDetails(config.yearlySku);
+            if (alive) setPlayYearlyDetails(yearlyDetails);
           }
           const lifetimeDetails = await getPlaySkuDetails(config.lifetimeSku);
           if (alive) setPlayLifetimeDetails(lifetimeDetails);
         }
       } catch {
-        if (alive) setPlayConfig({ configured: false, sku: "", lifetimeSku: "" });
+        if (alive) setPlayConfig({ configured: false, sku: "", yearlySku: "", lifetimeSku: "" });
       }
     })();
     return () => { alive = false; };
@@ -7573,12 +7571,14 @@ function UpgradeScreen({ lang, onBack }: { lang: Lang; onBack: () => void }) {
   }, [playOffered, subscription.data, qc]);
   const buyWithPlay = async () => {
     if (!playConfig?.sku || playBusy) return;
+    // Yearly buys the separate yearly product; monthly the monthly one.
+    const targetSku = playPlan === "yearly" && playConfig.yearlySku ? playConfig.yearlySku : playConfig.sku;
     setPlayBusy(true);
     setPlayError("");
     buzz(10);
     try {
-      const purchaseToken = await purchasePlaySku(playConfig.sku);
-      await api.verifyPlaySubscription({ purchaseToken, sku: playConfig.sku });
+      const purchaseToken = await purchasePlaySku(targetSku);
+      await api.verifyPlaySubscription({ purchaseToken, sku: targetSku });
       celebrate(lang === "es" ? "¡Premium activado!" : "Premium activated!");
       await qc.invalidateQueries({ queryKey: ["subscription"] });
     } catch (error) {
