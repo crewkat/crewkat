@@ -26,6 +26,10 @@ export interface PlaySkuDetails {
   title: string;
   description: string;
   price: PlaySkuPrice;
+  // Subscriptions only (Digital Goods API): ISO 8601 billing period of
+  // this base plan — "P1M" monthly, "P1Y" yearly. A subscription with
+  // several base plans returns one details entry per base plan.
+  subscriptionPeriod?: string;
 }
 
 interface DigitalGoodsService {
@@ -72,14 +76,20 @@ export function canUsePlayBilling(): boolean {
 
 /** Localized price/title for a Play SKU (for display before purchase). Null when unavailable. */
 export async function getPlaySkuDetails(sku: string): Promise<PlaySkuDetails | null> {
+  const list = await getPlaySkuDetailsList(sku);
+  return list[0] ?? null;
+}
+
+/** Every details entry for a Play SKU — a subscription with multiple base plans returns one entry per base plan. Empty when unavailable. */
+export async function getPlaySkuDetailsList(sku: string): Promise<PlaySkuDetails[]> {
   try {
-    if (typeof window === "undefined" || typeof window.getDigitalGoodsService !== "function") return null;
+    if (typeof window === "undefined" || typeof window.getDigitalGoodsService !== "function") return [];
     const service = await window.getDigitalGoodsService(PLAY_BILLING_METHOD);
-    if (!service) return null;
+    if (!service) return [];
     const details = await service.getDetails([sku]);
-    return details?.[0] ?? null;
+    return Array.isArray(details) ? details : [];
   } catch {
-    return null;
+    return [];
   }
 }
 
