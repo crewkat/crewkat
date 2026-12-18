@@ -86,8 +86,8 @@ check("comparison keeps free limits truthful", screen.includes('free: "3"') && s
 
 // --- Founder proof band ---------------------------------------------------------
 check("founder band renders with the brand mark", screen.includes('className="founder-band"') && screen.includes("crewkatLogo"));
-check("founder band carries the true line (en)", screen.includes("Built by a working Florida GC who runs his own jobs on Crewkat every day."));
-check("founder band localized (es)", screen.includes("Creado por un contratista general de Florida que trabaja sus propios trabajos en Crewkat todos los días."));
+check("founder band carries the true line (en)", screen.includes("Built by a working Florida residential contractor who runs his own jobs on Crewkat every day."));
+check("founder band localized (es)", screen.includes("Creado por un contratista residencial de Florida que trabaja sus propios trabajos en Crewkat todos los días."));
 
 // --- FAQ ------------------------------------------------------------------------
 check("faq renders", screen.includes('className="upgrade-faq"'));

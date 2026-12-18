@@ -39,7 +39,7 @@ async function grantPlayPremium(db: Db, userId: number, verification: { orderId:
   // only log if this user has no prior play_subscribed event).
   const existing = await db.select({ id: schema.subscriptionEvents.id }).from(schema.subscriptionEvents).where(and(eq(schema.subscriptionEvents.userId, userId), eq(schema.subscriptionEvents.eventType, "play_subscribed"))).limit(1);
   if (!existing[0]) {
-    await db.insert(schema.subscriptionEvents).values({ userId, eventType: "play_subscribed", plan: "play_monthly", createdAt: now });
+    await db.insert(schema.subscriptionEvents).values({ userId, eventType: "play_subscribed", plan: sku.includes("yearly") ? "play_yearly" : "play_monthly", createdAt: now });
   }
 }
 
@@ -79,7 +79,7 @@ export const playBillingActions = {
   // Stripe presentation. Never exposes secrets.
   getPlayBillingConfig: defineAction({
     request: z.object({}),
-    response: z.object({ configured: z.boolean(), sku: z.string(), lifetimeSku: z.string(), packageName: z.string() }),
+    response: z.object({ configured: z.boolean(), sku: z.string(), yearlySku: z.string(), lifetimeSku: z.string(), packageName: z.string() }),
     privileged: [privileged.getPlayBillingStatus],
     async handler(ctx) {
       return await ctx.executePrivileged(privileged.getPlayBillingStatus, {});
@@ -179,9 +179,15 @@ export const playBillingActions = {
         return { tier: user.tier, status: user.subscriptionStatus, currentPeriodEnd: user.subscriptionCurrentPeriodEnd?.toISOString() ?? null };
       }
       const status = await ctx.executePrivileged(privileged.getPlayBillingStatus, {});
-      const result = await ctx.executePrivileged(privileged.verifyPlayPurchase, { purchaseToken: user.playPurchaseToken, sku: status.sku });
+      // The stored token may belong to the monthly product OR the separate
+      // yearly product — re-verify it against the SKU it was recorded
+      // under (play_billing_purchases.sku), falling back to the monthly
+      // SKU for purchases recorded before the yearly product existed.
+      const recorded = (await db.select({ sku: schema.playBillingPurchases.sku }).from(schema.playBillingPurchases).where(eq(schema.playBillingPurchases.purchaseToken, user.playPurchaseToken)).limit(1))[0];
+      const verifySku = recorded?.sku ?? status.sku;
+      const result = await ctx.executePrivileged(privileged.verifyPlayPurchase, { purchaseToken: user.playPurchaseToken, sku: verifySku });
       if (result.configured && result.verified && result.active) {
-        await grantPlayPremium(db, user.id, result, user.playPurchaseToken, status.sku);
+        await grantPlayPremium(db, user.id, result, user.playPurchaseToken, verifySku);
         const refreshed = (await db.select({ subscriptionCurrentPeriodEnd: schema.authUsers.subscriptionCurrentPeriodEnd }).from(schema.authUsers).where(eq(schema.authUsers.id, user.id)).limit(1))[0];
         ctx.invalidateQueries();
         return { tier: "premium", status: "active", currentPeriodEnd: refreshed?.subscriptionCurrentPeriodEnd?.toISOString() ?? null };

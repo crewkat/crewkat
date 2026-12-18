@@ -120,6 +120,7 @@ const status = await statusHandler({} as never) as { configured: boolean; sku: s
 check("getPlayBillingStatus: unconfigured without env", status.configured === false);
 check("getPlayBillingStatus: default SKU", status.sku === "crewkat_premium_monthly", status.sku);
 check("getPlayBillingStatus: default lifetime SKU (0104)", status.lifetimeSku === "crewkat_premium_lifetime", status.lifetimeSku);
+check("getPlayBillingStatus: default yearly SKU (separate product)", status.yearlySku === "crewkat_premium_yearly", status.yearlySku);
 check("getPlayBillingStatus: default package name", status.packageName === "com.crewkat.app", status.packageName);
 
 const unconfigured = await verifyHandler({ purchaseToken: "tok", sku: "crewkat_premium_monthly" } as never) as { configured: boolean; verified: boolean; active: boolean };
@@ -206,6 +207,7 @@ type VerifyResult = {
   orderId: string | null; expiryTimeMillis: string | null; autoRenewing: boolean; error: string | null;
 };
 let mockedVerify: VerifyResult | null = null;
+let lastVerifyArgs: Record<string, unknown> | null = null;
 let mockedLifetimeVerify: VerifyResult | null = null;
 let privilegedCalls = 0;
 
@@ -222,6 +224,7 @@ const ctx = {
     privilegedCalls++;
     if (fn === privileged.verifyPlayPurchase) {
       if (!mockedVerify) throw new Error("no mocked Google response");
+      lastVerifyArgs = _args;
       return mockedVerify;
     }
     if (fn === privileged.verifyPlayLifetimePurchase) {
@@ -229,7 +232,7 @@ const ctx = {
       return mockedLifetimeVerify;
     }
     if (fn === privileged.getPlayBillingStatus) {
-      return { configured: true, sku: "crewkat_premium_monthly", lifetimeSku: "crewkat_premium_lifetime", packageName: "com.crewkat.app" };
+      return { configured: true, sku: "crewkat_premium_monthly", yearlySku: "crewkat_premium_yearly", lifetimeSku: "crewkat_premium_lifetime", packageName: "com.crewkat.app" };
     }
     throw new Error("unexpected privileged call");
   },
@@ -287,9 +290,24 @@ await checkThrows("verifyPlaySubscription: unconfigured Play Billing fails grace
 check("verifyPlaySubscription: account still free when unconfigured", (await getUser()).tier === "free");
 
 // 4e. getPlayBillingConfig passes server config through (no secrets).
-const config = await BaseActions.getPlayBillingConfig.handler(ctx as never, {} as never) as { configured: boolean; sku: string; lifetimeSku: string; packageName: string };
+const config = await BaseActions.getPlayBillingConfig.handler(ctx as never, {} as never) as { configured: boolean; sku: string; yearlySku: string; lifetimeSku: string; packageName: string };
 check("getPlayBillingConfig: returns configured/sku/packageName", config.configured === true && config.sku === "crewkat_premium_monthly" && config.packageName === "com.crewkat.app");
 check("getPlayBillingConfig: returns the lifetime SKU (0104)", config.lifetimeSku === "crewkat_premium_lifetime", config.lifetimeSku);
+check("getPlayBillingConfig: returns the yearly SKU (separate product)", config.yearlySku === "crewkat_premium_yearly", config.yearlySku);
+
+// 4e2. Yearly product: a purchase of the separate yearly SKU grants
+// premium the same way, and refresh re-verifies the stored token
+// against the YEARLY sku it was recorded under (not the monthly one).
+await db.update(schema.authUsers).set({ tier: "free", subscriptionStatus: "none", playPurchaseToken: null, playOrderId: null }).where(eq(schema.authUsers.id, owner!.id));
+mockedVerify = activeGoogle;
+const grantedYearly = await BaseActions.verifyPlaySubscription.handler(ctx as never, { purchaseToken: "play-token-yearly", sku: "crewkat_premium_yearly" } as never);
+check("verifyPlaySubscription: valid yearly purchase grants premium", (grantedYearly as { tier: string }).tier === "premium");
+const yearlyRows = await db.select().from(schema.playBillingPurchases).where(eq(schema.playBillingPurchases.purchaseToken, "play-token-yearly"));
+check("verifyPlaySubscription: yearly purchase row records the yearly SKU", yearlyRows.length === 1 && yearlyRows[0]!.sku === "crewkat_premium_yearly", JSON.stringify(yearlyRows));
+lastVerifyArgs = null;
+const refreshedYearly = await BaseActions.refreshPlaySubscription.handler(ctx as never, {} as never) as { tier: string; status: string };
+check("refreshPlaySubscription: yearly purchase keeps premium", refreshedYearly.tier === "premium" && refreshedYearly.status === "active");
+check("refreshPlaySubscription: yearly token re-verified under the yearly SKU", (lastVerifyArgs as { sku?: string } | null)?.sku === "crewkat_premium_yearly", JSON.stringify(lastVerifyArgs));
 
 // 4f. refreshPlaySubscription: active stored token keeps premium.
 await db.update(schema.authUsers).set({ tier: "premium", subscriptionStatus: "active", playPurchaseToken: "play-token-1", playOrderId: "GPA.1234-5678-9012-34567" }).where(eq(schema.authUsers.id, owner!.id));
