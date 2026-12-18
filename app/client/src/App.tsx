@@ -7776,7 +7776,7 @@ function UpgradeScreen({ lang, onBack }: { lang: Lang; onBack: () => void }) {
     <section className="founder-band" aria-label={lang === "es" ? "Hecho por un contratista" : "Built by a contractor"}>
       <img src={crewkatLogo} alt="" aria-hidden="true" />
       <div>
-        <strong>{lang === "es" ? "Creado por un contratista general de Florida que trabaja sus propios trabajos en Crewkat todos los días." : "Built by a working Florida GC who runs his own jobs on Crewkat every day."}</strong>
+        <strong>{lang === "es" ? "Creado por un contratista residencial de Florida que trabaja sus propios trabajos en Crewkat todos los días." : "Built by a working Florida residential contractor who runs his own jobs on Crewkat every day."}</strong>
         <span>{lang === "es" ? "Stallions Construction Company LLC · Trinity, Florida" : "Stallions Construction Company LLC · Trinity, Florida"}</span>
       </div>
     </section>
