@@ -57,7 +57,7 @@ import { ScreenErrorBoundary } from "./ErrorBoundary";
 import { signalBootReady } from "./SplashScreen";
 import { LegalDocumentPage, type LegalDocumentKind } from "./LegalPages";
 // Phase 4: Google Play Billing (Digital Goods API) for the TWA.
-import { canUsePlayBilling, getOwnedPlayPurchaseToken, getPlaySkuDetails, isPlayPurchaseCancelled, purchasePlaySku, type PlaySkuDetails } from "./playBilling";
+import { canUsePlayBilling, getOwnedPlayPurchaseToken, getPlaySkuDetails, getPlaySkuDetailsList, isPlayPurchaseCancelled, purchasePlaySku, type PlaySkuDetails } from "./playBilling";
 import { MARKETPLACE_TERMS_VERSION } from "../../server/src/marketplace-terms";
 import { TERMS_OF_SERVICE_VERSION } from "../../server/src/terms-of-service";
 import crewkatLogo from "./assets/crewkat-wrench-cat.webp";
@@ -7522,8 +7522,9 @@ function UpgradeScreen({ lang, onBack }: { lang: Lang; onBack: () => void }) {
   const usageQuery = useQuery({ queryKey: ["usage-limits"], queryFn: () => api.getUsageLimits({}), enabled: !isPremium });
   const [playConfig, setPlayConfig] = useState<{ configured: boolean; sku: string; lifetimeSku: string } | null>(null);
   const [playDetails, setPlayDetails] = useState<PlaySkuDetails | null>(null);
+  const [playYearlyDetails, setPlayYearlyDetails] = useState<PlaySkuDetails | null>(null);
   const [playLifetimeDetails, setPlayLifetimeDetails] = useState<PlaySkuDetails | null>(null);
-  const [playPlan, setPlayPlan] = useState<"monthly" | "lifetime">("monthly");
+  const [playPlan, setPlayPlan] = useState<"monthly" | "yearly" | "lifetime">("monthly");
   const [playBusy, setPlayBusy] = useState(false);
   const [playError, setPlayError] = useState("");
   useEffect(() => {
@@ -7536,8 +7537,20 @@ function UpgradeScreen({ lang, onBack }: { lang: Lang; onBack: () => void }) {
         if (!alive) return;
         setPlayConfig({ configured: config.configured, sku: config.sku, lifetimeSku: config.lifetimeSku });
         if (config.configured) {
-          const details = await getPlaySkuDetails(config.sku);
-          if (alive) setPlayDetails(details);
+          // One subscription SKU, two base plans: getDetails returns an
+          // entry per base plan — split monthly from yearly by billing
+          // period, falling back to price when a build omits the period.
+          const planList = await getPlaySkuDetailsList(config.sku);
+          if (alive) {
+            const monthlyDetails = planList.find((d) => d.subscriptionPeriod === "P1M")
+              ?? planList.find((d) => Number(d.price?.value ?? Number.POSITIVE_INFINITY) < 100)
+              ?? planList[0] ?? null;
+            const yearlyDetails = planList.find((d) => d.subscriptionPeriod === "P1Y")
+              ?? planList.find((d) => d !== monthlyDetails && Number(d.price?.value ?? 0) >= 100)
+              ?? null;
+            setPlayDetails(monthlyDetails);
+            setPlayYearlyDetails(yearlyDetails);
+          }
           const lifetimeDetails = await getPlaySkuDetails(config.lifetimeSku);
           if (alive) setPlayLifetimeDetails(lifetimeDetails);
         }
@@ -7631,6 +7644,10 @@ function UpgradeScreen({ lang, onBack }: { lang: Lang; onBack: () => void }) {
   const playPriceLabel = playDetails?.price
     ? `${playDetails.price.currency === "USD" ? "$" : `${playDetails.price.currency} `}${Number(playDetails.price.value).toFixed(2).replace(/\.00$/, "")}`
     : "$19";
+  const playYearlyPriceLabel = playYearlyDetails?.price
+    ? `${playYearlyDetails.price.currency === "USD" ? "$" : `${playYearlyDetails.price.currency} `}${Number(playYearlyDetails.price.value).toFixed(2).replace(/\.00$/, "")}`
+    : "$190";
+  const playYearlyPerMonth = playYearlyDetails?.price ? (Number(playYearlyDetails.price.value) / 12).toFixed(2) : "15.83";
   const playLifetimePriceLabel = playLifetimeDetails?.price
     ? `${playLifetimeDetails.price.currency === "USD" ? "$" : `${playLifetimeDetails.price.currency} `}${Number(playLifetimeDetails.price.value).toFixed(2).replace(/\.00$/, "")}`
     : "$149";
@@ -7707,9 +7724,9 @@ function UpgradeScreen({ lang, onBack }: { lang: Lang; onBack: () => void }) {
         </div>
       )}
       {isPremium && <div className="upgrade-price"><strong>$19</strong><span>{lang === "es" ? "USD al mes" : "USD per month"}</span></div>}
-      {/* Phase 4: Play Billing plan selector — the monthly subscription
-          SKU and the founding-member lifetime one-time product, both
-          through Google Play. */}
+      {/* Phase 4: Play Billing plan selector — the subscription SKU
+          (monthly and yearly base plans) and the founding-member
+          lifetime one-time product, all through Google Play. */}
       {!isPremium && playOffered && playConfig?.configured && (
         <div className="plan-selector" role="radiogroup" aria-label={lang === "es" ? "Elige tu plan" : "Choose your plan"}>
           <button type="button" role="radio" aria-checked={playPlan === "monthly"} className={`plan-option${playPlan === "monthly" ? " selected" : ""}`} onClick={() => setPlayPlan("monthly")}>
@@ -7717,7 +7734,14 @@ function UpgradeScreen({ lang, onBack }: { lang: Lang; onBack: () => void }) {
             <span className="plan-option-price"><strong>{playPriceLabel}</strong><small>{lang === "es" ? "/mes" : "/mo"}</small></span>
             <span className="plan-option-note">{lang === "es" ? "Facturado por Google Play" : "Billed through Google Play"}</span>
           </button>
-          <button type="button" role="radio" aria-checked={playPlan === "lifetime"} className={`plan-option${playPlan === "lifetime" ? " selected" : ""}`} onClick={() => setPlayPlan("lifetime")}>
+          <button type="button" role="radio" aria-checked={playPlan === "yearly"} className={`plan-option${playPlan === "yearly" ? " selected" : ""}`} onClick={() => setPlayPlan("yearly")}>
+            <span className="plan-option-badge">{lang === "es" ? "Ahorra 2 meses" : "Save 2 months"}</span>
+            <span className="plan-option-name">{lang === "es" ? "Anual" : "Yearly"}</span>
+            <span className="plan-option-price"><strong>{playYearlyPriceLabel}</strong><small>{lang === "es" ? "/año" : "/yr"}</small></span>
+            <span className="plan-option-permonth">{lang === "es" ? `$${playYearlyPerMonth}/mes, facturado anualmente` : `$${playYearlyPerMonth}/mo billed yearly`}</span>
+            <span className="plan-option-note">{lang === "es" ? "Facturado por Google Play" : "Billed through Google Play"}</span>
+          </button>
+          <button type="button" role="radio" aria-checked={playPlan === "lifetime"} className={`plan-option plan-option-wide${playPlan === "lifetime" ? " selected" : ""}`} onClick={() => setPlayPlan("lifetime")}>
             <span className="plan-option-badge">{lang === "es" ? "Primeros 100" : "First 100"}</span>
             <span className="plan-option-name">{lang === "es" ? "Miembro fundador" : "Founding member"}</span>
             <span className="plan-option-price"><strong>{playLifetimePriceLabel}</strong><small>{lang === "es" ? "pago único" : "one-time"}</small></span>
@@ -7783,11 +7807,11 @@ function UpgradeScreen({ lang, onBack }: { lang: Lang; onBack: () => void }) {
         <div key={faq.q}><strong>{faq.q}</strong><p>{faq.a}</p></div>
       ))}
     </section>
-    <p className="upgrade-fine-print">{playOffered && !isPremium ? (playPlan === "lifetime" ? (lang === "es" ? "Pago único a través de Google Play. Pro permanece activo de por vida: sin renovaciones ni mensualidades." : "One-time payment through Google Play. Pro stays active for life — no renewals, no monthly fees.") : (lang === "es" ? "Pago mensual a través de Google Play. Cancela cuando quieras en la app Play Store; Premium permanece activo hasta el final del período pagado." : "Monthly billing through Google Play. Cancel anytime in the Play Store app; Premium remains active through the paid billing period.")) : (lang === "es" ? "Pago mensual o anual. Cancela cuando quieras; Premium permanece activo hasta el final del período pagado." : "Monthly or annual billing. Cancel anytime; Premium remains active through the paid billing period.")}</p>
+    <p className="upgrade-fine-print">{playOffered && !isPremium ? (playPlan === "lifetime" ? (lang === "es" ? "Pago único a través de Google Play. Pro permanece activo de por vida: sin renovaciones ni mensualidades." : "One-time payment through Google Play. Pro stays active for life — no renewals, no monthly fees.") : playPlan === "yearly" ? (lang === "es" ? "Pago anual a través de Google Play. Cancela cuando quieras en la app Play Store; Premium permanece activo hasta el final del período pagado." : "Yearly billing through Google Play. Cancel anytime in the Play Store app; Premium remains active through the paid billing period.") : (lang === "es" ? "Pago mensual a través de Google Play. Cancela cuando quieras en la app Play Store; Premium permanece activo hasta el final del período pagado." : "Monthly billing through Google Play. Cancel anytime in the Play Store app; Premium remains active through the paid billing period.")) : (lang === "es" ? "Pago mensual o anual. Cancela cuando quieras; Premium permanece activo hasta el final del período pagado." : "Monthly or annual billing. Cancel anytime; Premium remains active through the paid billing period.")}</p>
     {showStickyBar && (
       <div className="upgrade-sticky-bar">
         <div className="sticky-plan">
-          <strong>{playOffered ? (playPlan === "lifetime" ? playLifetimePriceLabel : `${playPriceLabel}${lang === "es" ? "/mes" : "/mo"}`) : plan === "annual" ? (lang === "es" ? "$189/año" : "$189/yr") : (lang === "es" ? "$19/mes" : "$19/mo")}</strong>
+          <strong>{playOffered ? (playPlan === "lifetime" ? playLifetimePriceLabel : playPlan === "yearly" ? `${playYearlyPriceLabel}${lang === "es" ? "/año" : "/yr"}` : `${playPriceLabel}${lang === "es" ? "/mes" : "/mo"}`) : plan === "annual" ? (lang === "es" ? "$189/año" : "$189/yr") : (lang === "es" ? "$19/mes" : "$19/mo")}</strong>
           <span>{playOffered ? (playPlan === "lifetime" ? (lang === "es" ? "Pago único · Pro de por vida" : "One-time · Pro for life") : (lang === "es" ? "Facturado por Google Play" : "Billed through Google Play")) : plan === "annual" ? (lang === "es" ? "$15.75/mes · Cancela cuando quieras" : "$15.75/mo · Cancel anytime") : (lang === "es" ? "Cancela cuando quieras" : "Cancel anytime")}</span>
         </div>
         {playOffered ? (
@@ -13504,6 +13528,18 @@ type WhatsNewEntry = {
   bugFixes: number;
 };
 const WHATS_NEW_ENTRIES: WhatsNewEntry[] = [
+  {
+    date: "2026-12-18",
+    features: {
+      en: [
+        "Yearly Pro plan in the app: Premium for $190 a year — two months free versus monthly, billed through Google Play",
+      ],
+      es: [
+        "Plan Pro anual en la app: Premium por $190 al año — dos meses gratis frente al mensual, facturado por Google Play",
+      ],
+    },
+    bugFixes: 0,
+  },
   {
     date: "2026-12-16",
     features: {

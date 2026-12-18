@@ -3499,6 +3499,7 @@ button { -webkit-tap-highlight-color: transparent; }
 }
 .plan-option:hover { transform: translateY(-2px); }
 .plan-option.selected { border-color: var(--accent); box-shadow: 0 8px 20px color-mix(in srgb, var(--accent) 25%, transparent); }
+.plan-option-wide { grid-column: 1 / -1; }
 .plan-option-name { font-weight: 700; font-size: .9rem; }
 .plan-option-price strong { font-size: 1.5rem; letter-spacing: -.02em; }
 .plan-option-price small { color: var(--muted); font-size: .82rem; }
