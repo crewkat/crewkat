@@ -1121,7 +1121,12 @@ const server = createServer(async (req, res) => {
           const meta = await documentLinkMeta(rows.rows[0]);
           const title = escapeHtmlAttr(meta.title);
           const description = escapeHtmlAttr(meta.description);
-          const image = escapeHtmlAttr(`${base}/marketing/og-image.jpg`);
+          // Preview crawlers (Messages, WhatsApp, etc.) will not follow the
+          // apex→www redirect for og:image, so point the image at the
+          // canonical www host directly — otherwise texted links unfurl
+          // with no Crewkat image.
+          const imageBase = base.replace("://crewkat.com", "://www.crewkat.com");
+          const image = escapeHtmlAttr(`${imageBase}/marketing/og-image.jpg`);
           const html =
             `<!doctype html><html lang="en"><head><meta charset="utf-8">` +
             `<title>${title}</title>` +
@@ -1180,7 +1185,8 @@ const server = createServer(async (req, res) => {
           } catch { /* keep generic */ }
           const title = escapeHtmlAttr(company ? `${company} — Your project portal` : "Your project portal · Crewkat");
           const description = escapeHtmlAttr("Follow progress, photos, and updates for your project.");
-          const image = escapeHtmlAttr(`${base}/marketing/og-portal.jpg`);
+          const imageBase = base.replace("://crewkat.com", "://www.crewkat.com");
+          const image = escapeHtmlAttr(`${imageBase}/marketing/og-portal.jpg`);
           const html =
             `<!doctype html><html lang="en"><head><meta charset="utf-8">` +
             `<title>${title}</title>` +
