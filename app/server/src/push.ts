@@ -83,7 +83,16 @@ function hkdfExpand(prk: Buffer, info: Buffer, length: number): Buffer {
   return okm.subarray(0, length);
 }
 
-// RFC 8291 §3.4: aes128gcm content encoding for Web Push.
+// RFC 8291 §3.3 + RFC 8188 §2.3: aes128gcm key derivation for Web Push.
+//   PRK_key = HKDF-Extract(salt=auth_secret, IKM=ecdh_shared_secret)
+//   IKM     = HKDF-Expand(PRK_key, "WebPush: info" || 0x00 || receiver_public || server_public, 32)
+//   PRK     = HKDF-Extract(salt=record_salt, IKM)
+//   CEK     = HKDF-Expand(PRK, "Content-Encoding: aes128gcm" || 0x00, 16)
+//   NONCE   = HKDF-Expand(PRK, "Content-Encoding: nonce" || 0x00, 12)
+// The record salt is generated here and fed into the second extract — it is
+// NOT only a header field. (The previous implementation mixed in the old
+// draft "aesgcm" context — "P-256" + length-prefixed keys — and never used
+// the salt in derivation, so no standard receiver could decrypt the pushes.)
 function encryptAes128Gcm(receiverPublicKey: Buffer, authSecret: Buffer, plaintext: Buffer): { salt: Buffer; serverPublicKey: Buffer; ciphertext: Buffer } {
   if (receiverPublicKey.length !== 65 || receiverPublicKey[0] !== 0x04) throw new Error("Invalid receiver public key.");
   if (authSecret.length !== 16) throw new Error("Invalid auth secret.");
@@ -91,17 +100,19 @@ function encryptAes128Gcm(receiverPublicKey: Buffer, authSecret: Buffer, plainte
   server.generateKeys();
   const serverPublicKey = server.getPublicKey();
   const sharedSecret = server.computeSecret(receiverPublicKey);
-  // PRK = HKDF-Extract(auth_secret, ecdh_secret)
-  const prk = createHmac("sha256", authSecret).update(sharedSecret).digest();
-  const lenPrefixed = (key: Buffer) => Buffer.concat([Buffer.from([(key.length >> 8) & 0xff, key.length & 0xff]), key]);
-  const context = Buffer.concat([Buffer.from("P-256\0", "utf8"), lenPrefixed(receiverPublicKey), lenPrefixed(serverPublicKey)]);
-  const cekInfo = Buffer.concat([Buffer.from("Content-Encoding: aes128gcm\0", "utf8"), context]);
-  const nonceInfo = Buffer.concat([Buffer.from("Content-Encoding: nonce\0", "utf8"), context]);
-  const cek = hkdfExpand(prk, cekInfo, 16);
-  const nonce = hkdfExpand(prk, nonceInfo, 12);
+  // PRK_key = HKDF-Extract(salt=auth_secret, IKM=ecdh_secret)
+  const prkKey = createHmac("sha256", authSecret).update(sharedSecret).digest();
+  // key_info = "WebPush: info" || 0x00 || ua_public || as_public (raw keys, no length prefixes)
+  const keyInfo = Buffer.concat([Buffer.from("WebPush: info\0", "utf8"), receiverPublicKey, serverPublicKey]);
+  const ikm = hkdfExpand(prkKey, keyInfo, 32);
+  const salt = randomBytes(16);
+  // PRK = HKDF-Extract(salt=record salt, IKM)
+  const prk = createHmac("sha256", salt).update(ikm).digest();
+  const cek = hkdfExpand(prk, Buffer.from("Content-Encoding: aes128gcm\0", "utf8"), 16);
+  const nonce = hkdfExpand(prk, Buffer.from("Content-Encoding: nonce\0", "utf8"), 12);
   const cipher = createCipheriv("aes-128-gcm", cek, nonce);
   const ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final(), cipher.getAuthTag()]);
-  return { salt: randomBytes(16), serverPublicKey, ciphertext };
+  return { salt, serverPublicKey, ciphertext };
 }
 
 function createVapidJwt(config: VapidConfig, endpoint: string): string {
