@@ -9517,10 +9517,13 @@ const versionState=parseOptionSelection(version.optionSelectionJson);const nextS
           const titleEn = isOwner ? `New reply: ${listing.title}` : `New inquiry: ${listing.title}`;
           const titleEs = isOwner ? `Nueva respuesta: ${listing.title}` : `Nueva consulta: ${listing.title}`;
           const preview = args.body.length > 120 ? `${args.body.slice(0, 120)}…` : args.body;
-          if ((await getNotifyPrefs(db, recipientCompanyId)).notifyNewMessage) {
-            await sendPushToCompany(db, recipientCompanyId, { titleEn, titleEs, bodyEn: preview, bodyEs: preview, url: "/app/", listingId: listing.id }, identity.workspaceUserId);
+          const prefs = await getNotifyPrefs(db, recipientCompanyId);
+          console.log(`[push] marketplace notify: recipientCompanyId=${recipientCompanyId} isOwner=${isOwner} notifyNewMessage=${prefs.notifyNewMessage}`);
+          if (prefs.notifyNewMessage) {
+            const pushResult = await sendPushToCompany(db, recipientCompanyId, { titleEn, titleEs, bodyEn: preview, bodyEs: preview, url: "/app/", listingId: listing.id }, identity.workspaceUserId);
+            console.log(`[push] marketplace notify: send completed sent=${pushResult.sent} removed=${pushResult.removed} skipped=${pushResult.skipped}`);
           }
-        } catch { /* push is best-effort */ }
+        } catch (error) { console.log(`[push] marketplace notify failed: ${error instanceof Error ? error.message : String(error)}`); }
         ctx.invalidateQueries(); return { id: made.id };
       } catch (error) { if (key) await ctx.blobs.delete(key).catch(() => {}); throw error; }
     },

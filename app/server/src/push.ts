@@ -145,12 +145,18 @@ export async function sendPushToUser(db: any, userId: number, message: PushMessa
   // Abuse controls: blocked or over-cap users never send.
   try {
     const check = await recordSendAttempt(db, userId, "push");
-    if (!check.allowed) return { sent: 0, removed: 0, skipped: true };
+    if (!check.allowed) {
+      console.log(`[push] user=${userId} skipped: blocked or over send cap`);
+      return { sent: 0, removed: 0, skipped: true };
+    }
   } catch {
     // Usage tables missing (pre-migration DB) — fall through to the send.
   }
   const config = getVapidConfig();
-  if (!config) return { sent: 0, removed: 0, skipped: true };
+  if (!config) {
+    console.log(`[push] user=${userId} skipped: VAPID not configured`);
+    return { sent: 0, removed: 0, skipped: true };
+  }
   let subs: Array<{ id: number; endpoint: string; p256dh: string; auth: string }>;
   try {
     subs = await db.select({
@@ -159,10 +165,14 @@ export async function sendPushToUser(db: any, userId: number, message: PushMessa
       p256dh: schema.pushSubscriptions.p256dh,
       auth: schema.pushSubscriptions.auth,
     }).from(schema.pushSubscriptions).where(eq(schema.pushSubscriptions.userId, userId));
-  } catch {
+  } catch (error) {
+    console.log(`[push] user=${userId} skipped: subscription lookup failed: ${error instanceof Error ? error.message : String(error)}`);
     return { sent: 0, removed: 0, skipped: true };
   }
-  if (!subs.length) return { sent: 0, removed: 0, skipped: false };
+  if (!subs.length) {
+    console.log(`[push] user=${userId} no subscriptions stored`);
+    return { sent: 0, removed: 0, skipped: false };
+  }
   const plaintext = Buffer.from(JSON.stringify({
     titleEn: message.titleEn,
     titleEs: message.titleEs,
@@ -174,6 +184,10 @@ export async function sendPushToUser(db: any, userId: number, message: PushMessa
   let sent = 0;
   let removed = 0;
   await Promise.all(subs.map(async (sub) => {
+    // Diagnostics log only the push-service hostname — never the endpoint
+    // URL (it identifies the subscription), keys, or payload contents.
+    let host = "unknown";
+    try { host = new URL(sub.endpoint).hostname; } catch { /* keep "unknown" */ }
     try {
       const receiverKey = b64urlDecode(sub.p256dh);
       const authSecret = b64urlDecode(sub.auth);
@@ -202,11 +216,16 @@ export async function sendPushToUser(db: any, userId: number, message: PushMessa
       if (response.status === 404 || response.status === 410) {
         await db.delete(schema.pushSubscriptions).where(eq(schema.pushSubscriptions.id, sub.id));
         removed++;
+        console.log(`[push] user=${userId} host=${host} status=${response.status} pruned`);
       } else if (response.ok) {
         sent++;
+        console.log(`[push] user=${userId} host=${host} status=${response.status} sent`);
+      } else {
+        console.log(`[push] user=${userId} host=${host} status=${response.status} not delivered`);
       }
-    } catch {
+    } catch (error) {
       // Per-subscription failure: counted as neither sent nor removed.
+      console.log(`[push] user=${userId} host=${host} error: ${error instanceof Error ? error.message : String(error)}`);
     }
   }));
   return { sent, removed, skipped: false };
@@ -217,13 +236,19 @@ export async function sendPushToCompany(db: any, companyId: number, message: Pus
   let users: Array<{ id: number }>;
   try {
     users = await db.select({ id: schema.authUsers.id }).from(schema.authUsers).where(eq(schema.authUsers.companyId, companyId));
-  } catch {
+  } catch (error) {
+    console.log(`[push] company=${companyId} skipped: user lookup failed: ${error instanceof Error ? error.message : String(error)}`);
     return { sent: 0, removed: 0, skipped: true };
   }
+  console.log(`[push] company=${companyId} users=${users.length}${excludeUserId !== undefined ? ` excludeUserId=${excludeUserId}` : ""}`);
   const total: PushSendResult = { sent: 0, removed: 0, skipped: false };
   for (const user of users) {
-    if (excludeUserId !== undefined && user.id === excludeUserId) continue;
+    if (excludeUserId !== undefined && user.id === excludeUserId) {
+      console.log(`[push] company=${companyId} user=${user.id} excluded`);
+      continue;
+    }
     const result = await sendPushToUser(db, user.id, message);
+    console.log(`[push] company=${companyId} user=${user.id} sent=${result.sent} removed=${result.removed} skipped=${result.skipped}`);
     total.sent += result.sent;
     total.removed += result.removed;
   }
