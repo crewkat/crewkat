@@ -1515,6 +1515,28 @@ export const privilegedHandlers = definePrivilegedHandlers(privileged, {
     }
     const result = await response.json() as { id?: unknown; percent_off?: unknown; amount_off?: unknown; duration?: unknown };
     if (typeof result.id !== "string") throw new Error("Stripe did not return a valid coupon.");
+    // A bare coupon is NOT customer-redeemable: at Checkout, customers type
+    // promotion codes, which are separate Stripe objects. Create one with
+    // the exact code the admin typed so the panel's codes actually redeem.
+    // If Stripe rejects it (e.g. the code already exists), roll the coupon
+    // back so a retry starts clean instead of leaving an orphan coupon.
+    const promoResponse = await fetch("https://api.stripe.com/v1/promotion_codes", {
+      method: "POST",
+      headers: { ...authHeader, "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ coupon: result.id, code: args.code.toUpperCase() }),
+      redirect: "error", signal: AbortSignal.timeout(15_000),
+    });
+    if (!promoResponse.ok) {
+      await fetch(`https://api.stripe.com/v1/coupons/${encodeURIComponent(result.id)}`, {
+        method: "DELETE", headers: authHeader, redirect: "error", signal: AbortSignal.timeout(15_000),
+      }).catch(() => { /* best-effort rollback */ });
+      let detail = "Stripe could not create the promotion code for this coupon.";
+      try {
+        const err = await promoResponse.json() as { error?: { message?: unknown } };
+        if (typeof err.error?.message === "string") detail = err.error.message;
+      } catch { /* keep default */ }
+      throw new Error(detail);
+    }
     return {
       id: result.id,
       code: args.code.toUpperCase(),
@@ -1548,6 +1570,23 @@ export const privilegedHandlers = definePrivilegedHandlers(privileged, {
   },
   async deleteStripeCoupon(args) {
     const authHeader = stripeAdminAuthHeader(true);
+    // Deactivate this coupon's promotion codes first: deleting the coupon
+    // alone would leave the customer-facing code live at Checkout.
+    const listResponse = await fetch(`https://api.stripe.com/v1/promotion_codes?${new URLSearchParams({ coupon: args.couponId, limit: "100" })}`, {
+      headers: authHeader, redirect: "error", signal: AbortSignal.timeout(15_000),
+    });
+    if (!listResponse.ok) throw new Error("Stripe could not check this coupon's promotion codes.");
+    const list = await listResponse.json() as { data?: Array<{ id?: unknown; active?: unknown }> };
+    for (const pc of list.data ?? []) {
+      if (typeof pc.id !== "string" || pc.active === false) continue;
+      const deactivate = await fetch(`https://api.stripe.com/v1/promotion_codes/${encodeURIComponent(pc.id)}`, {
+        method: "POST",
+        headers: { ...authHeader, "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ active: "false" }),
+        redirect: "error", signal: AbortSignal.timeout(15_000),
+      });
+      if (!deactivate.ok) throw new Error("Stripe could not deactivate this coupon's promotion code.");
+    }
     const response = await fetch(`https://api.stripe.com/v1/coupons/${encodeURIComponent(args.couponId)}`, {
       method: "DELETE", headers: authHeader, redirect: "error", signal: AbortSignal.timeout(15_000),
     });
