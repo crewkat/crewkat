@@ -9517,10 +9517,18 @@ const versionState=parseOptionSelection(version.optionSelectionJson);const nextS
           const titleEn = isOwner ? `New reply: ${listing.title}` : `New inquiry: ${listing.title}`;
           const titleEs = isOwner ? `Nueva respuesta: ${listing.title}` : `Nueva consulta: ${listing.title}`;
           const preview = args.body.length > 120 ? `${args.body.slice(0, 120)}…` : args.body;
-          const prefs = await getNotifyPrefs(db, recipientCompanyId);
+          // The recipient is the OTHER company in the conversation, so the
+          // prefs read and the push must run unscoped (same pattern as
+          // marketplaceCompanyNames above): the workspace proxy only returns
+          // the caller's own rows, so through `db` the recipient's settings
+          // row is invisible (prefs fall back to defaults) and their
+          // authUsers lookup returns 0 users — the push would silently go
+          // to nobody.
+          const notifyDb = platformDb(ctx);
+          const prefs = await getNotifyPrefs(notifyDb, recipientCompanyId);
           console.log(`[push] marketplace notify: recipientCompanyId=${recipientCompanyId} isOwner=${isOwner} notifyNewMessage=${prefs.notifyNewMessage}`);
           if (prefs.notifyNewMessage) {
-            const pushResult = await sendPushToCompany(db, recipientCompanyId, { titleEn, titleEs, bodyEn: preview, bodyEs: preview, url: "/app/", listingId: listing.id }, identity.workspaceUserId);
+            const pushResult = await sendPushToCompany(notifyDb, recipientCompanyId, { titleEn, titleEs, bodyEn: preview, bodyEs: preview, url: "/app/", listingId: listing.id }, identity.workspaceUserId);
             console.log(`[push] marketplace notify: send completed sent=${pushResult.sent} removed=${pushResult.removed} skipped=${pushResult.skipped}`);
           }
         } catch (error) { console.log(`[push] marketplace notify failed: ${error instanceof Error ? error.message : String(error)}`); }
