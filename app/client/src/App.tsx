@@ -55,6 +55,7 @@ import { FieldIntelligenceScreen } from "./FieldIntelligence";
 import { CrewHome } from "./CrewHome";
 import { QueryLoadError, ScreenErrorBoundary, TabErrorBoundary, useSlowPending } from "./ErrorBoundary";
 import { captureShellVersion, dismissUpdate, PLAY_STORE_URL, readUpdateDismissal, shouldShowUpdatePrompt } from "./appUpdate";
+import { chatIsPinned, chatShouldAnchor, findChatScrollContainer, scrollChatToBottom } from "./chatScroll";
 import { signalBootReady } from "./SplashScreen";
 import { LegalDocumentPage, type LegalDocumentKind } from "./LegalPages";
 // Phase 4: Google Play Billing (Digital Goods API) for the TWA.
@@ -6300,6 +6301,81 @@ const MARKETPLACE_REPORT_REASONS: { value: "spam" | "explicit" | "illegal" | "sc
 ];
 
 // ---------------------------------------------------------------------------
+// Chat scroll anchoring for message-thread views (the pattern lives in
+// ./chatScroll): a thread opens on its newest message, stays pinned to the
+// bottom while the reader is there, and never yanks a reader who scrolled
+// up back down. Anchoring goes through whichever element actually scrolls
+// — the bounded list itself (portal thread) or the app shell (marketplace
+// and job threads, whose list element is unbounded, which is why the old
+// per-view `scrollTop = scrollHeight` writes on the list were no-ops and
+// conversations opened on their first messages).
+// ---------------------------------------------------------------------------
+function useChatScrollAnchor<T extends HTMLElement>(threadKey: string, latestKey: string | number | null) {
+  const listRef = useRef<T | null>(null);
+  const pinnedRef = useRef(true);
+  const seenKeyRef = useRef<string | number | null>(null);
+  const seenThreadRef = useRef(threadKey);
+
+  // Switching threads restarts the anchor cycle: the new thread's first
+  // messages render counts as a first open.
+  if (seenThreadRef.current !== threadKey) {
+    seenThreadRef.current = threadKey;
+    seenKeyRef.current = null;
+    pinnedRef.current = true;
+  }
+
+  // Follow the reader's position on the real scroll container.
+  useEffect(() => {
+    const el = listRef.current;
+    if (!el) return;
+    const container = findChatScrollContainer(el);
+    // Only real scrolls update the pin: recomputing from position when a
+    // new message renders would read the stale offset (content just grew
+    // below it) and falsely unpin a reader sitting at the bottom.
+    const onScroll = () => { pinnedRef.current = chatIsPinned(container); };
+    container.addEventListener("scroll", onScroll, { passive: true });
+    return () => container.removeEventListener("scroll", onScroll);
+  }, [threadKey, latestKey]);
+
+  // Keep a pinned view glued to the bottom while content grows after the
+  // first anchor (message photos loading in).
+  useEffect(() => {
+    const el = listRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      if (pinnedRef.current && listRef.current) scrollChatToBottom(listRef.current);
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [threadKey, latestKey]);
+
+  // Anchor when a new latest message appears: always on the first one,
+  // afterwards only while pinned.
+  useEffect(() => {
+    if (latestKey === null || seenKeyRef.current === latestKey) return;
+    const isFirst = seenKeyRef.current === null;
+    seenKeyRef.current = latestKey;
+    if (!chatShouldAnchor({ isFirst, pinned: pinnedRef.current })) return;
+    const el = listRef.current;
+    if (!el) return;
+    scrollChatToBottom(el);
+    const raf = window.requestAnimationFrame(() => {
+      if (listRef.current) scrollChatToBottom(listRef.current);
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [latestKey]);
+
+  // Sending your own message always lands you on it.
+  const pinToBottom = useCallback(() => {
+    pinnedRef.current = true;
+    const el = listRef.current;
+    if (el) scrollChatToBottom(el);
+  }, []);
+
+  return { listRef, pinToBottom };
+}
+
+// ---------------------------------------------------------------------------
 // Marketplace private conversation — one thread per (listing, inquirer).
 // There are deliberately no read receipts: no "Seen" badge is ever rendered.
 // ---------------------------------------------------------------------------
@@ -6309,15 +6385,14 @@ function MarketplaceThreadScreen({ lang, conversationId, onBack }: { lang: Lang;
   const [messageImage, setMessageImage] = useState<File | null>(null);
   const [viewerImage, setViewerImage] = useState<{ url: string; alt: string } | null>(null);
   const [error, setError] = useState("");
-  const threadRef = useRef<HTMLDivElement | null>(null);
   const thread = useQuery({ queryKey: ["marketplace-thread", conversationId], queryFn: () => api.marketplaceConversation({ conversationId }), refetchInterval: 5000 });
   const markRead = useMutation({ mutationFn: () => api.markMarketplaceConversationRead({ conversationId }), onSuccess: async () => { await Promise.all([qc.invalidateQueries({ queryKey: ["marketplace-inbox"] }), qc.invalidateQueries({ queryKey: ["marketplace-notifications"] })]); }, onError: () => {} });
   const latestId = thread.data?.messages.length ? thread.data.messages[thread.data.messages.length - 1]?.id ?? null : null;
+  const { listRef: threadRef, pinToBottom } = useChatScrollAnchor<HTMLDivElement>(`marketplace-${conversationId}`, latestId);
   useEffect(() => { if (latestId !== null) markRead.mutate(); }, [conversationId, latestId]);
-  useEffect(() => { const el = threadRef.current; if (el) el.scrollTop = el.scrollHeight; }, [latestId]);
   const send = useMutation({
     mutationFn: async () => { const compressedMessageImage = messageImage ? await compressImageFile(messageImage, "photo") : null; return api.sendMarketplaceMessage({ conversationId, body: message, image: compressedMessageImage ? { filename: compressedMessageImage.name, contentType: compressedMessageImage.type as "image/jpeg", dataBase64: (await fileToBase64(compressedMessageImage)).dataBase64 } : null }); },
-    onSuccess: async () => { setMessage(""); setMessageImage(null); setError(""); await Promise.all([qc.invalidateQueries({ queryKey: ["marketplace-thread", conversationId] }), qc.invalidateQueries({ queryKey: ["marketplace-inbox"] })]); },
+    onSuccess: async () => { pinToBottom(); setMessage(""); setMessageImage(null); setError(""); await Promise.all([qc.invalidateQueries({ queryKey: ["marketplace-thread", conversationId] }), qc.invalidateQueries({ queryKey: ["marketplace-inbox"] })]); },
     onError: (caught) => setError(actionErrorMessage(caught)),
   });
   const t = lang === "es"
@@ -9457,14 +9532,10 @@ function JobMessagesThread({ lang, jobId, clientName }: { lang: Lang; jobId: num
   const recorder = useRef<MediaRecorder | null>(null);
   const chunks = useRef<Blob[]>([]);
   const startedAt = useRef(0);
-  const scrollRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const messages = q.data?.messages ?? [];
-
-  useEffect(() => {
-    const el = scrollRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [messages.length]);
+  const latestMessageId = messages.length ? messages[messages.length - 1]?.id ?? null : null;
+  const { listRef: scrollRef, pinToBottom } = useChatScrollAnchor<HTMLDivElement>(`job-${jobId}`, latestMessageId);
 
   const stopRecording = () => {
     const rec = recorder.current;
@@ -9543,6 +9614,7 @@ function JobMessagesThread({ lang, jobId, clientName }: { lang: Lang; jobId: num
       });
     },
     onSuccess: () => {
+      pinToBottom();
       setBody("");
       setImage(null);
       setVoice(null);
@@ -11908,6 +11980,8 @@ function PortalMessages({ lang, token }: { lang: Lang; token: string }) {
   const [error, setError] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
   const messages = q.data?.messages ?? [];
+  const latestMessageId = messages.length ? messages[messages.length - 1]?.id ?? null : null;
+  const { listRef: threadScrollRef, pinToBottom } = useChatScrollAnchor<HTMLDivElement>(`portal-${token}`, latestMessageId);
 
   const send = useMutation({
     mutationFn: async () => {
@@ -11930,6 +12004,7 @@ function PortalMessages({ lang, token }: { lang: Lang; token: string }) {
       });
     },
     onSuccess: () => {
+      pinToBottom();
       setBody("");
       setImage(null);
       setError("");
@@ -11943,7 +12018,7 @@ function PortalMessages({ lang, token }: { lang: Lang; token: string }) {
   return (
     <section className="portal-section" aria-label={lang === "es" ? "Mensajes" : "Messages"}>
       <h2>{lang === "es" ? "Mensajes" : "Messages"}</h2>
-      <div className="thread-scroll portal-thread">
+      <div className="thread-scroll portal-thread" ref={threadScrollRef}>
         {q.isLoading ? (
           <div className="loading-block" />
         ) : messages.length === 0 ? (

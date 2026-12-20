@@ -893,6 +893,32 @@ function ConversationPanel({ conversationId, onClose }: { conversationId: number
     onError: () => { /* read state is best-effort */ },
   });
   const latestId = threadQuery.data?.messages.length ? threadQuery.data.messages[threadQuery.data.messages.length - 1]?.id : null;
+  // Chat scroll anchoring (same pattern as the phone thread views, see
+  // client/src/chatScroll.ts): the panel opens on the newest message and
+  // stays pinned to the bottom while the reader is there; a reader who
+  // scrolled up is never yanked down by new arrivals. The list is its own
+  // bounded scroller here, so anchoring writes to it directly.
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const pinnedRef = useRef(true);
+  const seenLatestRef = useRef<number | null>(null);
+  const seenConvoRef = useRef(conversationId);
+  if (seenConvoRef.current !== conversationId) {
+    seenConvoRef.current = conversationId;
+    seenLatestRef.current = null;
+    pinnedRef.current = true;
+  }
+  useEffect(() => {
+    if (latestId == null || seenLatestRef.current === latestId) return;
+    const isFirst = seenLatestRef.current === null;
+    seenLatestRef.current = latestId;
+    if (!isFirst && !pinnedRef.current) return;
+    const el = listRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [latestId]);
+  const reanchorIfPinned = () => {
+    const el = listRef.current;
+    if (el && pinnedRef.current) el.scrollTop = el.scrollHeight;
+  };
   const markedFor = useRef<number | null>(null);
   if (threadQuery.data && latestId != null && markedFor.current !== latestId) {
     markedFor.current = latestId;
@@ -903,6 +929,7 @@ function ConversationPanel({ conversationId, onClose }: { conversationId: number
     mutationFn: () => api.sendMarketplaceMessage({ conversationId, body: draft.trim(), image: null }),
     onSuccess: () => {
       setDraft("");
+      pinnedRef.current = true;
       void queryClient.invalidateQueries({ queryKey: ["marketplace-thread", conversationId] });
       void queryClient.invalidateQueries({ queryKey: ["marketplace-inbox"] });
     },
@@ -923,11 +950,18 @@ function ConversationPanel({ conversationId, onClose }: { conversationId: number
       {threadQuery.isError ? <p className="inline-error">Couldn't load this conversation.</p> : null}
       {convo && convo.messages.length === 0 ? <p className="muted">No messages yet — start the conversation below.</p> : null}
       {convo ? (
-        <div className="thread-list">
+        <div
+          className="thread-list"
+          ref={listRef}
+          onScroll={(e) => {
+            const el = e.currentTarget;
+            pinnedRef.current = el.scrollHeight - el.clientHeight - el.scrollTop <= 120;
+          }}
+        >
           {convo.messages.map((m) => (
             <article key={m.id} className={`thread-msg${m.outgoing ? " outgoing" : ""}`}>
               {!m.outgoing ? <span className="feed-meta">{m.senderName}</span> : null}
-              {m.imageUrl ? <img className="thread-img" src={m.imageUrl} alt={m.imageFilename || "Attached photo"} loading="lazy" /> : null}
+              {m.imageUrl ? <img className="thread-img" src={m.imageUrl} alt={m.imageFilename || "Attached photo"} loading="lazy" onLoad={reanchorIfPinned} /> : null}
               {m.body ? <p>{m.body}</p> : null}
               <time className="feed-meta">{formatDateTime(m.createdAt)}</time>
             </article>
