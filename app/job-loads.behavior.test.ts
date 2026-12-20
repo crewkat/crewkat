@@ -93,7 +93,7 @@ await db.insert(schema.settings).values({ id: 2, companyId: 2, companyName: "Oth
 const jobId = (await db.insert(schema.jobs).values({ companyId: 1, clientName: "Load Larry", jobAddress: "44 Haul Rd", jobType: "Kitchen remodel", jobDate: "2026-10-20", createdAt: now, updatedAt: now }).returning({ id: schema.jobs.id }))[0]!.id;
 const job2Id = (await db.insert(schema.jobs).values({ companyId: 2, clientName: "Other Ollie", jobAddress: "99 Elsewhere Ave", jobType: "Bathroom remodel", jobDate: "2026-10-20", createdAt: now, updatedAt: now }).returning({ id: schema.jobs.id }))[0]!.id;
 
-const photoB64 = Buffer.from("fake-jpeg-bytes").toString("base64");
+const photoB64 = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, ...Buffer.from("fake-jpeg-bytes")]).toString("base64");
 async function expensesForJob(id: number) {
   return db.select().from(schema.businessExpenses).where(eq(schema.businessExpenses.jobId, id));
 }
@@ -178,7 +178,7 @@ const exps3 = await expensesForJob(jobId);
 check("new expense carries the load's fields", exps3.length === 1 && exps3[0]!.amount === "95.25" && exps3[0]!.vendor === "Dirt Works" && exps3[0]!.category === "hauling", JSON.stringify(exps3[0]));
 
 // --- 9. Photo replace + remove ----------------------------------------------------
-const photoB64b = Buffer.from("second-photo").toString("base64");
+const photoB64b = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, ...Buffer.from("second-photo")]).toString("base64");
 const upd4 = await A.updateJobLoad.handler(ctx, {
   id: proof.load.id, date: "2026-10-28", kind: "dirt", quantity: "12", unit: "yards",
   cost: "95.25", vendor: "Dirt Works", notes: "Fill dirt from site", attested: true, removePhoto: false,

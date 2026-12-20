@@ -96,7 +96,7 @@ const job2 = await A.createJob.handler(ctx, { ...jobArgs, clientName: "Other Cli
 const pdfBytes = Buffer.from("%PDF-1.4 fake scope sheet bytes for the test", "utf8");
 const up1 = await A.uploadJobFile.handler(ctx, { jobId: job1.id, title: "", filename: "garage-scope.pdf", contentType: "application/pdf", dataBase64: pdfBytes.toString("base64") });
 check("uploadJobFile returns an id", typeof up1.id === "number" && up1.id > 0);
-const up2 = await A.uploadJobFile.handler(ctx, { jobId: job1.id, title: "Permit set", filename: "permits.png", contentType: "image/png", dataBase64: Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4, 5, 6]).toString("base64") });
+const up2 = await A.uploadJobFile.handler(ctx, { jobId: job1.id, title: "Permit set", filename: "permits.png", contentType: "image/png", dataBase64: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 5, 6]).toString("base64") });
 check("second upload returns a distinct id", typeof up2.id === "number" && up2.id !== up1.id);
 
 const job1Data = await A.getJob.handler(ctx, { id: job1.id });

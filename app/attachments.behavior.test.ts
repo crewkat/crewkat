@@ -87,7 +87,9 @@ const otherQuoteId = (await db.insert(schema.quotes).values({
 }).returning({ id: schema.quotes.id }))[0]!.id;
 
 // --- 2. upload/list/delete round-trip ----------------------------------------
-const pngBase64 = Buffer.from("fake-png-bytes-1234567890").toString("base64");
+// Real magic bytes: upload validation sniffs contents against the claimed type (F-03).
+const pngBase64 = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01]).toString("base64");
+const pdfBase64 = Buffer.from("%PDF-1.4 fake-pdf-bytes-1234567890").toString("base64");
 const uploaded = await (BaseActions.uploadDocumentAttachment as any).handler(ctx, {
   docType: "quote", docId: quoteId, kind: "image",
   fileName: "site.jpg", contentType: "image/jpeg", dataBase64: pngBase64,
@@ -119,7 +121,7 @@ let crossRejected = false;
 try {
   await (BaseActions.uploadDocumentAttachment as any).handler(ctx, {
     docType: "quote", docId: otherQuoteId, kind: "pdf",
-    fileName: "x.pdf", contentType: "application/pdf", dataBase64: pngBase64,
+    fileName: "x.pdf", contentType: "application/pdf", dataBase64: pdfBase64,
   });
 } catch { crossRejected = true; }
 check("upload to another company's quote is rejected", crossRejected);
@@ -135,7 +137,7 @@ let badKind = false;
 try {
   await (BaseActions.uploadDocumentAttachment as any).handler(ctx, {
     docType: "quote", docId: quoteId, kind: "image",
-    fileName: "x.pdf", contentType: "application/pdf", dataBase64: pngBase64,
+    fileName: "x.pdf", contentType: "application/pdf", dataBase64: pdfBase64,
   });
 } catch { badKind = true; }
 check("image kind with pdf content-type is rejected", badKind);
@@ -143,7 +145,7 @@ check("image kind with pdf content-type is rejected", badKind);
 // --- 5. quote delete cascades attachments -------------------------------------
 const up2 = await (BaseActions.uploadDocumentAttachment as any).handler(ctx, {
   docType: "quote", docId: quoteId, kind: "pdf",
-  fileName: "plan.pdf", contentType: "application/pdf", dataBase64: pngBase64,
+  fileName: "plan.pdf", contentType: "application/pdf", dataBase64: pdfBase64,
 });
 await (BaseActions.deleteQuote as any).handler(ctx, { id: quoteId });
 const remaining = await db.select().from(schema.documentAttachments).where(and(eq(schema.documentAttachments.docType, "quote"), eq(schema.documentAttachments.docId, quoteId)));

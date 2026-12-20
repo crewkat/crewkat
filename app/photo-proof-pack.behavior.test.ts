@@ -99,7 +99,7 @@ const jobArgs = { clientPhone: "", clientEmail: "", notes: "", jobDate: "2026-10
 const job1 = await A.createJob.handler(ctx, { ...jobArgs, clientName: "Pair Client", jobAddress: "1 Proof Way", jobType: "Bathroom remodel" });
 const job2 = await A.createJob.handler(ctx, { ...jobArgs, clientName: "Other Client", jobAddress: "9 Elsewhere St", jobType: "Kitchen remodel" });
 
-const tinyPng = Buffer.from([0x89, 0x50, 0x4e, 0x47]).toString("base64");
+const tinyPng = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]).toString("base64"); // JPEG magic bytes (uploads are sniffed, F-03)
 const addPhoto = (jobId: number, stage: string, caption: string, extra: Record<string, unknown> = {}) =>
   A.addPhoto.handler(ctx, { jobId, stage, caption, filename: `${stage}-${caption || "x"}.jpg`, contentType: "image/jpeg", capturedAt: new Date().toISOString(), dataBase64: tinyPng, annotatedFromId: null, ...extra });
 

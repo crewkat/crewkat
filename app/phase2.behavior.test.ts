@@ -141,12 +141,12 @@ check("completeJob logs a system message", msgs.messages.some((m: any) => m.send
 const sent = await A.sendJobMessage.handler(ctx1, { jobId: job1.id, body: "Hello Maria, we start Monday!" });
 check("sendJobMessage returns an id", typeof sent.id === "number");
 const withPhoto = await A.sendJobMessage.handler(ctx1, {
-  jobId: job1.id, body: "Progress photo", imageDataBase64: Buffer.from("fake-image").toString("base64"),
+  jobId: job1.id, body: "Progress photo", imageDataBase64: Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, ...Buffer.from("fake-image")]).toString("base64"),
   imageFilename: "progress.jpg", imageContentType: "image/jpeg",
 });
 check("sendJobMessage with photo returns an id", typeof withPhoto.id === "number");
 const withVoice = await A.sendJobMessage.handler(ctx1, {
-  jobId: job1.id, body: "", voiceDataBase64: Buffer.from("fake-voice").toString("base64"),
+  jobId: job1.id, body: "", voiceDataBase64: Buffer.from([0x1a, 0x45, 0xdf, 0xa3, ...Buffer.from("fake-voice")]).toString("base64"),
   voiceFilename: "note.webm", voiceDurationSeconds: 12,
 });
 check("sendJobMessage with voice-only returns an id", typeof withVoice.id === "number");

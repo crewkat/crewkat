@@ -19,7 +19,9 @@
 //  9. Concurrent signups get distinct companies.
 //
 // Run from app/:  bun security-audit-2026-12-19.behavior.test.ts
-import { mkdtemp, readFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, writeFile } from "node:fs/promises";
+import { spawn } from "node:child_process";
+import { createHmac } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createClient } from "@libsql/client";
@@ -29,7 +31,7 @@ import { eq } from "drizzle-orm";
 import { BaseActions, googleAuth } from "./server/src/actions.ts";
 import * as schema from "./server/src/schema.ts";
 import { PDFDocument } from "pdf-lib";
-import { unzlibSync } from "fflate";
+import { gunzipSync, gzipSync, unzlibSync } from "fflate";
 
 let failures = 0;
 function check(name: string, cond: boolean, detail = "") {
@@ -49,8 +51,9 @@ await migrate(db, { migrationsFolder: "./drizzle" });
 const actions = BaseActions as any;
 const now = new Date();
 const blobStore = new Map<string, Buffer>();
+const blobTypes = new Map<string, string>();
 const blobs = {
-  put: async (key: string, data: Buffer) => { blobStore.set(key, Buffer.from(data)); },
+  put: async (key: string, data: Buffer, options?: { contentType?: string }) => { blobStore.set(key, Buffer.from(data)); blobTypes.set(key, options?.contentType ?? ""); },
   getUrl: async (key: string) => `blob://test/${key}`,
   get: async (key: string) => blobStore.get(key) ?? null,
   delete: async (key: string) => { blobStore.delete(key); },
@@ -138,7 +141,7 @@ const settings1 = await db.select().from(schema.settings).where(eq(schema.settin
 check("updateSettings first save lands in caller's company", settings3.length === 1 && settings3[0]!.companyName === "Company Three");
 check("updateSettings does not plant a row in company 1", settings1.length === 1 && settings1[0]!.companyName === "Company One");
 await actions.uploadLogo.handler(ctxFor(owner4), {
-  filename: "logo.png", contentType: "image/png", dataBase64: Buffer.from("png").toString("base64"),
+  filename: "logo.png", contentType: "image/png", dataBase64: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).toString("base64"),
 });
 const settings4 = await db.select().from(schema.settings).where(eq(schema.settings.companyId, 4));
 check("uploadLogo first save lands in caller's company", settings4.length === 1 && !!settings4[0]!.logoBlobKey);
@@ -346,6 +349,95 @@ check("F-01: stored SHA-256 is of the server-composited bytes", docF01.clientSig
 const payloadAfter = await actions.resolveDocumentLink.handler(publicCtx(), { token: linkF01.token, userAgent: "test" });
 check("F-34: client-role fill value present in payload after signing", payloadAfter.fillValues?.["f-client"] === "Client Answer", JSON.stringify(payloadAfter.fillValues));
 check("F-34: contractor-role fill value still absent after signing", !("f-secret" in (payloadAfter.fillValues ?? {})), JSON.stringify(payloadAfter.fillValues));
+
+// --- 10. F-03/F-05/F-26: upload sniffing, signed blob serving, restore caps ---
+const pngMagic = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00]);
+const webmMagic = Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 0x93, 0x42, 0x82, 0x88]);
+const mp4Magic = Buffer.from([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d]);
+const htmlBytes = Buffer.from("<html><body>phish</body></html>");
+
+await throwsAsync("F-03: voice note claiming text/html is rejected",
+  () => actions.addVoiceNote.handler(ctxFor(owner1), { jobId: jobF01.id, title: "x", filename: "x.html", contentType: "text/html", durationSeconds: 3, dataBase64: htmlBytes.toString("base64") }));
+await throwsAsync("F-03: voice note whose bytes mismatch the claimed audio type is rejected",
+  () => actions.addVoiceNote.handler(ctxFor(owner1), { jobId: jobF01.id, title: "x", filename: "x.webm", contentType: "audio/webm", durationSeconds: 3, dataBase64: pngMagic.toString("base64") }));
+const voiceOk = await actions.addVoiceNote.handler(ctxFor(owner1), { jobId: jobF01.id, title: "ok", filename: "note.webm", contentType: "audio/webm;codecs=opus", durationSeconds: 3, dataBase64: webmMagic.toString("base64") });
+const voiceRow = (await db.select().from(schema.voiceNotes).where(eq(schema.voiceNotes.id, voiceOk.id)).limit(1))[0]!;
+check("F-03: real WebM voice note accepted, canonical type stored", voiceRow.contentType === "audio/webm", voiceRow.contentType);
+
+await throwsAsync("F-03: photo upload with HTML bytes claiming image/png is rejected",
+  () => actions.addPhoto.handler(ctxFor(owner1), { jobId: jobF01.id, stage: "before", caption: "", filename: "x.png", contentType: "image/png", capturedAt: now.toISOString(), dataBase64: htmlBytes.toString("base64"), annotatedFromId: null }));
+const photoOk = await actions.addPhoto.handler(ctxFor(owner1), { jobId: jobF01.id, stage: "before", caption: "", filename: "x.png", contentType: "image/png", capturedAt: now.toISOString(), dataBase64: pngMagic.toString("base64"), annotatedFromId: null });
+check("F-03: real PNG photo accepted", photoOk.id > 0);
+
+await throwsAsync("F-03: slideshow claiming text/html is rejected",
+  () => actions.saveSlideshowVideo.handler(ctxFor(owner1), { jobId: jobF01.id, caption: "", branded: false, filename: "x.html", contentType: "text/html", dataBase64: htmlBytes.toString("base64"), photoIds: [photoOk.id] }));
+const videoOk = await actions.saveSlideshowVideo.handler(ctxFor(owner1), { jobId: jobF01.id, caption: "", branded: false, filename: "x.mp4", contentType: "video/mp4", dataBase64: mp4Magic.toString("base64"), photoIds: [photoOk.id] });
+check("F-03: real MP4 slideshow accepted", videoOk.id > 0);
+
+// F-26: restore coerces blob content types, caps blob count, and a
+// decompression bomb is rejected during capped streaming inflate —
+// before any table is touched.
+const platformAdmin = await mkUser("Platform Admin", "admin@test.com", 1, { isPlatformAdmin: true });
+const exported = await actions.exportBackup.handler(ctxFor(owner1), {});
+const payload = JSON.parse(new TextDecoder().decode(gunzipSync(Buffer.from(exported.dataBase64, "base64"))));
+payload.blobs["evil/page"] = { contentType: "text/html", dataBase64: htmlBytes.toString("base64") };
+const repacked = Buffer.from(gzipSync(new TextEncoder().encode(JSON.stringify(payload)))).toString("base64");
+await actions.restoreBackup.handler(ctxFor(platformAdmin), { dataBase64: repacked });
+check("F-26: restored text/html blob is coerced to application/octet-stream", blobTypes.get("evil/page") === "application/octet-stream", blobTypes.get("evil/page") ?? "missing");
+
+const payload2 = JSON.parse(new TextDecoder().decode(gunzipSync(Buffer.from(exported.dataBase64, "base64"))));
+for (let i = 0; i < 10_001; i++) payload2.blobs[`bulk/${i}`] = { contentType: "image/png", dataBase64: pngMagic.toString("base64") };
+const repacked2 = Buffer.from(gzipSync(new TextEncoder().encode(JSON.stringify(payload2)))).toString("base64");
+await throwsAsync("F-26: restore with too many blob entries is rejected",
+  () => actions.restoreBackup.handler(ctxFor(platformAdmin), { dataBase64: repacked2 }), /too many attachments/);
+
+const markerClient = (await db.insert(schema.clients).values({ name: "Bomb Marker", createdAt: now, updatedAt: now }).returning({ id: schema.clients.id }))[0]!;
+const bomb = Buffer.from(gzipSync(new Uint8Array(310_000_000))).toString("base64");
+await throwsAsync("F-26: decompression bomb is rejected",
+  () => actions.restoreBackup.handler(ctxFor(platformAdmin), { dataBase64: bomb }), /not a valid Crewkat backup/);
+const markerAlive = (await db.select({ id: schema.clients.id }).from(schema.clients).where(eq(schema.clients.id, markerClient.id)).limit(1))[0];
+check("F-26: bomb restore never proceeded (existing data intact)", !!markerAlive);
+
+// F-05/F-03 serving: boot the real server.mjs against a scratch data dir
+// and exercise /blobs over HTTP.
+const serveDir = await mkdtemp(join(tmpdir(), "crewkat-blobs-"));
+await mkdir(join(serveDir, "blobs", "voice", "1"), { recursive: true });
+await mkdir(join(serveDir, "blobs", "marketplace", "7"), { recursive: true });
+await writeFile(join(serveDir, "blobs", "voice", "1", "htmlblob"), htmlBytes);
+await writeFile(join(serveDir, "blobs", "voice", "1", "htmlblob.meta.json"), JSON.stringify({ contentType: "text/html", size: htmlBytes.length }));
+await writeFile(join(serveDir, "blobs", "marketplace", "7", "pic.jpg"), Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]));
+await writeFile(join(serveDir, "blobs", "marketplace", "7", "pic.jpg.meta.json"), JSON.stringify({ contentType: "image/jpeg", size: 7 }));
+const servePort = 18741 + Math.floor(Math.random() * 200);
+const serverProc = spawn("bun", [join(import.meta.dir, "..", "server.mjs")], {
+  env: { ...process.env, DATA_DIR: serveDir, PORT: String(servePort) },
+  stdio: "ignore",
+});
+try {
+  const base = `http://127.0.0.1:${servePort}`;
+  let up = false;
+  for (let i = 0; i < 90 && !up; i++) {
+    try { up = (await fetch(`${base}/healthz`)).ok; } catch { await new Promise((r) => setTimeout(r, 1000)); }
+  }
+  check("F-05: blob test server booted", up);
+  const unsigned = await fetch(`${base}/blobs/voice/1/htmlblob`);
+  check("F-05: unsigned non-marketplace blob URL is refused", unsigned.status === 403, String(unsigned.status));
+  const signingKey = (await readFile(join(serveDir, ".blob-signing-key"), "utf8")).trim();
+  const sign = (key: string, exp: number) => createHmac("sha256", signingKey).update(`${key}\n${exp}`).digest("base64url");
+  const goodExp = Math.floor(Date.now() / 1000) + 3600;
+  const signedRes = await fetch(`${base}/blobs/voice/1/htmlblob?exp=${goodExp}&sig=${sign("voice/1/htmlblob", goodExp)}`);
+  check("F-03: signed HTML-typed blob is not served as text/html", signedRes.status === 200 && signedRes.headers.get("content-type") === "application/octet-stream", `${signedRes.status} ${signedRes.headers.get("content-type")}`);
+  check("F-03: blob response carries the CSP sandbox header", (signedRes.headers.get("content-security-policy") ?? "").includes("sandbox"), signedRes.headers.get("content-security-policy") ?? "none");
+  check("F-05: non-marketplace blob is not publicly cached", (signedRes.headers.get("cache-control") ?? "").startsWith("private"), signedRes.headers.get("cache-control") ?? "none");
+  const expiredExp = Math.floor(Date.now() / 1000) - 60;
+  const expired = await fetch(`${base}/blobs/voice/1/htmlblob?exp=${expiredExp}&sig=${sign("voice/1/htmlblob", expiredExp)}`);
+  check("F-05: expired signed blob URL is refused", expired.status === 403, String(expired.status));
+  const tampered = await fetch(`${base}/blobs/voice/1/htmlblob?exp=${goodExp}&sig=${sign("voice/1/other", goodExp)}`);
+  check("F-05: signature for a different key is refused", tampered.status === 403, String(tampered.status));
+  const market = await fetch(`${base}/blobs/marketplace/7/pic.jpg`);
+  check("F-05: marketplace photo stays public and unsigned", market.status === 200 && market.headers.get("content-type") === "image/jpeg" && (market.headers.get("cache-control") ?? "").startsWith("public"), `${market.status} ${market.headers.get("content-type")}`);
+} finally {
+  serverProc.kill();
+}
 
 // Structural: server.mjs OG/company lookups and XFF handling.
 const serverMjs = await readFile(join(import.meta.dir, "..", "server.mjs"), "utf8");
