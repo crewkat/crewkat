@@ -28,7 +28,7 @@ import { createClient } from "@libsql/client";
 import { drizzle } from "drizzle-orm/libsql";
 import { migrate } from "drizzle-orm/libsql/migrator";
 import { eq } from "drizzle-orm";
-import { BaseActions, googleAuth } from "./server/src/actions.ts";
+import { BaseActions, googleAuth, s3EndpointProblem } from "./server/src/actions.ts";
 import { totpCode } from "./server/src/platform-admin-phase2-settings.ts";
 import * as schema from "./server/src/schema.ts";
 import { PDFDocument } from "pdf-lib";
@@ -59,6 +59,8 @@ const blobs = {
   get: async (key: string) => blobStore.get(key) ?? null,
   delete: async (key: string) => { blobStore.delete(key); },
   head: async (key: string) => ({ contentType: "image/png", size: blobStore.get(key)?.length ?? 0 }),
+  // F-07: the per-company quota measures usage through list + head.
+  list: async (prefix = "") => [...blobStore.keys()].filter((key) => !prefix || key.startsWith(prefix)),
 };
 function ctxFor(user: { id: number; companyId: number; tier?: string }, privileged?: (contract: any, args: any) => Promise<any>, extra: Record<string, unknown> = {}) {
   return {
@@ -835,6 +837,92 @@ const kdfRow = (await db.select().from(schema.authUsers).where(eq(schema.authUse
 check("F-38: new password hashes are written at 600,000 iterations", signup600.ok === true && kdfRow.passwordIterations === 600_000, String(kdfRow.passwordIterations));
 const journalWs5 = JSON.parse(await readFile(join(import.meta.dir, "drizzle/meta/_journal.json"), "utf8"));
 check("F-39: newest migration is 0106_totp_replay_and_recovery", journalWs5.entries[journalWs5.entries.length - 1].tag === "0106_totp_replay_and_recovery", journalWs5.entries[journalWs5.entries.length - 1].tag);
+
+// --- WS6 (infrastructure): F-06 / F-07 / F-08 / F-29 / F-33 / F-36 ----------
+
+// F-29: S3 backup endpoint validation — the full platform backup must
+// never be PUT to a cleartext or IP-literal/link-local endpoint.
+check("F-29: http:// endpoint rejected (cleartext backup)", s3EndpointProblem("http://acct123.r2.cloudflarestorage.com") !== null);
+check("F-29: link-local IP endpoint rejected", s3EndpointProblem("https://169.254.169.254") !== null);
+check("F-29: DNS IP-literal endpoint rejected", s3EndpointProblem("https://203.0.113.10") !== null);
+check("F-29: IPv6 link-local endpoint rejected", s3EndpointProblem("https://[fe80::1]") !== null);
+check("F-29: scheme-less endpoint rejected (the Dec 19 'Invalid URL' shape)", s3EndpointProblem("acct123.r2.cloudflarestorage.com") !== null);
+check("F-29: localhost endpoint rejected", s3EndpointProblem("https://localhost:9000") !== null);
+check("F-29: valid https R2 endpoint accepted", s3EndpointProblem("https://acct123.r2.cloudflarestorage.com") === null);
+check("F-29: empty endpoint is unconfigured, not invalid", s3EndpointProblem("") === null);
+
+// F-08: new short codes are 14 chars (>= 69 bits); pre-F-08 10-char
+// codes keep resolving; resolution is rate-limited per IP + token.
+const jobWs6 = (await db.insert(schema.jobs).values({ companyId: 1, clientName: "WS6 Client", jobAddress: "9 Audit Way", jobType: "Remodel", jobDate: "2026-12-20", createdAt: now, updatedAt: now }).returning({ id: schema.jobs.id }))[0]!;
+const savedWs6 = await actions.saveDocument.handler(ctxFor(owner1), {
+  jobId: jobWs6.id, kind: "contract", title: "WS6 contract", bodyText: "",
+  originalFilename: "ws6.pdf", originalDataBase64: (await mkPdf("WS6 contract")).toString("base64"),
+  description: "", amount: "100", signerName: "Owner One", signatureDataBase64: pngB64, signedAt: now.toISOString(),
+});
+const linkWs6 = await actions.createDocumentLink.handler(ctxFor(owner1), { kind: "contract", id: savedWs6.id });
+check("F-08: new document short codes are 14 chars (>= 69 bits)", linkWs6.shortCode.length === 14, `got ${linkWs6.shortCode.length} (${linkWs6.shortCode})`);
+check("F-08: short code uses the unambiguous alphabet", [...linkWs6.shortCode].every((c) => "abcdefghjkmnpqrstuvwxyz23456789".includes(c)), linkWs6.shortCode);
+const resolvedWs6 = await actions.resolveDocumentLink.handler(publicCtx(undefined, { clientIp: "198.51.100.10" }), { token: linkWs6.shortCode, userAgent: "test" });
+check("F-08: new 14-char code resolves", resolvedWs6?.document?.id === savedWs6.id || resolvedWs6?.id === savedWs6.id || !!resolvedWs6, JSON.stringify(resolvedWs6).slice(0, 120));
+// A legacy 10-char code issued before the change still resolves.
+await db.insert(schema.documentLinks).values({
+  companyId: 1, documentKind: "contract", documentId: savedWs6.id,
+  tokenHash: "ws6-legacy-hash", tokenHint: "legacy", shortCode: "legacy10cd",
+  expiresAt: new Date(Date.now() + 86400000), createdAt: now,
+});
+const resolvedLegacy = await actions.resolveDocumentLink.handler(publicCtx(undefined, { clientIp: "198.51.100.11" }), { token: "legacy10cd", userAgent: "test" });
+check("F-08: pre-existing 10-char codes still resolve (no link breakage)", !!resolvedLegacy);
+// Enumeration: 60 resolutions/min/IP is the cap — the 61st from the
+// same IP is refused, even for a valid code, while another IP is fine.
+const enumCtx = () => publicCtx(undefined, { clientIp: "198.51.100.99" });
+for (let i = 0; i < 60; i++) {
+  await actions.resolveDocumentLink.handler(enumCtx(), { token: linkWs6.shortCode, userAgent: "test" }).catch(() => {});
+}
+await throwsAsync("F-08: document-link resolution is rate-limited per IP (61st/min refused)", () =>
+  actions.resolveDocumentLink.handler(enumCtx(), { token: linkWs6.shortCode, userAgent: "test" }), /Too many requests/);
+const otherIp = await actions.resolveDocumentLink.handler(publicCtx(undefined, { clientIp: "198.51.100.12" }), { token: linkWs6.shortCode, userAgent: "test" });
+check("F-08: a different IP is unaffected by the enumeration limiter", !!otherIp);
+
+// F-07: portal message rate limit (10/min/token) + per-company blob
+// quota on the portal write path.
+const jobWs6Portal = (await db.insert(schema.jobs).values({ companyId: 2, clientName: "WS6 Portal", jobAddress: "2 Main St", jobType: "Bath", jobDate: "2026-12-20", createdAt: now, updatedAt: now }).returning())[0]!;
+await db.insert(schema.portalTokens).values({
+  companyId: 2, jobId: jobWs6Portal.id, tokenHash: "hash-ws6-portal", tokenHint: "hint", shortCode: "WS6PORTAL1",
+  expiresAt: new Date(Date.now() + 86400000), createdAt: now,
+});
+const portalMsgCtx = () => publicCtx(undefined, { clientIp: "198.51.100.50" });
+for (let i = 0; i < 10; i++) {
+  await actions.portalSendJobMessage.handler(portalMsgCtx(), { token: "WS6PORTAL1", body: `msg ${i}` });
+}
+await throwsAsync("F-07: portal messages are rate-limited at 10/min/token", () =>
+  actions.portalSendJobMessage.handler(portalMsgCtx(), { token: "WS6PORTAL1", body: "one too many" }), /Too many messages/);
+// Quota: with the cap squeezed to a few bytes, a portal photo write is
+// refused before any bytes are stored. (Cap is read from env per call.
+// A second token keeps this off the rate limiter exercised above.)
+const jobWs6Portal2 = (await db.insert(schema.jobs).values({ companyId: 2, clientName: "WS6 Portal Two", jobAddress: "3 Main St", jobType: "Bath", jobDate: "2026-12-20", createdAt: now, updatedAt: now }).returning())[0]!;
+await db.insert(schema.portalTokens).values({
+  companyId: 2, jobId: jobWs6Portal2.id, tokenHash: "hash-ws6-portal-2", tokenHint: "hint", shortCode: "WS6PORTAL2",
+  expiresAt: new Date(Date.now() + 86400000), createdAt: now,
+});
+process.env.CREWKAT_COMPANY_BLOB_CAP_BYTES = "10";
+await throwsAsync("F-07: portal photo write refused when the company is over its blob quota", () =>
+  actions.portalSendJobMessage.handler(publicCtx(undefined, { clientIp: "198.51.100.51" }), {
+    token: "WS6PORTAL2", body: "", imageDataBase64: pngB64, imageFilename: "x.png", imageContentType: "image/png",
+  }), /Storage limit reached/);
+delete process.env.CREWKAT_COMPANY_BLOB_CAP_BYTES;
+
+// F-06 / F-33 / F-36 / F-28 live in server.mjs (the HTTP harness), which
+// this suite cannot import — pin their shapes in source, the same way
+// other suites pin client source invariants.
+const serverSrc = await readFile(join(import.meta.dir, "../server.mjs"), "utf8");
+check("F-06: webhook body cap is separate and small (5 MB)", serverSrc.includes("WEBHOOK_BODY_CAP = 5_000_000"));
+check("F-06: /actions has a general body cap below the restore allowance", serverSrc.includes("ACTIONS_BODY_CAP = 100_000_000") && serverSrc.includes("RESTORE_BODY_CAP = 210_000_000"));
+check("F-06: the 210 MB allowance is gated on a platform-admin session check", serverSrc.includes("requestHasPlatformAdminSession") && serverSrc.includes('match[1] === "restoreBackup"'));
+check("F-33: unfurl targets come from the configured public URL / constant fallback", serverSrc.includes("publicBase()") && !serverSrc.includes("`${proto}://${host}/app/#"));
+check("F-36: XFF is honored only from proxy-range/listed peers", serverSrc.includes("trustedProxyPeer") && serverSrc.includes("TRUSTED_PROXY_IPS"));
+check("F-28: CSP ships report-only on the app shell (blob CSP already enforcing)", serverSrc.includes("content-security-policy-report-only"));
+check("F-07: server.mjs enforces a global blob-store cap with threshold alerts", serverSrc.includes("BLOB_STORE_CAP_BYTES") && serverSrc.includes("[crewkat][storage] ALERT"));
+check("F-32: [push] logs are gated behind CREWKAT_PUSH_DEBUG", (await readFile(join(import.meta.dir, "server/src/push.ts"), "utf8")).includes("CREWKAT_PUSH_DEBUG"));
 
 console.log(failures === 0 ? "\nALL CHECKS PASSED" : `\n${failures} CHECK(S) FAILED`);
 process.exit(failures === 0 ? 0 : 1);

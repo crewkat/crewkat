@@ -150,7 +150,10 @@ const [inv] = await db.insert(schema.invoices).values({ companyId: 1, invoiceNum
 const invId = inv!.id;
 
 const linkA = await (BaseActions.createDocumentLink as any).handler(ctx, { kind: "invoice", id: invId });
-check("items 2+3: createDocumentLink returns a 10-char shortCode", typeof linkA?.shortCode === "string" && linkA.shortCode.length === 10, JSON.stringify(linkA?.shortCode));
+// F-08 (security audit 2026-12-19): short codes lengthened 10 -> 14 chars
+// (~49.5 -> ~69.4 bits). This pin asserted the old, vulnerable length and
+// was updated with the fix; pre-existing 10-char codes still resolve.
+check("items 2+3: createDocumentLink returns a 14-char shortCode", typeof linkA?.shortCode === "string" && linkA.shortCode.length === 14, JSON.stringify(linkA?.shortCode));
 check("items 2+3: short code is URL-safe", /^[A-Za-z0-9]+$/.test(linkA.shortCode), linkA.shortCode);
 
 const resolvedByToken = await (BaseActions.resolveDocumentLink as any).handler(ctx, { token: linkA.token, userAgent: "test" });
