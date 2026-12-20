@@ -1275,9 +1275,21 @@ async function restoreBackup(ctx: Ctx, backup: BackupPayload) {
   ctx.invalidateQueries();
 }
 
-const AUTH_SESSION_DAYS = 30;
 const AUTH_CODE_MINUTES = 30;
-const AUTH_PASSWORD_ITERATIONS = 210_000;
+// F-38 (security audit 2026-12-19): OWASP's current recommendation for
+// PBKDF2-HMAC-SHA256 is 600,000 iterations. New password hashes are
+// written at this count; the per-row passwordIterations column keeps
+// older hashes verifying, and login rehashes on success so accounts
+// upgrade gradually.
+const AUTH_PASSWORD_ITERATIONS = 600_000;
+// Crew PINs were hashed at the pre-F-38 count and authUsers has no
+// per-row PIN iteration column, so the PIN create/verify pair stays
+// pinned to the legacy count (PINs are 6 digits behind the company
+// code + per-IP+company lockout; the KDF is unchanged).
+const AUTH_PIN_ITERATIONS = 210_000;
+// F-37: fixed salt for the dummy derive run when a login email is
+// unknown, so unknown-email logins cost the same KDF time as real ones.
+const AUTH_DUMMY_SALT_HEX = "5a4b3c2d1e0f5a4b3c2d1e0f5a4b3c2d";
 // Secure persistent login: 15-minute in-memory session proof + 30-day absolute
 // HttpOnly refresh-token cookie with rotation + reuse theft detection.
 const AUTH_PROOF_MINUTES = 15;
@@ -1327,12 +1339,12 @@ const teamMemberSchema = z.object({ id: z.number(), name: z.string(), email: z.s
 const authCodeDeliverySchema = z.enum(["sent", "fallback", "failed"]);
 // The standalone harness (server.mjs) attaches these to the action context:
 // refreshToken = raw refresh token from the HttpOnly cookie (if present).
-type AuthCtx = Ctx & { refreshToken?: string; userAgent?: string; ipHash?: string; isProdCookie?: boolean };
+type AuthCtx = Ctx & { refreshToken?: string; totpPendingToken?: string; userAgent?: string; ipHash?: string; isProdCookie?: boolean };
 function authMeta(ctx: Ctx): AuthCtx {
   return ctx as AuthCtx;
 }
 
-function cookieSecure(ctx: Ctx): boolean {
+export function cookieSecure(ctx: Ctx): boolean {
   // server.mjs (unbundled, so process.env reads happen at runtime) passes
   // isProdCookie in the request metadata. NOTE: do NOT read
   // process.env.NODE_ENV directly here — `bun build` inlines it at build
@@ -1350,6 +1362,22 @@ function refreshCookieHeader(secure: boolean, token: string): string {
 }
 function clearRefreshCookieHeader(secure: boolean): string {
   return `${refreshCookieName(secure)}=; Path=/; Max-Age=0; HttpOnly${secure ? "; Secure" : ""}; SameSite=Lax`;
+}
+// F-10: the Google redirect flow can't park the TOTP pending proof in
+// the client (Google POSTs straight to the server callback), so the
+// callback carries it in a short-lived HttpOnly cookie instead and
+// verifyTotpLogin reads it back from the request metadata. Same naming
+// pattern as the refresh cookie; server.mjs hardcodes these names.
+const TOTP_PENDING_COOKIE_NAME_DEV = "crewkat_tp";
+const TOTP_PENDING_COOKIE_NAME_PROD = "__Host-crewkat_tp";
+export function totpPendingCookieName(secure: boolean): string {
+  return secure ? TOTP_PENDING_COOKIE_NAME_PROD : TOTP_PENDING_COOKIE_NAME_DEV;
+}
+export function totpPendingCookieHeader(secure: boolean, token: string): string {
+  return `${totpPendingCookieName(secure)}=${token}; Path=/; Max-Age=${TOTP_PENDING_MINUTES * 60}; HttpOnly${secure ? "; Secure" : ""}; SameSite=Lax`;
+}
+export function clearTotpPendingCookieHeader(secure: boolean): string {
+  return `${totpPendingCookieName(secure)}=; Path=/; Max-Age=0; HttpOnly${secure ? "; Secure" : ""}; SameSite=Lax`;
 }
 
 // In-memory sliding-window rate limiter for refreshSession (single instance).
@@ -1402,12 +1430,14 @@ export async function requireSession(ctx: Ctx, token: string) {
   // Track 1c: a company admin can deactivate a staff login. Enforced here
   // (not just at login) so an already-issued proof dies on its next call.
   if (user.deactivatedAt) throw new Error("This login has been deactivated by your company's admin. Contact them if this is a mistake.");
-  // Dual-mode: legacy 30-day tokens keep their sliding renewal. Proof tokens
-  // have a hard 15-minute expiry and are never extended.
+  // F-35 (security audit 2026-12-19): legacy 30-day tokens are NO LONGER
+  // renewed. They used to slide +30 days on any stale call, so an
+  // exfiltrated legacy token stayed valid forever with periodic use.
+  // Now every token type only touches lastSeenAt; a legacy row dies at
+  // the expiry it already carries (at most 30 days out). Proof tokens
+  // keep their hard 15-minute expiry.
   const stale = Date.now() - session.lastSeenAt.getTime() > 5 * 60_000;
-  if (stale && session.tokenType === "legacy") {
-    await db.update(schema.authSessions).set({ lastSeenAt: new Date(), expiresAt: new Date(Date.now() + AUTH_SESSION_DAYS * 24 * 60 * 60_000) }).where(eq(schema.authSessions.id, session.id));
-  } else if (stale) {
+  if (stale) {
     await db.update(schema.authSessions).set({ lastSeenAt: new Date() }).where(eq(schema.authSessions.id, session.id));
   }
   return user;
@@ -1451,6 +1481,35 @@ async function issueProofForRefresh(
   return { proof, proofExpiresAt, setCookies: [refreshCookieHeader(cookieSecure(ctx), successor)] };
 }
 
+// F-10 (security audit 2026-12-19): the platform-team TOTP gate is a
+// shared post-authentication step for EVERY sign-in path — password
+// login, Google sign-in, and crew PIN login. Before this, only password
+// login applied it; googleSignIn and crewLogin called issueSession
+// directly, so an enrolled platform-team member received a full session
+// with no second factor. When the gate applies, this returns the
+// 5-minute pending proof (totpRequired: true, no refresh cookie) and
+// verifyTotpLogin finishes the sign-in; otherwise it issues the normal
+// session.
+export async function completeLogin(ctx: Ctx, user: typeof schema.authUsers.$inferSelect) {
+  const db = ctx.db<typeof schema>();
+  if ((await getPlatformSetting(db, "admin_2fa_required", "0")) === "1" && await isPlatformTeamMember(db, user)) {
+    const totp = (await db.select().from(schema.adminTotpSecrets).where(eq(schema.adminTotpSecrets.userId, user.id)).limit(1))[0];
+    if (totp?.verified) {
+      const meta = authMeta(ctx);
+      const pendingNow = new Date();
+      const pendingProof = randomHex(48);
+      const pendingExpiresAt = new Date(pendingNow.getTime() + TOTP_PENDING_MINUTES * 60_000);
+      await db.insert(schema.authSessions).values({
+        userId: user.id, tokenHash: await sha256(pendingProof), tokenType: "proof",
+        expiresAt: pendingExpiresAt, lastSeenAt: pendingNow, createdAt: pendingNow,
+        totpPending: true, userAgent: (meta.userAgent ?? "").slice(0, 300), ipHash: meta.ipHash ?? "",
+      });
+      return { sessionToken: pendingProof, expiresAt: pendingExpiresAt.toISOString(), user: authUserShape(user, await getPlatformSetting(db, "announcement_banner", "")), setCookies: [] as string[], totpRequired: true };
+    }
+  }
+  const session = await issueSession(ctx, user.id);
+  return { sessionToken: session.proof, expiresAt: session.proofExpiresAt.toISOString(), user: authUserShape(user, await getPlatformSetting(db, "announcement_banner", "")), setCookies: session.setCookies, totpRequired: false };
+}
 function normalizedEmail(value: string) {
   return value.trim().toLowerCase();
 }
@@ -1466,11 +1525,19 @@ async function sha256(value: string) {
   const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
   return Array.from(new Uint8Array(bytes)).map((item) => item.toString(16).padStart(2, "0")).join("");
 }
-async function derivePassword(password: string, saltHex: string, iterations: number) {
+export async function derivePassword(password: string, saltHex: string, iterations: number) {
   const salt = Uint8Array.from(saltHex.match(/.{1,2}/g) ?? [], (value) => Number.parseInt(value, 16));
   const material = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveBits"]);
   const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt, iterations }, material, 256);
   return Array.from(new Uint8Array(bits)).map((item) => item.toString(16).padStart(2, "0")).join("");
+}
+// F-38: constant-time comparison for password/PIN hashes (the old ===
+// on hex strings was a negligible-but-free-to-fix timing side channel).
+export function hashEquals(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
 }
 export function authUserShape(row: typeof schema.authUsers.$inferSelect, announcementBanner: string) {
   return { id: row.id, name: row.name, email: row.email, companyId: row.companyId, role: row.role, teamRole: productRoleOf(row.role), tier: row.tier, isPlatformAdmin: row.isPlatformAdmin, marketplaceTermsAcceptedAt: row.marketplaceTermsAcceptedAt ? row.marketplaceTermsAcceptedAt.toISOString() : null, marketplaceTermsVersion: row.marketplaceTermsVersion, termsAcceptedAt: row.termsAcceptedAt ? row.termsAcceptedAt.toISOString() : null, termsVersion: row.termsVersion, announcementBanner, createdAt: row.createdAt.toISOString(), credentialType: row.credentialType ?? "email", access: effectiveAccess(productRoleOf(row.role), parseAccessOverrides(row.accessOverrides)) };
@@ -1788,7 +1855,7 @@ export async function assertOfficeTier(db: ReturnType<Ctx["db"]>, companyId: num
 
 async function pinMatches(pin: string, row: { pinHash: string | null; pinSalt: string | null }): Promise<boolean> {
   if (!row.pinHash || !row.pinSalt) return false;
-  return (await derivePassword(pin, row.pinSalt, AUTH_PASSWORD_ITERATIONS)) === row.pinHash;
+  return hashEquals(await derivePassword(pin, row.pinSalt, AUTH_PIN_ITERATIONS), row.pinHash);
 }
 
 async function generateUniqueCrewPin(db: ReturnType<Ctx["db"]>, companyId: number, excludeUserId?: number): Promise<string> {
@@ -1807,28 +1874,37 @@ async function generateUniqueCrewPin(db: ReturnType<Ctx["db"]>, companyId: numbe
   throw new Error("Could not generate a crew PIN. Try again.");
 }
 
-// Crew sign-in lockout: failed attempts are recorded per company in
-// rate_limit_events (scope "crew-login:fail"); 10 failures inside 15
-// minutes locks crew sign-in for the whole company until they age out.
-// A successful sign-in clears the counter. Per-company (not per-member)
-// because the login attempt itself doesn't say which member it targets
-// until the PIN matches.
+// Crew sign-in lockout: failed attempts are recorded per source-IP +
+// company in rate_limit_events (scope "crew-login:fail"); 10 failures
+// inside 15 minutes locks crew sign-in FOR THAT IP until they age out.
+// A successful sign-in clears that IP's counter. F-39 (security audit
+// 2026-12-19): this used to be company-wide — the crew code is a
+// routing identifier, not a secret, so anyone who learned it could
+// keep a company's entire field crew locked out with 10 bad PINs every
+// 15 minutes. Scoping to the source IP keeps the brute-force brake
+// without the denial-of-service lever. (Not per-member: the attempt
+// doesn't say which member it targets until the PIN matches.)
 const CREW_LOGIN_MAX_FAILURES = 10;
 const CREW_LOGIN_WINDOW_MS = 15 * 60_000;
 
-async function crewLoginLocked(db: ReturnType<Ctx["db"]>, companyId: number): Promise<boolean> {
+function crewLockoutKey(ctx: Ctx, companyId: number): string {
+  const ip = ((ctx as { clientIp?: string }).clientIp ?? "").trim() || "unknown";
+  return `${companyId}|${ip}`;
+}
+
+async function crewLoginLocked(db: ReturnType<Ctx["db"]>, key: string): Promise<boolean> {
   const windowStart = new Date(Date.now() - CREW_LOGIN_WINDOW_MS);
   const hits = await db.select({ id: schema.rateLimitEvents.id }).from(schema.rateLimitEvents)
-    .where(and(eq(schema.rateLimitEvents.scope, "crew-login:fail"), eq(schema.rateLimitEvents.key, String(companyId)), gte(schema.rateLimitEvents.occurredAt, windowStart)));
+    .where(and(eq(schema.rateLimitEvents.scope, "crew-login:fail"), eq(schema.rateLimitEvents.key, key), gte(schema.rateLimitEvents.occurredAt, windowStart)));
   return hits.length >= CREW_LOGIN_MAX_FAILURES;
 }
 
-async function recordCrewLoginFailure(db: ReturnType<Ctx["db"]>, companyId: number): Promise<void> {
-  await db.insert(schema.rateLimitEvents).values({ scope: "crew-login:fail", key: String(companyId), occurredAt: new Date() });
+async function recordCrewLoginFailure(db: ReturnType<Ctx["db"]>, key: string): Promise<void> {
+  await db.insert(schema.rateLimitEvents).values({ scope: "crew-login:fail", key, occurredAt: new Date() });
 }
 
-async function clearCrewLoginFailures(db: ReturnType<Ctx["db"]>, companyId: number): Promise<void> {
-  await db.delete(schema.rateLimitEvents).where(and(eq(schema.rateLimitEvents.scope, "crew-login:fail"), eq(schema.rateLimitEvents.key, String(companyId))));
+async function clearCrewLoginFailures(db: ReturnType<Ctx["db"]>, key: string): Promise<void> {
+  await db.delete(schema.rateLimitEvents).where(and(eq(schema.rateLimitEvents.scope, "crew-login:fail"), eq(schema.rateLimitEvents.key, key)));
 }
 
 // --- Access shaping ----------------------------------------------------------
@@ -5296,7 +5372,11 @@ export const BaseActions = {
       const email = normalizedEmail(args.email);
       const user = (await ctx.db<typeof schema>().select().from(schema.authUsers).where(eq(schema.authUsers.email, email)).limit(1))[0];
       if (!user || user.emailVerifiedAt) return { ok: true, verificationCode: null, emailDelivery: "sent" };
-      const code = await issueAuthCode(ctx, user.id, "verify_email");
+      // F-37: swallow the 60-second cooldown error — throwing only for
+      // real accounts turned this endpoint into an account-existence
+      // oracle. The response shape is identical either way.
+      const code = await issueAuthCode(ctx, user.id, "verify_email").catch(() => null);
+      if (!code) return { ok: true, verificationCode: null, emailDelivery: "sent" };
       const delivery = await deliverAuthCode(ctx, email, code, "verify_email");
       return { ok: true, verificationCode: delivery.displayCode, emailDelivery: delivery.emailDelivery };
     },
@@ -5307,36 +5387,32 @@ export const BaseActions = {
     async handler(ctx, args) {
       await checkLoginIpRateLimit(ctx);
       const db = ctx.db<typeof schema>(); const email = normalizedEmail(args.email); const cutoff = Date.now() - 15 * 60_000;
+      // F-37: prune lockout rows older than the window (they used to be
+      // deleted only on a successful login, so the table grew forever).
+      await db.delete(schema.authLoginAttempts).where(lt(schema.authLoginAttempts.attemptedAt, new Date(cutoff)));
       const attempts = await db.select().from(schema.authLoginAttempts).where(eq(schema.authLoginAttempts.email, email)).orderBy(desc(schema.authLoginAttempts.attemptedAt));
       if (attempts.filter((row) => row.attemptedAt.getTime() >= cutoff).length >= 5) throw new Error("Too many sign-in attempts. Try again in 15 minutes.");
       const user = (await db.select().from(schema.authUsers).where(eq(schema.authUsers.email, email)).limit(1))[0];
-      const valid = user ? (await derivePassword(args.password, user.passwordSalt, user.passwordIterations)) === user.passwordHash : false;
+      // F-37: run the KDF even when the email is unknown, so response
+      // timing doesn't reveal whether the account exists.
+      let valid = false;
+      if (user) valid = hashEquals(await derivePassword(args.password, user.passwordSalt, user.passwordIterations), user.passwordHash);
+      else await derivePassword(args.password, AUTH_DUMMY_SALT_HEX, AUTH_PASSWORD_ITERATIONS);
       if (!user || !valid) { await db.insert(schema.authLoginAttempts).values({ email, attemptedAt: new Date() }); throw new Error("Email or password is incorrect."); }
       if (!user.emailVerifiedAt) throw new Error("Verify your email before signing in.");
       if (user.suspendedAt) throw new Error("This account has been suspended. Contact support for help.");
       if (user.deactivatedAt) throw new Error("This login has been deactivated by your company's admin. Contact them if this is a mistake.");
       await db.delete(schema.authLoginAttempts).where(eq(schema.authLoginAttempts.email, email));
-      // Admin panel Phase 2: platform-team TOTP 2FA. When required and the
-      // caller is platform team with a verified secret, issue a 5-minute
-      // pending proof (no refresh token/cookie) and let verifyTotpLogin
-      // finish the login.
-      if ((await getPlatformSetting(db, "admin_2fa_required", "0")) === "1" && await isPlatformTeamMember(db, user)) {
-        const totp = (await db.select().from(schema.adminTotpSecrets).where(eq(schema.adminTotpSecrets.userId, user.id)).limit(1))[0];
-        if (totp?.verified) {
-          const meta = authMeta(ctx);
-          const pendingNow = new Date();
-          const pendingProof = randomHex(48);
-          const pendingExpiresAt = new Date(pendingNow.getTime() + TOTP_PENDING_MINUTES * 60_000);
-          await db.insert(schema.authSessions).values({
-            userId: user.id, tokenHash: await sha256(pendingProof), tokenType: "proof",
-            expiresAt: pendingExpiresAt, lastSeenAt: pendingNow, createdAt: pendingNow,
-            totpPending: true, userAgent: (meta.userAgent ?? "").slice(0, 300), ipHash: meta.ipHash ?? "",
-          });
-          return { sessionToken: pendingProof, expiresAt: pendingExpiresAt.toISOString(), user: authUserShape(user, await getPlatformSetting(db, "announcement_banner", "")), setCookies: [], totpRequired: true };
-        }
+      // F-38: gradual KDF upgrade — a successful verification against a
+      // legacy iteration count rehashes the password at the current
+      // count, so the fleet migrates without a forced reset.
+      if (user.passwordIterations < AUTH_PASSWORD_ITERATIONS) {
+        const salt = randomHex(16);
+        await db.update(schema.authUsers).set({ passwordHash: await derivePassword(args.password, salt, AUTH_PASSWORD_ITERATIONS), passwordSalt: salt, passwordIterations: AUTH_PASSWORD_ITERATIONS, updatedAt: new Date() }).where(eq(schema.authUsers.id, user.id));
       }
-      const session = await issueSession(ctx, user.id);
-      return { sessionToken: session.proof, expiresAt: session.proofExpiresAt.toISOString(), user: authUserShape(user, await getPlatformSetting(db, "announcement_banner", "")), setCookies: session.setCookies, totpRequired: false };
+      // Admin panel Phase 2: platform-team TOTP 2FA gate — shared with
+      // googleSignIn and crewLogin via completeLogin (F-10).
+      return completeLogin(ctx, user);
     },
   }),
   // Tier 2: crew sign-in. A crew member has NO email and NO password —
@@ -5346,9 +5422,9 @@ export const BaseActions = {
   // exactly the same session as an email login, so everything
   // downstream (role map, access switches, deactivation) applies
   // unchanged. Failure handling mirrors email login's caution: a
-  // generic error for bad credentials, a per-company failure counter
-  // with a 15-minute lockout after 10 misses, and the shared per-IP
-  // limiter in front.
+  // generic error for bad credentials, a per-IP+company failure
+  // counter with a 15-minute lockout after 10 misses (F-39), and the
+  // shared per-IP limiter in front.
   crewLogin: defineAction({
     request: z.object({ companyCode: z.string().trim().min(4).max(16), pin: z.string().regex(/^\d{4,6}$/) }),
     response: z.object({ sessionToken: z.string(), expiresAt: z.string(), user: authUserSchema, setCookies: z.array(z.string()), totpRequired: z.boolean().default(false) }),
@@ -5360,7 +5436,9 @@ export const BaseActions = {
         .from(schema.companies);
       const company = candidates.find((row) => row.crewCode && normalizeCrewCode(row.crewCode) === codeKey);
       if (!company) throw new Error("Company code or PIN is incorrect.");
-      if (await crewLoginLocked(db, company.id)) {
+      // F-39: the lockout is scoped to this source IP + company.
+      const lockKey = crewLockoutKey(ctx, company.id);
+      if (await crewLoginLocked(db, lockKey)) {
         throw new Error("Too many crew sign-in attempts for this company. Try again in 15 minutes.");
       }
       const members = await db.select().from(schema.authUsers)
@@ -5370,20 +5448,22 @@ export const BaseActions = {
         if (await pinMatches(args.pin, member)) { matched = member; break; }
       }
       if (!matched) {
-        await recordCrewLoginFailure(db, company.id);
+        await recordCrewLoginFailure(db, lockKey);
         throw new Error("Company code or PIN is incorrect.");
       }
       // The PIN identified the member; account-state refusals mirror
       // email login (and deactivation — set by the company admin — is
       // also re-checked on every later call by requireSession).
       if (matched.deactivatedAt) {
-        await recordCrewLoginFailure(db, company.id);
+        await recordCrewLoginFailure(db, lockKey);
         throw new Error("This login has been deactivated by your company's admin. Contact them if this is a mistake.");
       }
       if (matched.suspendedAt) throw new Error("This account has been suspended. Contact support for help.");
-      await clearCrewLoginFailures(db, company.id);
-      const session = await issueSession(ctx, matched.id);
-      return { sessionToken: session.proof, expiresAt: session.proofExpiresAt.toISOString(), user: authUserShape(matched, await getPlatformSetting(db, "announcement_banner", "")), setCookies: session.setCookies, totpRequired: false };
+      await clearCrewLoginFailures(db, lockKey);
+      // F-10: the shared post-auth TOTP gate applies here too (a crew
+      // login that is also a platform-team member gets the pending
+      // proof, not a session).
+      return completeLogin(ctx, matched);
     },
   }),
   // Public client-ID lookup (same pattern as getVapidPublicKey): the OAuth
@@ -5400,7 +5480,7 @@ export const BaseActions = {
   // Sign in (or sign up) with a Google Identity Services ID token. Public.
   googleSignIn: defineAction({
     request: z.object({ idToken: z.string().min(1).max(8000), signupSource: loopSurfaceSchema.optional() }),
-    response: z.object({ sessionToken: z.string(), expiresAt: z.string(), user: authUserSchema, setCookies: z.array(z.string()) }),
+    response: z.object({ sessionToken: z.string(), expiresAt: z.string(), user: authUserSchema, setCookies: z.array(z.string()), totpRequired: z.boolean().default(false) }),
     async handler(ctx, args) {
       if (!googleClientId()) throw new Error("Google sign-in is not configured.");
       await checkGoogleSignInRateLimit(ctx);
@@ -5458,8 +5538,12 @@ export const BaseActions = {
       }
       if (user.suspendedAt) throw new Error("This account has been suspended. Contact support for help.");
       if (user.deactivatedAt) throw new Error("This login has been deactivated by your company's admin. Contact them if this is a mistake.");
-      const session = await issueSession(ctx, user.id);
-      return { sessionToken: session.proof, expiresAt: session.proofExpiresAt.toISOString(), user: authUserShape(user, await getPlatformSetting(db, "announcement_banner", "")), setCookies: session.setCookies };
+      // F-10: the shared post-auth TOTP gate applies here too — an
+      // enrolled platform-team member signing in with Google gets the
+      // pending proof, not a session. (The redirect callback in
+      // server.mjs carries the pending proof to the client in the
+      // crewkat_tp cookie; see verifyTotpLogin.)
+      return completeLogin(ctx, user);
     },
   }),
   // Exchanges the HttpOnly refresh cookie for a fresh 15-minute proof. Public:
@@ -5956,7 +6040,9 @@ export const BaseActions = {
       const email = normalizedEmail(args.email);
       const user = (await ctx.db<typeof schema>().select().from(schema.authUsers).where(eq(schema.authUsers.email, email)).limit(1))[0];
       if (!user) return { ok: true, resetCode: null, emailDelivery: "sent" };
-      const code = await issueAuthCode(ctx, user.id, "reset_password");
+      // F-37: swallow the 60-second cooldown error (see resendVerification).
+      const code = await issueAuthCode(ctx, user.id, "reset_password").catch(() => null);
+      if (!code) return { ok: true, resetCode: null, emailDelivery: "sent" };
       const delivery = await deliverAuthCode(ctx, email, code, "reset_password");
       return { ok: true, resetCode: delivery.displayCode, emailDelivery: delivery.emailDelivery };
     },
@@ -7695,7 +7781,7 @@ if(quote){const state=parseOptionSelection(quote.optionSelectionJson);const next
         companyId: identity.workspaceCompanyId,
         role: "field",
         credentialType: "crew_pin",
-        pinHash: await derivePassword(pin, pinSalt, AUTH_PASSWORD_ITERATIONS),
+        pinHash: await derivePassword(pin, pinSalt, AUTH_PIN_ITERATIONS),
         pinSalt,
         accessOverrides: overrides,
         tier: admin.tier,
@@ -7724,7 +7810,7 @@ if(quote){const state=parseOptionSelection(quote.optionSelectionJson);const next
       const pin = await generateUniqueCrewPin(db, identity.workspaceCompanyId, target.id);
       const pinSalt = randomHex(16);
       await db.update(schema.authUsers).set({
-        pinHash: await derivePassword(pin, pinSalt, AUTH_PASSWORD_ITERATIONS),
+        pinHash: await derivePassword(pin, pinSalt, AUTH_PIN_ITERATIONS),
         pinSalt, updatedAt: new Date(),
       }).where(eq(schema.authUsers.id, target.id));
       ctx.invalidateQueries();

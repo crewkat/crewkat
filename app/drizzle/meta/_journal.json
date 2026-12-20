@@ -736,6 +736,13 @@
       "when": 1791739700000,
       "tag": "0105_photo_shared_with_client",
       "breakpoints": true
+    },
+    {
+      "idx": 105,
+      "version": "6",
+      "when": 1791739800000,
+      "tag": "0106_totp_replay_and_recovery",
+      "breakpoints": true
     }
   ]
 }

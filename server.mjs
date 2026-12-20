@@ -595,6 +595,9 @@ function makeCtx(reqMeta) {
     // Secure persistent login metadata (attached by the /actions handler):
     // refreshToken = raw refresh token from the HttpOnly cookie, if present.
     refreshToken: reqMeta?.refreshToken,
+    // F-10: raw TOTP pending proof from the crewkat_tp cookie (Google
+    // redirect flow), consumed by verifyTotpLogin.
+    totpPendingToken: reqMeta?.totpPendingToken,
     userAgent: reqMeta?.userAgent,
     ipHash: reqMeta?.ipHash,
     isProdCookie: reqMeta?.isProdCookie,
@@ -1124,6 +1127,20 @@ const server = createServer(async (req, res) => {
         const { body } = await dispatchAction("googleSignIn", { idToken: credential, ...(source ? { signupSource: source } : {}) }, reqMeta);
         if (body?.error || !body?.data) { fail(body?.error ?? "no session issued"); return; }
         const setCookies = Array.isArray(body.data.setCookies) ? body.data.setCookies : [];
+        // F-10: an enrolled platform-team member now hits the TOTP gate
+        // on Google sign-in too — there is no session yet, only the
+        // 5-minute pending proof. Carry it to the app in a short-lived
+        // HttpOnly cookie (the redirect can't park it in client state);
+        // the app lands on the TOTP prompt and verifyTotpLogin reads
+        // the cookie back via reqMeta.totpPendingToken.
+        if (body.data.totpRequired) {
+          const secure = process.env.NODE_ENV === "production";
+          const name = secure ? "__Host-crewkat_tp" : "crewkat_tp";
+          const cookie = `${name}=${body.data.sessionToken}; Path=/; Max-Age=300; HttpOnly${secure ? "; Secure" : ""}; SameSite=Lax`;
+          res.writeHead(303, { location: "/app/#google=totp", "set-cookie": [cookie] });
+          res.end();
+          return;
+        }
         const headers = { location: "/app/#google=ok" };
         if (setCookies.length) headers["set-cookie"] = setCookies;
         res.writeHead(303, headers);
@@ -1150,9 +1167,11 @@ const server = createServer(async (req, res) => {
       try {
         const cookies = parseCookies(req.headers.cookie);
         const refreshToken = cookies["__Host-crewkat_rt"] || cookies["crewkat_rt"];
+        const totpPendingToken = cookies["__Host-crewkat_tp"] || cookies["crewkat_tp"];
         const ipSalt = process.env.SESSION_IP_SALT?.trim();
         const reqMeta = {
           refreshToken,
+          totpPendingToken,
           userAgent: req.headers["user-agent"] ?? "",
           ipHash: ipSalt ? await sha256Hex(`${ipSalt}:${clientIp(req)}`) : "",
           clientIp: clientIp(req),

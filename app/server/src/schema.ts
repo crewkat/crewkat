@@ -1714,6 +1714,13 @@ export const adminTotpSecrets = sqliteTable("admin_totp_secrets", {
   verified: integer("verified", { mode: "boolean" }).notNull().default(false),
   createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
   verifiedAt: integer("verified_at", { mode: "timestamp_ms" }),
+  // F-39 (security audit 2026-12-19, migration 0106): the highest TOTP
+  // time-step already consumed at login — a code whose step is <= this
+  // is a replay and is rejected. NULL = no code consumed yet.
+  lastUsedStep: integer("last_used_step"),
+  // F-39: single-use recovery codes, stored as a JSON array of SHA-256
+  // hashes (plaintext is shown once, at enrollment). NULL = none issued.
+  recoveryCodeHashes: text("recovery_code_hashes"),
 });
 
 // Two-way replies on a support report. `sender` is who wrote it; there are

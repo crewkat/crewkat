@@ -21,6 +21,10 @@ import {
   logAdminAction,
   platformDb,
   requirePlatformAdmin,
+  derivePassword,
+  hashEquals,
+  cookieSecure,
+  clearTotpPendingCookieHeader,
 } from "./actions";
 import { requireTeamRole } from "./platform-admin";
 import { validateUploadBytes } from "./blobTypes";
@@ -86,20 +90,53 @@ export function totpCode(secret: string, atMs: number = Date.now(), stepSeconds 
   return hotpCode(base32Decode(secret), Math.floor(atMs / 1000 / stepSeconds));
 }
 
-/** Verifies a 6-digit code within ±`window` time steps. */
-export function verifyTotpCode(secret: string, code: string, atMs: number = Date.now(), window = 1): boolean {
-  if (!/^\d{6}$/.test(code)) return false;
+/** Returns the time-step a 6-digit code matches within ±`window`
+ *  steps, or null. F-39: verifyTotpLogin stores the consumed step so
+ *  the same code can't be replayed inside the window. */
+export function matchTotpStep(secret: string, code: string, atMs: number = Date.now(), window = 1): number | null {
+  if (!/^\d{6}$/.test(code)) return null;
   let key: Buffer;
   try {
     key = base32Decode(secret);
   } catch {
-    return false;
+    return null;
   }
   const step = Math.floor(atMs / 1000 / 30);
   for (let delta = -window; delta <= window; delta++) {
-    if (hotpCode(key, step + delta) === code) return true;
+    if (hotpCode(key, step + delta) === code) return step + delta;
   }
-  return false;
+  return null;
+}
+
+/** Verifies a 6-digit code within ±`window` time steps. */
+export function verifyTotpCode(secret: string, code: string, atMs: number = Date.now(), window = 1): boolean {
+  return matchTotpStep(secret, code, atMs, window) !== null;
+}
+
+// F-39: single-use recovery codes for the TOTP login gate. Eight codes
+// are generated when enrollment is verified; only their SHA-256 hashes
+// are stored (admin_totp_secrets.recovery_code_hashes), and the
+// plaintext is returned exactly once, in the setup-verify response.
+export const TOTP_RECOVERY_CODE_COUNT = 8;
+export function generateRecoveryCodes(): string[] {
+  const codes: string[] = [];
+  for (let i = 0; i < TOTP_RECOVERY_CODE_COUNT; i++) {
+    const hex = randomBytes(5).toString("hex");
+    codes.push(`${hex.slice(0, 5)}-${hex.slice(5)}`);
+  }
+  return codes;
+}
+export function normalizeRecoveryCode(raw: string): string {
+  return raw.replace(/[^0-9a-f]/gi, "").toLowerCase();
+}
+export function parseRecoveryCodeHashes(json: string | null | undefined): string[] {
+  if (!json) return [];
+  try {
+    const parsed = JSON.parse(json) as unknown;
+    return Array.isArray(parsed) ? parsed.filter((h): h is string => typeof h === "string") : [];
+  } catch {
+    return [];
+  }
 }
 
 function sha256Hex(value: string): string {
@@ -356,8 +393,10 @@ export const platformAdminPhase2SettingsActions = {
       const now = new Date();
       const existing = (await db.select({ userId: schema.adminTotpSecrets.userId }).from(schema.adminTotpSecrets).where(eq(schema.adminTotpSecrets.userId, admin.id)).limit(1))[0];
       if (existing) {
+        // F-39: a fresh secret invalidates the old replay watermark and
+        // any recovery codes issued for the previous secret.
         await db.update(schema.adminTotpSecrets)
-          .set({ secret, verified: false, verifiedAt: null, createdAt: now })
+          .set({ secret, verified: false, verifiedAt: null, createdAt: now, lastUsedStep: null, recoveryCodeHashes: null })
           .where(eq(schema.adminTotpSecrets.userId, admin.id));
       } else {
         await db.insert(schema.adminTotpSecrets).values({ userId: admin.id, secret, verified: false, createdAt: now });
@@ -367,26 +406,48 @@ export const platformAdminPhase2SettingsActions = {
     },
   }),
 
-  /** Any platform team member: confirm enrollment with a 6-digit code. */
+  /** Any platform team member: confirm enrollment with a 6-digit code.
+   *  F-39: the response carries the account's recovery codes — the one
+   *  and only time they are ever shown in plaintext. */
   adminTotpSetupVerify: defineAction({
     request: z.object({ code: z.string().regex(/^\d{6}$/) }),
-    response: z.object({ ok: z.literal(true) }),
-    async handler(ctx, args): Promise<{ ok: true }> {
+    response: z.object({ ok: z.literal(true), recoveryCodes: z.array(z.string()) }),
+    async handler(ctx, args): Promise<{ ok: true; recoveryCodes: string[] }> {
       const { admin } = await requireTeamRole(ctx, "admin", "support", "moderator");
       const db = platformDb(ctx);
       const row = (await db.select().from(schema.adminTotpSecrets).where(eq(schema.adminTotpSecrets.userId, admin.id)).limit(1))[0];
       if (!row) throw new Error("Start 2FA setup first.");
+      // F-39: attempt limit, consistent with the 10-attempt burn the
+      // other auth codes got in c336321. Attempts count from the setup
+      // start (createdAt); burning deletes the unverified secret so
+      // enrollment restarts from adminTotpSetupStart.
+      if (!(await recordAuthCodeAttempt(db, "auth-code:totp-setup", admin.id, row.createdAt))) {
+        await db.delete(schema.adminTotpSecrets).where(eq(schema.adminTotpSecrets.userId, admin.id));
+        throw new Error("Too many incorrect codes. Start 2FA setup again.");
+      }
       if (!verifyTotpCode(row.secret, args.code)) throw new Error("That code is not valid. Check your authenticator app and try again.");
-      await db.update(schema.adminTotpSecrets).set({ verified: true, verifiedAt: new Date() }).where(eq(schema.adminTotpSecrets.userId, admin.id));
+      await clearAuthCodeAttempts(db, "auth-code:totp-setup", admin.id);
+      const recoveryCodes = generateRecoveryCodes();
+      await db.update(schema.adminTotpSecrets).set({
+        verified: true, verifiedAt: new Date(),
+        recoveryCodeHashes: JSON.stringify(recoveryCodes.map((code) => sha256Hex(normalizeRecoveryCode(code)))),
+      }).where(eq(schema.adminTotpSecrets.userId, admin.id));
       await logAdminAction(db, admin.id, "settings.totp_enabled", "user", String(admin.id), "TOTP 2FA enrolled and verified");
       ctx.invalidateQueries();
-      return { ok: true };
+      return { ok: true, recoveryCodes };
     },
   }),
 
-  /** Self, or admin-for-other: remove a TOTP secret. */
+  /** Self, or admin-for-other: remove a TOTP secret.
+   *  F-39: disabling requires a step-up — the CALLER's current TOTP
+   *  code or account password — so a hijacked 15-minute session proof
+   *  can't strip 2FA on its own. */
   adminTotpDisable: defineAction({
-    request: z.object({ userId: z.number().int().positive().optional() }),
+    request: z.object({
+      userId: z.number().int().positive().optional(),
+      password: z.string().min(1).max(200).optional(),
+      code: z.string().regex(/^\d{6}$/).optional(),
+    }),
     response: z.object({ ok: z.literal(true) }),
     async handler(ctx, args): Promise<{ ok: true }> {
       const { admin, role } = await requireTeamRole(ctx, "admin", "support", "moderator");
@@ -395,6 +456,18 @@ export const platformAdminPhase2SettingsActions = {
       const db = platformDb(ctx);
       const target = (await db.select({ id: schema.authUsers.id }).from(schema.authUsers).where(eq(schema.authUsers.id, targetId)).limit(1))[0];
       if (!target) throw new Error("User not found.");
+      // Step-up: prove the caller is the account holder, not just a
+      // stolen proof — a current TOTP code from the caller's own
+      // verified secret, or the caller's password.
+      let steppedUp = false;
+      if (args.code) {
+        const own = (await db.select().from(schema.adminTotpSecrets).where(eq(schema.adminTotpSecrets.userId, admin.id)).limit(1))[0];
+        steppedUp = !!own?.verified && verifyTotpCode(own.secret, args.code);
+      }
+      if (!steppedUp && args.password) {
+        steppedUp = hashEquals(await derivePassword(args.password, admin.passwordSalt, admin.passwordIterations), admin.passwordHash);
+      }
+      if (!steppedUp) throw new Error("Enter your password or a current authenticator code to disable 2FA.");
       await db.delete(schema.adminTotpSecrets).where(eq(schema.adminTotpSecrets.userId, targetId));
       await logAdminAction(db, admin.id, "settings.totp_disabled", "user", String(targetId),
         targetId === admin.id ? "disabled own TOTP 2FA" : "disabled TOTP 2FA");
@@ -406,12 +479,12 @@ export const platformAdminPhase2SettingsActions = {
   /** Any platform team member: own enrollment state. */
   adminTotpStatus: defineAction({
     request: z.object({}),
-    response: z.object({ enrolled: z.boolean(), verified: z.boolean() }),
+    response: z.object({ enrolled: z.boolean(), verified: z.boolean(), recoveryCodesRemaining: z.number() }),
     async handler(ctx) {
       const { admin } = await requireTeamRole(ctx, "admin", "support", "moderator");
       const db = platformDb(ctx);
-      const row = (await db.select({ verified: schema.adminTotpSecrets.verified }).from(schema.adminTotpSecrets).where(eq(schema.adminTotpSecrets.userId, admin.id)).limit(1))[0];
-      return { enrolled: !!row, verified: row?.verified ?? false };
+      const row = (await db.select({ verified: schema.adminTotpSecrets.verified, recoveryCodeHashes: schema.adminTotpSecrets.recoveryCodeHashes }).from(schema.adminTotpSecrets).where(eq(schema.adminTotpSecrets.userId, admin.id)).limit(1))[0];
+      return { enrolled: !!row, verified: row?.verified ?? false, recoveryCodesRemaining: parseRecoveryCodeHashes(row?.recoveryCodeHashes).length };
     },
   }),
 
@@ -431,9 +504,16 @@ export const platformAdminPhase2SettingsActions = {
   }),
 
   /** Public: finish a TOTP-pending login. The client sends the pending proof
-   *  as _sessionToken (the fetch layer attaches it automatically). */
+   *  as _sessionToken (the fetch layer attaches it automatically); the
+   *  Google redirect flow instead carries it in the crewkat_tp cookie,
+   *  which server.mjs surfaces as ctx.totpPendingToken. Accepts either a
+   *  6-digit authenticator `code` or a single-use `recoveryCode` (F-39). */
   verifyTotpLogin: defineAction({
-    request: z.object({ code: z.string().regex(/^\d{6}$/), _sessionToken: z.string().min(32).max(300).optional() }),
+    request: z.object({
+      code: z.string().regex(/^\d{6}$/).optional(),
+      recoveryCode: z.string().min(8).max(40).optional(),
+      _sessionToken: z.string().min(32).max(300).optional(),
+    }),
     response: z.object({
       sessionToken: z.string(),
       expiresAt: z.string(),
@@ -456,8 +536,13 @@ export const platformAdminPhase2SettingsActions = {
     }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
-      if (!args._sessionToken) throw new Error("Your verification session has expired. Sign in again.");
-      const pending = (await db.select().from(schema.authSessions).where(eq(schema.authSessions.tokenHash, sha256Hex(args._sessionToken))).limit(1))[0];
+      // F-10: password/crew logins park the pending proof in the client
+      // (sent back as _sessionToken); the Google redirect flow carries
+      // it in the crewkat_tp HttpOnly cookie instead.
+      const cookieToken = (ctx as { totpPendingToken?: string }).totpPendingToken;
+      const pendingToken = args._sessionToken ?? cookieToken;
+      if (!pendingToken) throw new Error("Your verification session has expired. Sign in again.");
+      const pending = (await db.select().from(schema.authSessions).where(eq(schema.authSessions.tokenHash, sha256Hex(pendingToken))).limit(1))[0];
       if (!pending || !pending.totpPending || pending.revokedAt || pending.expiresAt.getTime() <= Date.now()) {
         throw new Error("Your verification session has expired. Sign in again.");
       }
@@ -473,7 +558,27 @@ export const platformAdminPhase2SettingsActions = {
         await db.update(schema.authSessions).set({ revokedAt: new Date() }).where(eq(schema.authSessions.id, pending.id));
         throw new Error("That code is not valid. Check your authenticator app and try again.");
       }
-      if (!verifyTotpCode(totp.secret, args.code)) throw new Error("That code is not valid. Check your authenticator app and try again.");
+      if (args.recoveryCode) {
+        // F-39: single-use recovery code — its hash is removed on use.
+        const hashes = parseRecoveryCodeHashes(totp.recoveryCodeHashes);
+        const presented = sha256Hex(normalizeRecoveryCode(args.recoveryCode));
+        const idx = hashes.indexOf(presented);
+        if (idx < 0) throw new Error("That recovery code is not valid. Check it and try again.");
+        hashes.splice(idx, 1);
+        await db.update(schema.adminTotpSecrets).set({ recoveryCodeHashes: JSON.stringify(hashes) }).where(eq(schema.adminTotpSecrets.userId, user.id));
+        await logAdminAction(db, user.id, "settings.totp_recovery_used", "user", String(user.id), "TOTP login completed with a recovery code");
+      } else if (args.code) {
+        // F-39: replay protection — a code whose time-step was already
+        // consumed at a previous login is rejected, even inside the
+        // ±1-step acceptance window.
+        const step = matchTotpStep(totp.secret, args.code);
+        if (step === null || (totp.lastUsedStep !== null && step <= totp.lastUsedStep)) {
+          throw new Error("That code is not valid. Check your authenticator app and try again.");
+        }
+        await db.update(schema.adminTotpSecrets).set({ lastUsedStep: step }).where(eq(schema.adminTotpSecrets.userId, user.id));
+      } else {
+        throw new Error("That code is not valid. Check your authenticator app and try again.");
+      }
       await clearAuthCodeAttempts(db, "auth-code:totp", user.id);
       // Burn the pending proof, then issue the real session.
       await db.update(schema.authSessions).set({ revokedAt: new Date() }).where(eq(schema.authSessions.id, pending.id));
@@ -482,7 +587,8 @@ export const platformAdminPhase2SettingsActions = {
         sessionToken: session.proof,
         expiresAt: session.proofExpiresAt.toISOString(),
         user: authUserShape(user, await getPlatformSetting(db, "announcement_banner", "")),
-        setCookies: session.setCookies,
+        // Clear the Google-flow pending cookie once it has been spent.
+        setCookies: args._sessionToken ? session.setCookies : [...session.setCookies, clearTotpPendingCookieHeader(cookieSecure(ctx))],
         totpRequired: false,
       };
     },
