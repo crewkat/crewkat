@@ -142,11 +142,15 @@ const blobsStub = {
 };
 const ctxWithBlobs = (user: typeof admin) => ({ ...ctxFor(user), blobs: blobsStub }) as any;
 const PNG_1PX = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+// F-03: upload bytes are magic-byte sniffed against the declared type, so
+// the JPEG fixture needs real JPEG bytes (FF D8 FF E0 …), not PNG bytes
+// relabeled — a minimal valid 1x1 JPEG.
+const JPEG_1PX = "/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////2wBDAf//////////////////////////////////////////////////////////////////////////////////////wAARCAABAAEDASIAAhEBAxEB/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/xAAUAQEAAAAAAAAAAAAAAAAAAAAA/8QAFBEBAAAAAAAAAAAAAAAAAAAAAP/aAAwDAQACEQMRAD8AvwH/2Q==";
 
 const up1 = await actions.uploadSupportScreenshot.handler(ctxWithBlobs(user1), { filename: "crash screen.png", contentType: "image/png", dataBase64: PNG_1PX });
 check("upload returns a key in the uploader's namespace", up1.key.startsWith(`support-screenshots/${user1.id}/`), up1.key);
 check("upload stored the bytes in blob storage", blobStore.get(up1.key)?.contentType === "image/png" && (blobStore.get(up1.key)?.bytes.length ?? 0) > 0);
-const up2 = await actions.uploadSupportScreenshot.handler(ctxWithBlobs(user1), { filename: "second.jpg", contentType: "image/jpeg", dataBase64: PNG_1PX });
+const up2 = await actions.uploadSupportScreenshot.handler(ctxWithBlobs(user1), { filename: "second.jpg", contentType: "image/jpeg", dataBase64: JPEG_1PX });
 
 const withShots = await actions.submitPlatformSupportReport.handler(ctxWithBlobs(user1), {
   kind: "problem", subject: "Crash with screenshots", message: "See attached.", language: "en", screenshots: [up1.key, up2.key],
