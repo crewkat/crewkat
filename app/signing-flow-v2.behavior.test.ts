@@ -15,7 +15,10 @@
 //     attachment — and no client email goes out when the job has none.
 //  5. "Email me a copy": emailDocumentLinkSignedCopy is signed-only,
 //     validates the address, sends through the attachment email path,
-//     and is rate-limited per link.
+//     and is rate-limited per link. F-21 (security audit 2026-12-19)
+//     added one-send-per-address-per-link on top: a repeat send to the
+//     SAME address is refused, while a DIFFERENT address still gets
+//     its one copy — section 5/5b pin that contract.
 // Client source pins for commits 2 + 3 live at the bottom of this file.
 //
 // Run from app/:  bun signing-flow-v2.behavior.test.ts
@@ -237,9 +240,17 @@ check("email-a-copy sends the signed PDF to the requested address",
   sentEmails.length === beforeCopy + 1 && sentEmails[sentEmails.length - 1]!.to === "copy@me.com"
   && sentEmails[sentEmails.length - 1]!.subject.includes("copia firmada")
   && sentEmails[sentEmails.length - 1]!.attachments?.[0]?.filename === "Concrete_pad_contract-signed.pdf");
+// F-21: one send per address per link — the repeat send to the same
+// address is refused, but a different address still receives its copy.
+await throwsAsync("email-a-copy refuses a repeat send to the same address (F-21)", () =>
+  A.emailDocumentLinkSignedCopy.handler(ctx, { token: linkA.token, email: "copy@me.com", lang: "en" }), "already emailed to that address");
+check("refused repeat send sent nothing", sentEmails.length === beforeCopy + 1);
+await A.emailDocumentLinkSignedCopy.handler(ctx, { token: linkA.token, email: "second@me.com", lang: "en" });
+check("email-a-copy still sends to a different address (F-21)",
+  sentEmails.length === beforeCopy + 2 && sentEmails[sentEmails.length - 1]!.to === "second@me.com");
 await throwsAsync("email-a-copy rejects a malformed address", () =>
   A.emailDocumentLinkSignedCopy.handler(ctx, { token: linkA.token, email: "not-an-email", lang: "en" }), "valid email");
-check("malformed address sent nothing", sentEmails.length === beforeCopy + 1);
+check("malformed address sent nothing", sentEmails.length === beforeCopy + 2);
 await throwsAsync("email-a-copy rejects a bad token", () =>
   A.emailDocumentLinkSignedCopy.handler(ctx, { token: "z".repeat(32), email: "copy@me.com", lang: "en" }));
 
@@ -253,11 +264,15 @@ check("no client copy email when the job has no client email",
   JSON.stringify(sentEmails.slice(beforeB).map((m) => [m.to, m.subject])));
 
 // --- 5b. Rate limit ------------------------------------------------------------------------------
-for (let i = 0; i < 5; i++) {
-  await A.emailDocumentLinkSignedCopy.handler(ctx, { token: linkB.token, email: "copy@me.com", lang: "en" });
+// F-21: each send must go to a fresh address (one copy per address per
+// link), so the per-link rate limit is exercised across distinct
+// addresses; the 6th request — also to a fresh address, so only the
+// limiter can refuse it — trips the limit.
+for (let i = 1; i <= 5; i++) {
+  await A.emailDocumentLinkSignedCopy.handler(ctx, { token: linkB.token, email: `copy${i}@me.com`, lang: "en" });
 }
 await throwsAsync("email-a-copy is rate-limited per link", () =>
-  A.emailDocumentLinkSignedCopy.handler(ctx, { token: linkB.token, email: "copy@me.com", lang: "en" }), "Too many email requests");
+  A.emailDocumentLinkSignedCopy.handler(ctx, { token: linkB.token, email: "copy6@me.com", lang: "en" }), "Too many email requests");
 
 // --- Source pins (commit 1) -------------------------------------------------------------------------
 const serverSrc = await readFile("server/src/actions.ts", "utf8");
