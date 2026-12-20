@@ -12,7 +12,7 @@
 // plumbing as Stripe premium (auth_users.tier = "premium"), which unlocks the
 // exact same Pro tools.
 import { defineAction, z, type Ctx } from "@hatch/space-sdk";
-import { eq, and } from "drizzle-orm";
+import { eq, and, sql } from "drizzle-orm";
 import * as schema from "./schema";
 import { privileged } from "@space/privileged";
 import { platformDb, workspaceIdentity } from "./actions";
@@ -31,6 +31,23 @@ async function assertPlayTokenOwnedBy(ctx: Ctx, db: Db, userId: number, purchase
   const linked = (await pdb.select({ id: schema.authUsers.id }).from(schema.authUsers).where(eq(schema.authUsers.playPurchaseToken, purchaseToken)).limit(1))[0]
     ?? (await pdb.select({ id: schema.authUsers.id }).from(schema.authUsers).where(eq(schema.authUsers.playLifetimePurchaseToken, purchaseToken)).limit(1))[0];
   if (linked && linked.id !== userId) throw new Error("This Google Play purchase is already linked to another Crewkat account.");
+}
+
+// F-22 (2026-12-19 deep audit): claim-first token binding. The
+// purchase row is inserted BEFORE any grant runs; the caller grants
+// only when this call won the insert ("won") or the row already
+// belongs to the same account ("own", the idempotent re-verify path).
+// Two accounts racing the same token can no longer both slip through
+// a check-then-grant window.
+async function claimPlayPurchase(db: Db, userId: number, purchaseToken: string, sku: string, orderId: string | null): Promise<"won" | "own" | "other"> {
+  try {
+    await db.insert(schema.playBillingPurchases).values({ userId, purchaseToken, orderId, sku, verifiedAt: new Date() });
+    return "won";
+  } catch {
+    const existing = (await db.select({ userId: schema.playBillingPurchases.userId }).from(schema.playBillingPurchases).where(eq(schema.playBillingPurchases.purchaseToken, purchaseToken)).limit(1))[0];
+    if (!existing) throw new Error("This Google Play purchase could not be recorded. Try again.");
+    return existing.userId === userId ? "own" : "other";
+  }
 }
 
 async function grantPlayPremium(db: Db, userId: number, verification: { orderId: string | null; expiryTimeMillis: string | null }, purchaseToken: string, sku: string) {
@@ -65,17 +82,37 @@ async function grantPlayPremium(db: Db, userId: number, verification: { orderId:
 // lifetime token lives in its own columns — the subscription token and
 // period end are left untouched, and there is no period end: it never
 // expires.
-async function grantPlayLifetimePremium(db: Db, userId: number, verification: { orderId: string | null }, purchaseToken: string, sku: string) {
+async function grantPlayLifetimePremium(db: Db, userId: number, verification: { orderId: string | null }, purchaseToken: string, sku: string): Promise<{ granted: boolean; capReached: boolean }> {
   const now = new Date();
-  await db.update(schema.authUsers).set({
-    tier: "premium",
-    subscriptionStatus: "founding_member",
+  const existingUser = (await db.select({ subscriptionStatus: schema.authUsers.subscriptionStatus }).from(schema.authUsers).where(eq(schema.authUsers.id, userId)).limit(1))[0];
+  const patch = {
+    tier: "premium" as const,
+    subscriptionStatus: "founding_member" as const,
     subscriptionCurrentPeriodEnd: null,
     cancelAtPeriodEnd: false,
     playLifetimePurchaseToken: purchaseToken,
     playLifetimeOrderId: verification.orderId,
     updatedAt: now,
-  }).where(eq(schema.authUsers.id, userId));
+  };
+  if (existingUser?.subscriptionStatus === "founding_member") {
+    // Already a founder (idempotent re-verify / restore): refresh the
+    // link unconditionally — the cap counts them once already.
+    await db.update(schema.authUsers).set(patch).where(eq(schema.authUsers.id, userId));
+  } else {
+    // F-18: the founding cap is enforced ATOMICALLY at grant time —
+    // the same conditional update the Stripe webhook grant uses —
+    // because Play purchases complete in Google's UI and can only be
+    // capped here.
+    const granted = await db.update(schema.authUsers).set(patch).where(and(eq(schema.authUsers.id, userId), sql`(SELECT COUNT(*) FROM ${schema.authUsers} WHERE ${schema.authUsers.subscriptionStatus} = 'founding_member') < 100`));
+    if (Number((granted as unknown as { rowsAffected?: number }).rowsAffected ?? 0) === 0) {
+      // Cap hit: the purchase row stays recorded (claim-first), the
+      // entitlement is NOT granted, and the event is logged to
+      // subscription_events so it surfaces for refund/manual handling.
+      await db.insert(schema.subscriptionEvents).values({ userId, eventType: "founding_cap_reached", plan: "lifetime", createdAt: now });
+      console.error(`[play-billing] founding cap reached: lifetime purchase by user ${userId} (order ${verification.orderId ?? "unknown"}) recorded but NOT granted — refund/manual handling required.`);
+      return { granted: false, capReached: true };
+    }
+  }
   // Idempotent: re-verifying the same purchase token never double-grants.
   await db.insert(schema.playBillingPurchases).values({
     userId, purchaseToken, orderId: verification.orderId, sku, verifiedAt: now,
@@ -86,6 +123,7 @@ async function grantPlayLifetimePremium(db: Db, userId: number, verification: { 
   if (!existing[0]) {
     await db.insert(schema.subscriptionEvents).values({ userId, eventType: "founding_claimed", plan: "lifetime", createdAt: now });
   }
+  return { granted: true, capReached: false };
 }
 
 export const playBillingActions = {
@@ -113,6 +151,10 @@ export const playBillingActions = {
       if (!result.configured) throw new Error("Google Play Billing is not connected yet. The owner needs to finish the Play Console setup first.");
       if (!result.verified || !result.active) throw new Error(result.error || "This Google Play purchase could not be verified.");
       await assertPlayTokenOwnedBy(ctx, db, identity.workspaceUserId, args.purchaseToken);
+      // F-22: claim the token before granting — the grant runs only
+      // on a won (or already-owned) claim.
+      const claim = await claimPlayPurchase(db, identity.workspaceUserId, args.purchaseToken, args.sku, result.orderId);
+      if (claim === "other") throw new Error("This Google Play purchase is already linked to another Crewkat account.");
       await grantPlayPremium(db, identity.workspaceUserId, result, args.purchaseToken, args.sku);
       const user = (await db.select({ subscriptionCurrentPeriodEnd: schema.authUsers.subscriptionCurrentPeriodEnd }).from(schema.authUsers).where(eq(schema.authUsers.id, identity.workspaceUserId)).limit(1))[0];
       ctx.invalidateQueries();
@@ -137,7 +179,16 @@ export const playBillingActions = {
       if (!result.configured) throw new Error("Google Play Billing is not connected yet. The owner needs to finish the Play Console setup first.");
       if (!result.verified || !result.active) throw new Error(result.error || "This Google Play purchase could not be verified.");
       await assertPlayTokenOwnedBy(ctx, db, identity.workspaceUserId, args.purchaseToken);
-      await grantPlayLifetimePremium(db, identity.workspaceUserId, result, args.purchaseToken, args.sku);
+      // F-22: claim the token before granting — the grant runs only
+      // on a won (or already-owned) claim.
+      const claim = await claimPlayPurchase(db, identity.workspaceUserId, args.purchaseToken, args.sku, result.orderId);
+      if (claim === "other") throw new Error("This Google Play purchase is already linked to another Crewkat account.");
+      // F-18: the founding cap is enforced inside the grant; on a
+      // cap hit the purchase stays recorded for refund/manual
+      // handling and the buyer is told plainly instead of being
+      // silently granted (or silently denied).
+      const grant = await grantPlayLifetimePremium(db, identity.workspaceUserId, result, args.purchaseToken, args.sku);
+      if (!grant.granted) throw new Error("All 100 founding lifetime spots have been taken. Your purchase was recorded — contact support and we will refund it or sort it out.");
       ctx.invalidateQueries();
       return { ok: true, tier: "premium" };
     },
@@ -165,9 +216,15 @@ export const playBillingActions = {
         const status = await ctx.executePrivileged(privileged.getPlayBillingStatus, {});
         const lifetime = await ctx.executePrivileged(privileged.verifyPlayLifetimePurchase, { purchaseToken: user.playLifetimePurchaseToken, sku: status.lifetimeSku });
         if (lifetime.configured && lifetime.verified && lifetime.active) {
-          await grantPlayLifetimePremium(db, user.id, lifetime, user.playLifetimePurchaseToken, status.lifetimeSku);
-          ctx.invalidateQueries();
-          return { tier: "premium", status: "founding_member", currentPeriodEnd: null };
+          const grant = await grantPlayLifetimePremium(db, user.id, lifetime, user.playLifetimePurchaseToken, status.lifetimeSku);
+          if (grant.granted) {
+            ctx.invalidateQueries();
+            return { tier: "premium", status: "founding_member", currentPeriodEnd: null };
+          }
+          // F-18 cap hit on a legacy link (token recorded before the
+          // cap was enforced, grant never landed): fall through to the
+          // subscription check WITHOUT downgrading anything — the
+          // purchase stays recorded for refund/manual handling.
         }
         if (lifetime.configured && lifetime.verified && !lifetime.active) {
           // Google affirmatively reports the lifetime purchase is gone

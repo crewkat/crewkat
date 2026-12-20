@@ -350,14 +350,41 @@ export const platformAdminPhase1Actions = {
       amountOffCents: z.number().int().positive().max(100000).optional(),
       duration: z.enum(["once", "repeating", "forever"]).default("once"),
       durationInMonths: z.number().int().min(1).max(36).default(3),
+      // F-17 (2026-12-19 deep audit): codes are bounded and can be
+      // product-scoped. Defaults keep every new code finite even when
+      // the caller specifies nothing: 100 redemptions, 90 days.
+      maxRedemptions: z.number().int().min(1).max(100_000).default(100),
+      redeemByDays: z.number().int().min(1).max(3650).default(90),
+      scope: z.enum(["all", "premium", "annual", "founding", "office", "office_founding", "bump", "credit_pack_5", "credit_pack_15"]).default("all"),
     }),
     response: z.object({ id: z.string(), code: z.string().nullable() }),
     async handler(ctx, args) {
       const { admin } = await requireTeamRole(ctx, "admin");
       const db = platformDb(ctx);
+      // Scope resolves through the SAME env-configured price the
+      // scoped checkout is built from; the privileged op turns the
+      // price into its Stripe product for the coupon's applies_to.
+      const scopePriceEnv: Record<string, string> = {
+        premium: "STRIPE_PREMIUM_PRICE_ID",
+        annual: "STRIPE_PREMIUM_ANNUAL_PRICE_ID",
+        founding: "STRIPE_FOUNDING_PRICE_ID",
+        office: "STRIPE_OFFICE_PRICE_MONTHLY",
+        office_founding: "STRIPE_OFFICE_PRICE_FOUNDING",
+        bump: "STRIPE_BUMP_PRICE_ID",
+        credit_pack_5: "STRIPE_CREDIT_PACK_5_PRICE_ID",
+        credit_pack_15: "STRIPE_CREDIT_PACK_15_PRICE_ID",
+      };
+      let appliesToPriceId: string | undefined;
+      if (args.scope && args.scope !== "all") {
+        const envName = scopePriceEnv[args.scope];
+        const priceId = envName ? process.env[envName]?.trim() : undefined;
+        if (!priceId) throw new Error(`This code cannot be scoped to ${args.scope} — ${envName} is not configured on the server.`);
+        appliesToPriceId = priceId;
+      }
       const coupon = await ctx.executePrivileged(privileged.createStripeCoupon, {
         code: args.code, percentOff: args.percentOff, amountOffCents: args.amountOffCents,
         duration: args.duration, durationInMonths: args.durationInMonths,
+        maxRedemptions: args.maxRedemptions ?? 100, redeemByDays: args.redeemByDays ?? 90, appliesToPriceId,
       });
       await db.insert(schema.promoCodeLog).values({
         stripeCouponId: coupon.id, code: coupon.code ?? args.code.toUpperCase(),
@@ -365,7 +392,7 @@ export const platformAdminPhase1Actions = {
         duration: coupon.duration, createdBy: admin.id, createdAt: new Date(),
       }).onConflictDoNothing();
       const desc = coupon.percentOff ? `${coupon.percentOff}% off` : `$${((coupon.amountOff ?? 0) / 100).toFixed(2)} off`;
-      await logAdminAction(db, admin.id, "billing.promo_create", "stripe_coupon", coupon.id, `${coupon.code} — ${desc} (${coupon.duration})`);
+      await logAdminAction(db, admin.id, "billing.promo_create", "stripe_coupon", coupon.id, `${coupon.code} — ${desc} (${coupon.duration}, max ${args.maxRedemptions ?? 100} redemptions, ${args.redeemByDays ?? 90}d, scope ${args.scope ?? "all"})`);
       ctx.invalidateQueries();
       return { id: coupon.id, code: coupon.code };
     },
