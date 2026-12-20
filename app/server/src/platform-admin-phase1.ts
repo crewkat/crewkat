@@ -351,11 +351,12 @@ export const platformAdminPhase1Actions = {
       duration: z.enum(["once", "repeating", "forever"]).default("once"),
       durationInMonths: z.number().int().min(1).max(36).default(3),
       // F-17 (2026-12-19 deep audit): codes are bounded and can be
-      // product-scoped. Defaults keep every new code finite even when
-      // the caller specifies nothing: 100 redemptions, 90 days.
-      maxRedemptions: z.number().int().min(1).max(100_000).default(100),
-      redeemByDays: z.number().int().min(1).max(3650).default(90),
-      scope: z.enum(["all", "premium", "annual", "founding", "office", "office_founding", "bump", "credit_pack_5", "credit_pack_15"]).default("all"),
+      // product-scoped. Optional here so existing admin clients keep
+      // working; the handler applies the safe defaults (100
+      // redemptions, 90 days, unscoped) whenever they are omitted.
+      maxRedemptions: z.number().int().min(1).max(100_000).optional(),
+      redeemByDays: z.number().int().min(1).max(3650).optional(),
+      scope: z.enum(["all", "premium", "annual", "founding", "office", "office_founding", "bump", "credit_pack_5", "credit_pack_15"]).optional(),
     }),
     response: z.object({ id: z.string(), code: z.string().nullable() }),
     async handler(ctx, args) {
