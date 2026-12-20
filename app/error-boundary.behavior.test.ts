@@ -40,7 +40,9 @@ check("main.tsx wraps <App /> in the root boundary",
   mainSrc.includes("<RootErrorBoundary>") && mainSrc.includes("</RootErrorBoundary>")
   && mainSrc.indexOf("<RootErrorBoundary>") < mainSrc.indexOf("<App />"));
 check("App.tsx imports the screen boundary",
-  appSrc.includes('import { ScreenErrorBoundary } from "./ErrorBoundary";'));
+  // R-01: the import line now also pulls TabErrorBoundary/QueryLoadError/
+  // useSlowPending from the same module.
+  appSrc.includes("ScreenErrorBoundary") && appSrc.includes('from "./ErrorBoundary";'));
 check("the signed-in shell wraps its screens in the screen boundary",
   appSrc.includes("<ScreenErrorBoundary") && appSrc.includes("</ScreenErrorBoundary>"));
 check("screen boundary recovery navigates Home via openRoot",
@@ -48,7 +50,8 @@ check("screen boundary recovery navigates Home via openRoot",
 check("screen boundary resets when the active screen changes",
   appSrc.includes("resetKey={JSON.stringify(screen)}"));
 check("both boundaries derive state from the caught error",
-  (boundarySrc.match(/static getDerivedStateFromError/g) ?? []).length === 2);
+  // R-01 added a third boundary (TabErrorBoundary) on the same pattern.
+  (boundarySrc.match(/static getDerivedStateFromError/g) ?? []).length === 3);
 check("fallback copy is bilingual and generic, error detail behind a disclosure",
   boundarySrc.includes("Something went wrong") && boundarySrc.includes("Algo salió mal")
   && boundarySrc.includes("Back to home") && boundarySrc.includes("Volver al inicio")

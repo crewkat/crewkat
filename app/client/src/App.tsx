@@ -53,7 +53,7 @@ import { fitPhotoBox, PROOF_PHOTO_MAX_HEIGHT } from "./pdfPhotoFit";
 import { PUSH_BANNER_SNOOZE_KEY, shouldShowPushBanner, snoozePushBannerUntil } from "./push-nudge";
 import { FieldIntelligenceScreen } from "./FieldIntelligence";
 import { CrewHome } from "./CrewHome";
-import { ScreenErrorBoundary } from "./ErrorBoundary";
+import { QueryLoadError, ScreenErrorBoundary, TabErrorBoundary, useSlowPending } from "./ErrorBoundary";
 import { signalBootReady } from "./SplashScreen";
 import { LegalDocumentPage, type LegalDocumentKind } from "./LegalPages";
 // Phase 4: Google Play Billing (Digital Goods API) for the TWA.
@@ -13283,6 +13283,10 @@ const automatedBackupApi = api as unknown as {
 function AutomaticBackupCard({ lang }: { lang: Lang }) {
   const queryClient = useQueryClient();
   const status = useQuery({ queryKey: ["backupStatus"], queryFn: () => automatedBackupApi.getBackupStatus({}), refetchInterval: 30000 });
+  // R-01: an errored status query used to render "Loading status…" forever
+  // (status.data stays undefined on error). Surface the failure + retry,
+  // and a slow state when the query stays pending past the threshold.
+  const statusSlow = useSlowPending(status.isLoading);
   const [notice, setNotice] = useState("");
   const runNow = useMutation({
     mutationFn: () => automatedBackupApi.runAutomatedBackup({ note: "" }),
@@ -13298,9 +13302,13 @@ function AutomaticBackupCard({ lang }: { lang: Lang }) {
   const dotClass = !latest ? "" : latest.status === "ok" ? "ok" : latest.status === "failed" ? "failed" : "running";
   const kindLabel = !latest ? "" : latest.kind === "weekly-full" ? (lang === "es" ? "completa" : "full") : latest.kind === "manual" ? (lang === "es" ? "manual" : "manual") : (lang === "es" ? "diaria" : "daily");
   const sizeLabel = latest?.totalBytes ? ` · ${(latest.totalBytes / 1048576).toFixed(1)} MB` : "";
-  const line = !status.data
-    ? (lang === "es" ? "Cargando estado…" : "Loading status…")
-    : !status.data.configured
+  const line = status.isError
+    ? (lang === "es" ? "No se pudo cargar el estado de las copias." : "Couldn't load backup status.")
+    : statusSlow && !status.data
+      ? (lang === "es" ? "Sigue cargando… revisa tu conexión o reinténtalo." : "Still loading… check your connection, or retry.")
+      : !status.data
+        ? (lang === "es" ? "Cargando estado…" : "Loading status…")
+        : !status.data.configured
       ? (lang === "es" ? "Sin configurar: falta BACKUP_ALERT_EMAIL en el servidor." : "Not configured: BACKUP_ALERT_EMAIL is missing on the server.")
       : !latest
         ? (lang === "es" ? "Aún no hay copias automáticas. La primera se hará esta noche." : "No automatic backups yet. The first runs tonight.")
@@ -13315,6 +13323,11 @@ function AutomaticBackupCard({ lang }: { lang: Lang }) {
     <div className="auto-backup-card">
       <strong>{lang === "es" ? "Copias automáticas" : "Automatic backups"}</strong>
       <p className="auto-backup-line"><span className={`backup-dot ${dotClass}`} aria-hidden="true" />{line}</p>
+      {(status.isError || (statusSlow && !status.data)) && (
+        <button type="button" className="secondary-button" onClick={() => void status.refetch()}>
+          {lang === "es" ? "Reintentar" : "Retry"}
+        </button>
+      )}
       <p className="privacy-note">{lang === "es"
         ? "El servidor guarda una copia diaria y una copia completa con fotos cada domingo, y las envía por correo."
         : "The server saves a daily snapshot and a full copy with photos every Sunday, and emails them offsite."}</p>
@@ -15177,8 +15190,8 @@ function PlatformAdminScreen({ lang, onBack, setScreen, initialTab, initialRefun
   useEffect(() => { if (initialTab) setTab(initialTab); }, [initialTab]);
   useEffect(() => { if (initialRefundEmail !== undefined) setRefundEmail(initialRefundEmail); }, [initialRefundEmail]);
   const t = lang === "es"
-    ? { title: "Administración de la plataforma", denied: "No disponible", deniedBody: "Esta área es para el equipo de la plataforma (admins, soporte, moderadores).", analytics: "Analíticas", support: "Soporte", queue: "Moderación", users: "Usuarios", refunds: "Facturación", settings: "Ajustes", backup: "Copia del servidor", audit: "Registro", broadcasts: "Difusión", verification: "Verificación", revenue: "Ingresos", flags: "Flags", abuse: "Abuso" }
-    : { title: "Platform admin", denied: "Not available", deniedBody: "This area is for the platform team (admins, support, moderators).", analytics: "Analytics", support: "Support", queue: "Moderation", users: "Users", refunds: "Billing", settings: "Settings", backup: "Server backup", audit: "Audit log", broadcasts: "Broadcasts", verification: "Verification", revenue: "Revenue", flags: "Flags", abuse: "Abuse" };
+    ? { title: "Administración de la plataforma", denied: "No disponible", deniedBody: "Esta área es para el equipo de la plataforma (admins, soporte, moderadores).", loadingRole: "Cargando tu acceso…", analytics: "Analíticas", support: "Soporte", queue: "Moderación", users: "Usuarios", refunds: "Facturación", settings: "Ajustes", backup: "Copia del servidor", audit: "Registro", broadcasts: "Difusión", verification: "Verificación", revenue: "Ingresos", flags: "Flags", abuse: "Abuso" }
+    : { title: "Platform admin", denied: "Not available", deniedBody: "This area is for the platform team (admins, support, moderators).", loadingRole: "Loading your access…", analytics: "Analytics", support: "Support", queue: "Moderation", users: "Users", refunds: "Billing", settings: "Settings", backup: "Server backup", audit: "Audit log", broadcasts: "Broadcasts", verification: "Verification", revenue: "Revenue", flags: "Flags", abuse: "Abuse" };
   const myRoleQuery = useQuery({ queryKey: ["pa-my-team-role"], queryFn: () => api.adminMyTeamRole({}), staleTime: 60000 });
   const teamRole: string | null = auth?.user.isPlatformAdmin ? "admin" : (myRoleQuery.data?.role ?? null);
   // Server backup tab: platform admins ONLY — the exact flag
@@ -15195,8 +15208,19 @@ function PlatformAdminScreen({ lang, onBack, setScreen, initialTab, initialRefun
     return false;
   });
   useEffect(() => { if (teamRole && !visibleTabs.includes(tab)) setTab(teamRole === "admin" ? "analytics" : "support"); }, [teamRole]);
+  // R-01: the denied/loading states must never render an empty body, and a
+  // failed role lookup is NOT a denial — show the error with a retry.
+  const roleSlow = useSlowPending(!teamRole && myRoleQuery.isLoading);
   if (!teamRole) {
-    return <main className="page"><PageHeader lang={lang} title={t.title} onBack={onBack} /><div className="market-empty"><h2>{t.denied}</h2><p>{t.deniedBody}</p></div></main>;
+    return <main className="page"><PageHeader lang={lang} title={t.title} onBack={onBack} />
+      {myRoleQuery.isError
+        ? <QueryLoadError lang={lang} onRetry={() => void myRoleQuery.refetch()} detail={actionErrorMessage(myRoleQuery.error)} />
+        : myRoleQuery.isLoading
+          ? (roleSlow
+            ? <QueryLoadError lang={lang} slow onRetry={() => void myRoleQuery.refetch()} />
+            : <div className="market-empty"><p>{t.loadingRole}</p></div>)
+          : <div className="market-empty"><h2>{t.denied}</h2><p>{t.deniedBody}</p></div>}
+    </main>;
   }
   return <main className="page pa-page">
     <PageHeader lang={lang} title={t.title} onBack={onBack} />
@@ -15208,20 +15232,36 @@ function PlatformAdminScreen({ lang, onBack, setScreen, initialTab, initialRefun
     {/* Admin panel Phase 2: support/moderator team members don't see the
         Settings tab, so their own 2FA setup lives in this strip. */}
     {teamRole && teamRole !== "admin" && <div className="pa-card" style={{ margin: "2px 0 12px" }}><PATotpSelfSetup lang={lang} compact /></div>}
-    {tab === "analytics" && <PAAnalyticsTab lang={lang} />}
-    {tab === "support" && <PASupportTab lang={lang} />}
-    {tab === "queue" && <PAQueueTab lang={lang} />}
-    {tab === "users" && <PAUsersTab lang={lang} setScreen={setScreen} />}
-    {tab === "refunds" && <PABillingTab lang={lang} initialEmail={refundEmail} />}
-    {tab === "settings" && <PASettingsTab lang={lang} />}
-    {tab === "backup" && isPlatformAdmin && <PABackupTab lang={lang} />}
-    {tab === "audit" && <PAAuditTab lang={lang} />}
-    {tab === "broadcasts" && <PABroadcastsTab lang={lang} />}
-    {tab === "verification" && <PAVerificationTab lang={lang} />}
-    {tab === "revenue" && <PARevenueTab lang={lang} />}
-    {tab === "flags" && <PAFlagsTab lang={lang} />}
-    {tab === "abuse" && <PAAbuseTab lang={lang} />}
+    {/* R-01: each tab's content sits in its own error boundary (keyed by
+        tab, so switching tabs gets a fresh boundary) — one tab's render
+        throw shows that tab's fallback with Retry; the header and tab bar
+        above always survive. */}
+    <TabErrorBoundary key={tab} lang={lang} resetKey={tab}>
+      {tab === "analytics" && <PAAnalyticsTab lang={lang} />}
+      {tab === "support" && <PASupportTab lang={lang} />}
+      {tab === "queue" && <PAQueueTab lang={lang} />}
+      {tab === "users" && <PAUsersTab lang={lang} setScreen={setScreen} />}
+      {tab === "refunds" && <PABillingTab lang={lang} initialEmail={refundEmail} />}
+      {tab === "settings" && <PASettingsTab lang={lang} />}
+      {tab === "backup" && isPlatformAdmin && <PABackupTab lang={lang} />}
+      {tab === "audit" && <PAAuditTab lang={lang} />}
+      {tab === "broadcasts" && <PABroadcastsTab lang={lang} />}
+      {tab === "verification" && <PAVerificationTab lang={lang} />}
+      {tab === "revenue" && <PARevenueTab lang={lang} />}
+      {tab === "flags" && <PAFlagsTab lang={lang} />}
+      {tab === "abuse" && <PAAbuseTab lang={lang} />}
+    </TabErrorBoundary>
   </main>;
+}
+
+// R-01: loading gate for query-driven tabs/sections. Renders the plain
+// loading block while the query is fresh, and swaps to the shared
+// "still loading — check connection / Retry" state once the query has
+// been pending past the slow threshold, so no tab can spin forever.
+function PASlowGate({ lang, onRetry }: { lang: Lang; onRetry: () => void }) {
+  const slow = useSlowPending(true);
+  if (slow) return <QueryLoadError lang={lang} slow onRetry={onRetry} />;
+  return <div className="loading-block" aria-label={lang === "es" ? "Cargando…" : "Loading…"} />;
 }
 
 // Platform admin Phase 1 visual language (Danny's 2026-10-09 render):
@@ -15299,7 +15339,7 @@ function PAAnalyticsTab({ lang }: { lang: Lang }) {
         mrr: "Ingresos mensuales", founding: "Fundadores", cancelled: "Cancelados (30d)", churn: "Abandono",
         signupsChart: "Registros — últimos 30 días", subsChart: "Suscripciones — últimos 30 días", cancelChart: "Cancelaciones — últimos 30 días",
         whyLeave: "Por qué se van", recentSignups: "Registros recientes", recentEvents: "Actividad reciente",
-        noData: "Sin datos de cancelación todavía.", loading: "Cargando analíticas…",
+        noData: "Sin datos de cancelación todavía.", loading: "Cargando analíticas…", loadError: "No se pudieron cargar las analíticas.", retry: "Reintentar",
         marketplace: "Marketplace", growth: "Crecimiento",
         listingsTotal: "Anuncios totales", listingsActive: "Anuncios activos", listings30d: "Anuncios (30d)",
         intentSplit: "Se busca / Disponible",
@@ -15316,7 +15356,7 @@ function PAAnalyticsTab({ lang }: { lang: Lang }) {
         mrr: "Monthly revenue", founding: "Founders", cancelled: "Cancelled (30d)", churn: "Churn",
         signupsChart: "Signups — last 30 days", subsChart: "Subscriptions — last 30 days", cancelChart: "Cancellations — last 30 days",
         whyLeave: "Why they leave", recentSignups: "Recent signups", recentEvents: "Recent activity",
-        noData: "No cancellation data yet.", loading: "Loading analytics…",
+        noData: "No cancellation data yet.", loading: "Loading analytics…", loadError: "Could not load analytics.", retry: "Retry",
         marketplace: "Marketplace", growth: "Growth",
         listingsTotal: "Total listings", listingsActive: "Active listings", listings30d: "Listings (30d)",
         intentSplit: "Need / Offer",
@@ -15330,7 +15370,19 @@ function PAAnalyticsTab({ lang }: { lang: Lang }) {
   const reasonLabels: Record<string, string> = lang === "es"
     ? { too_expensive: "Muy caro", not_using_enough: "No lo usa lo suficiente", missing_features: "Faltan funciones", switched_tool: "Cambió de herramienta", business_closed: "Cerró el negocio", temporary_break: "Pausa temporal", other: "Otro" }
     : { too_expensive: "Too expensive", not_using_enough: "Not using it enough", missing_features: "Missing features", switched_tool: "Switched tools", business_closed: "Business closed", temporary_break: "Temporary break", other: "Other" };
-  if (overview.isLoading || mkt.isLoading || growth.isLoading) return <div className="market-empty"><p>{t.loading}</p></div>;
+  // R-01: a failed analytics query must render a visible error + Retry —
+  // never the loading state — and a query pending past ~15 s swaps the
+  // spinner for a "still loading" state with a Retry. (Production, Dec 20:
+  // this tab hung on "Loading analytics…" forever.)
+  const analyticsQueries = [overview, charts, cancellations, activity, mkt, growth];
+  const firstError = analyticsQueries.find((q) => q.isError);
+  const analyticsSlow = useSlowPending(overview.isLoading || mkt.isLoading || growth.isLoading);
+  const refetchAnalytics = () => { for (const q of analyticsQueries) void q.refetch(); };
+  if (firstError) return <div className="market-empty" role="alert"><h2>{t.loadError}</h2><p>{actionErrorMessage(firstError.error)}</p><button type="button" className="primary-button" onClick={refetchAnalytics}>{t.retry}</button></div>;
+  if (overview.isLoading || mkt.isLoading || growth.isLoading) {
+    if (analyticsSlow) return <QueryLoadError lang={lang} slow onRetry={refetchAnalytics} />;
+    return <div className="market-empty"><p>{t.loading}</p></div>;
+  }
   const o = overview.data;
   const maxReason = Math.max(1, ...(cancellations.data?.byReason.map((r) => r.count) ?? [1]));
   const stats: { icon: string; value: string; label: string }[] = [
@@ -15608,7 +15660,7 @@ function PASupportTab({ lang }: { lang: Lang }) {
     ? { loading: "Cargando…", empty: "Sin mensajes de soporte.", emptyBody: "Los reportes enviados desde la app aparecerán aquí.", loadError: "No se pudo cargar el buzón de soporte.", retry: "Reintentar", by: "por", replies: "respuestas", open: "Abierto", resolved: "Resuelto", unread: "Sin leer", markResolved: "Marcar resuelto", reopen: "Reabrir", markRead: "Marcar leído", markUnread: "Marcar sin leer", back: "Atrás", title: "Solicitudes de soporte", crewkatSupport: "Soporte de Crewkat", you: "Tú", all: "Todos", unassigned: "Sin asignar", priority: "Prioridad", assignee: "Asignado", searchPlaceholder: "Buscar asunto, mensaje, nombre, correo…", notesTitle: "Notas del equipo — no visibles para el usuario", notesWord: "notas", notesEmpty: "Aún no hay notas internas.", notePlaceholder: "Añade una nota interna…", addNote: "Añadir nota" }
     : { loading: "Loading…", empty: "No support messages.", emptyBody: "Reports sent from inside the app will show up here.", loadError: "Could not load the support inbox.", retry: "Retry", by: "by", replies: "replies", open: "Open", resolved: "Resolved", unread: "Unread", markResolved: "Mark resolved", reopen: "Reopen", markRead: "Mark read", markUnread: "Mark unread", back: "Back", title: "Support requests", crewkatSupport: "Crewkat support", you: "You", all: "All", unassigned: "Unassigned", priority: "Priority", assignee: "Assignee", searchPlaceholder: "Search subject, message, name, email…", notesTitle: "Team notes — not visible to the user", notesWord: "notes", notesEmpty: "No internal notes yet.", notePlaceholder: "Add an internal note…", addNote: "Add note" };
   if (openId !== null) return <PASupportThreadView lang={lang} reportId={openId} onBack={() => setOpenId(null)} t={t} />;
-  if (query.isLoading) return <div className="loading-block" aria-label={t.loading} />;
+  if (query.isLoading) return <PASlowGate lang={lang} onRetry={() => void query.refetch()} />;
   if (query.isError) return <div className="market-empty"><h2>{t.loadError}</h2><p>{actionErrorMessage(query.error)}</p><button type="button" className="primary-button" onClick={() => query.refetch()}>{t.retry}</button></div>;
   const reports = query.data?.reports ?? [];
   const teamMembers = (team.data?.members ?? []).filter((m) => m.role === "admin" || m.role === "support");
@@ -15721,7 +15773,7 @@ function PASupportThreadView({ lang, reportId, onBack, t }: { lang: Lang; report
     onSuccess: () => { setNoteDraft(""); setNoteError(""); qc.invalidateQueries({ queryKey: ["pa-support-notes", reportId] }); qc.invalidateQueries({ queryKey: ["pa-support-inbox"] }); },
     onError: (caught) => setNoteError(actionErrorMessage(caught)),
   });
-  if (query.isLoading) return <div className="loading-block" aria-label={t.loading} />;
+  if (query.isLoading) return <PASlowGate lang={lang} onRetry={() => void query.refetch()} />;
   if (query.isError || !query.data) return <div className="market-empty"><h2>{t.loadError}</h2>{query.isError && <p>{actionErrorMessage(query.error)}</p>}<button type="button" className="primary-button" onClick={onBack}>{t.back}</button></div>;
   const { report, replies } = query.data;
   const you = lang === "es" ? "Tú" : "You";
@@ -15850,7 +15902,7 @@ function PAQueueTab({ lang }: { lang: Lang }) {
   const t = lang === "es"
     ? { loading: "Cargando…", empty: "No hay publicaciones por revisar.", emptyBody: "Las publicaciones rechazadas automáticamente o reportadas aparecerán aquí.", loadError: "No se pudo cargar la cola de moderación.", retry: "Reintentar", note: "Nota (opcional)", approve: "Aprobar", remove: "Eliminar", removeTitle: "¿Eliminar esta publicación?", removeBody: "Se ocultará del Marketplace y no podrá volver a publicarse sin revisión.", cancel: "Cancelar", confirmRemove: "Eliminar publicación", reports: "reportes", autoRejected: "Rechazo automático", pendingReview: "En revisión", by: "por" }
     : { loading: "Loading…", empty: "Nothing to review.", emptyBody: "Auto-rejected or reported listings will appear here.", loadError: "Could not load the moderation queue.", retry: "Retry", note: "Note (optional)", approve: "Approve", remove: "Remove", removeTitle: "Remove this listing?", removeBody: "It will be hidden from the Marketplace.", cancel: "Cancel", confirmRemove: "Remove listing", reports: "reports", autoRejected: "Auto-rejected", pendingReview: "Pending review", by: "by" };
-  if (query.isLoading) return <div className="loading-block" aria-label={t.loading} />;
+  if (query.isLoading) return <PASlowGate lang={lang} onRetry={() => void query.refetch()} />;
   if (query.isError) return <div className="market-empty"><h2>{t.loadError}</h2><p>{actionErrorMessage(query.error)}</p><button type="button" className="primary-button" onClick={() => query.refetch()}>{t.retry}</button></div>;
   const items = query.data?.queue ?? [];
   return <div className="pa-list">
@@ -15905,12 +15957,12 @@ function PAUserReportsSection({ lang }: { lang: Lang }) {
     onError: (caught) => setError(actionErrorMessage(caught)),
   });
   const t = lang === "es"
-    ? { title: "Reportes de usuarios y mensajes", empty: "Sin reportes abiertos.", dismiss: "Descartar", actioned: "Actuar", hide: "Ocultar mensaje", ban: "Bloquear usuario", note: "Nota", by: "por" }
-    : { title: "User & message reports", empty: "No open reports.", dismiss: "Dismiss", actioned: "Mark actioned", hide: "Hide message", ban: "Ban user", note: "Note", by: "by" };
+    ? { title: "Reportes de usuarios y mensajes", empty: "Sin reportes abiertos.", dismiss: "Descartar", actioned: "Actuar", hide: "Ocultar mensaje", ban: "Bloquear usuario", note: "Nota", by: "por", loadError: "No se pudieron cargar los reportes.", retry: "Reintentar" }
+    : { title: "User & message reports", empty: "No open reports.", dismiss: "Dismiss", actioned: "Mark actioned", hide: "Hide message", ban: "Ban user", note: "Note", by: "by", loadError: "Could not load reports.", retry: "Retry" };
   const reports = query.data?.reports ?? [];
   return <section className="pa-bill-section"><h3>{t.title} ({reports.length})</h3>
     {error && <p className="status error">{error}</p>}
-    {query.isLoading ? <div className="loading-block" /> : !reports.length ? <p className="pa-why-empty">{t.empty}</p> : reports.map((r) => (
+    {query.isLoading ? <div className="loading-block" /> : query.isError ? <div className="market-empty"><h2>{t.loadError}</h2><p>{actionErrorMessage(query.error)}</p><button type="button" className="primary-button" onClick={() => void query.refetch()}>{t.retry}</button></div> : !reports.length ? <p className="pa-why-empty">{t.empty}</p> : reports.map((r) => (
       <article key={r.id} className="pa-card">
         <div className="pa-card-head"><div><h3>{r.targetType === "user" ? r.targetName : `"${r.targetName}"`}</h3><small>{r.targetType} #{r.targetId} · {t.by} {r.reporterName} · {new Date(r.createdAt).toLocaleDateString(lang === "es" ? "es-US" : "en-US")}</small></div>
           <span className="pa-badge pending_review">{r.reason}</span></div>
@@ -15962,7 +16014,7 @@ function PAKeywordRulesSection({ lang }: { lang: Lang }) {
         capTitle: "New-account limit", perDay: "listings/day", forDays: "for (days)", save: "Save" };
   return <section className="pa-bill-section"><h3>{t.title}</h3>
     {error && <p className="status error">{error}</p>}
-    {query.isLoading ? <div className="loading-block" /> : <>
+    {query.isLoading ? <div className="loading-block" /> : query.isError ? <p className="status error" role="alert">{lang === "es" ? "No se pudieron cargar las reglas." : "Could not load the rules."} <button type="button" className="secondary-button" onClick={() => void query.refetch()}>{lang === "es" ? "Reintentar" : "Retry"}</button></p> : <>
       {(query.data?.rules ?? []).map((r) => (
         <div key={r.id} className="pa-rule-row">
           <code>{r.pattern}</code>
@@ -16267,7 +16319,7 @@ function PABillingTab({ lang, initialEmail }: { lang: Lang; initialEmail?: strin
         planName: "Nombre del plan", planPrice: "Precio (USD/mes o año)", planInterval: "Intervalo", monthly: "Mensual", yearly: "Anual",
         save: "Guardar", saved: "Guardado ✓", stripePriceNote: "El precio vivo de Stripe (price_1UK81ZAZoTlhRfFcUEqPjzxa) no se toca aquí — esto edita solo los metadatos del plan.",
         officeFounding: "Empresas fundadoras de Office",
-        timesRedeemed: "usos", loading: "Cargando…" }
+        timesRedeemed: "usos", loading: "Cargando…", loadError: "No se pudo cargar esta sección." }
     : { failed: "Failed payments", payments: "Payments", subscriptions: "Subscriptions", promos: "Promo codes", plans: "Plans & pricing", refunds: "Refunds",
         noFailed: "No failed payments. 🎉", retry: "Retry", attempts: "attempts", unconfigured: "Stripe is not configured.",
         all: "All", active: "Active", trialing: "Trialing", pastDue: "Past due", canceled: "Canceled",
@@ -16277,7 +16329,7 @@ function PABillingTab({ lang, initialEmail }: { lang: Lang; initialEmail?: strin
         planName: "Plan name", planPrice: "Price (USD/mo or yr)", planInterval: "Interval", monthly: "Monthly", yearly: "Yearly",
         save: "Save", saved: "Saved ✓", stripePriceNote: "The live Stripe Price (price_1UK81ZAZoTlhRfFcUEqPjzxa) is never rewritten here — this edits plan metadata only.",
         officeFounding: "Office founding grants",
-        timesRedeemed: "uses", loading: "Loading…" };
+        timesRedeemed: "uses", loading: "Loading…", loadError: "Could not load this section." };
   return <div className="pa-list">
     <PAFailedPayments lang={lang} t={t} />
     <PAPaymentsSection lang={lang} t={t} />
@@ -16346,6 +16398,7 @@ function PARefundSection({ lang, initialEmail }: { lang: Lang; initialEmail?: st
 function PAFailedPayments({ lang, t }: { lang: Lang; t: Record<string, string> }) {
   const query = useQuery({ queryKey: ["pa-failed-payments"], queryFn: () => api.adminFailedPayments({}) });
   if (query.isLoading) return <section className="pa-bill-section"><h3>{t.failed}</h3><div className="loading-block" /></section>;
+  if (query.isError) return <section className="pa-bill-section"><h3>{t.failed}</h3><div className="market-empty"><h2>{t.loadError}</h2><p>{actionErrorMessage(query.error)}</p><button type="button" className="primary-button" onClick={() => void query.refetch()}>{t.retry}</button></div></section>;
   if (!query.data?.configured) return <section className="pa-bill-section"><h3>{t.failed}</h3><p className="pa-muted">{t.unconfigured}</p></section>;
   const failed = query.data.failed;
   return <section className="pa-bill-section"><h3>{t.failed} ({failed.length})</h3>
@@ -16362,6 +16415,7 @@ function PAFailedPayments({ lang, t }: { lang: Lang; t: Record<string, string> }
 function PAPaymentsSection({ lang, t }: { lang: Lang; t: Record<string, string> }) {
   const query = useQuery({ queryKey: ["pa-payments"], queryFn: () => api.adminPaymentsList({ limit: 25 }) });
   if (query.isLoading) return <section className="pa-bill-section"><h3>{t.payments}</h3><div className="loading-block" /></section>;
+  if (query.isError) return <section className="pa-bill-section"><h3>{t.payments}</h3><div className="market-empty"><h2>{t.loadError}</h2><p>{actionErrorMessage(query.error)}</p><button type="button" className="primary-button" onClick={() => void query.refetch()}>{t.retry}</button></div></section>;
   if (!query.data?.configured) return <section className="pa-bill-section"><h3>{t.payments}</h3><p className="pa-muted">{t.unconfigured}</p></section>;
   return <section className="pa-bill-section"><h3>{t.payments}</h3>
     {(query.data.charges ?? []).map((c) => (
@@ -16383,7 +16437,7 @@ function PASubscriptionsSection({ lang, t }: { lang: Lang; t: Record<string, str
         {(["all", "active", "trialing", "past_due", "canceled"] as const).map((v) => <option key={v} value={v}>{t[v === "past_due" ? "pastDue" : v]}</option>)}
       </select>
     </div>
-    {query.isLoading ? <div className="loading-block" /> : !query.data?.configured ? <p className="pa-muted">{t.unconfigured}</p> :
+    {query.isLoading ? <div className="loading-block" /> : query.isError ? <div className="market-empty"><h2>{t.loadError}</h2><p>{actionErrorMessage(query.error)}</p><button type="button" className="primary-button" onClick={() => void query.refetch()}>{t.retry}</button></div> : !query.data?.configured ? <p className="pa-muted">{t.unconfigured}</p> :
       (query.data.subscriptions ?? []).map((sub) => (
         <article key={sub.id} className="pa-card">
           <div className="pa-card-head"><div><h3>${(sub.amountCents / 100).toFixed(2)}/{sub.interval}</h3><small>{sub.customerEmail ?? sub.customerId}</small><small className="mono">{sub.id}</small></div>
@@ -16437,7 +16491,7 @@ function PAPromoSection({ t }: { lang: Lang; t: Record<string, string> }) {
         <button type="button" className="primary-button" disabled={create.isPending || !code.trim() || !value.trim()} onClick={() => create.mutate()}>{create.isPending ? t.creating : t.create}</button>
       </div>
     </article>
-    {query.isLoading ? <div className="loading-block" /> : !query.data?.configured ? <p className="pa-muted">{t.unconfigured}</p> :
+    {query.isLoading ? <div className="loading-block" /> : query.isError ? <div className="market-empty"><h2>{t.loadError}</h2><p>{actionErrorMessage(query.error)}</p><button type="button" className="primary-button" onClick={() => void query.refetch()}>{t.retry}</button></div> : !query.data?.configured ? <p className="pa-muted">{t.unconfigured}</p> :
       (query.data.coupons ?? []).map((c) => (
         <div key={c.id} className="pa-rule-row">
           <code>{c.code ?? c.id}</code>
@@ -16479,7 +16533,7 @@ function PAPlansSection({ t }: { lang: Lang; t: Record<string, string> }) {
     {saved && <p className="status auth-success">{t.saved}</p>}
     <p className="pa-muted">{t.stripePriceNote}</p>
     {query.data ? <p className="pa-muted">{t.officeFounding}: {query.data.officeFoundingGrants} / {query.data.officeFoundingTotal}</p> : null}
-    {query.isLoading ? <div className="loading-block" /> : <article className="pa-card">
+    {query.isLoading ? <div className="loading-block" /> : query.isError ? <div className="market-empty"><h2>{t.loadError}</h2><p>{actionErrorMessage(query.error)}</p><button type="button" className="primary-button" onClick={() => void query.refetch()}>{t.retry}</button></div> : <article className="pa-card">
       <div className="pa-search-row"><label><span>{t.planName}</span><input value={name} onChange={(e) => setName(e.target.value)} maxLength={80} /></label></div>
       <div className="pa-filters">
         <label><span className="pa-muted">{t.planPrice}</span><input inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} style={{ maxWidth: 110 }} /></label>
@@ -16535,7 +16589,7 @@ function PASettingsTab({ lang }: { lang: Lang }) {
   const t = lang === "es"
     ? { loading: "Cargando…", loadError: "No se pudieron cargar los ajustes.", retry: "Reintentar", save: "Guardar ajustes", saving: "Guardando…", saved: "Ajustes guardados.", on: "Activado", off: "Apagado", bannerPlaceholder: "Escribe el anuncio…" }
     : { loading: "Loading…", loadError: "Could not load settings.", retry: "Retry", save: "Save settings", saving: "Saving…", saved: "Settings saved.", on: "On", off: "Off", bannerPlaceholder: "Type the announcement…" };
-  if (query.isLoading) return <div className="loading-block" aria-label={t.loading} />;
+  if (query.isLoading) return <PASlowGate lang={lang} onRetry={() => void query.refetch()} />;
   if (query.isError || !query.data) return <div className="market-empty"><h2>{t.loadError}</h2><p>{query.isError ? actionErrorMessage(query.error) : ""}</p><button type="button" className="primary-button" onClick={() => query.refetch()}>{t.retry}</button></div>;
   const defs = query.data.defs.slice().sort((a, b) => order.indexOf(a.key) - order.indexOf(b.key)).filter((d) => !PLATFORM_MANAGED_SETTING_KEYS.has(d.key));
   return <div className="pa-list">
@@ -16602,6 +16656,7 @@ function PAMaintenanceSection({ lang }: { lang: Lang }) {
   return <div className="pa-card">
     <div className="pa-card-head"><div><h3>{t.title}</h3></div></div>
     {error && <p className="status error">{error}</p>}
+    {query.isError && <p className="status error" role="alert">{lang === "es" ? "No se pudo cargar el estado de mantenimiento." : "Could not load maintenance status."} <button type="button" className="secondary-button" onClick={() => void query.refetch()}>{lang === "es" ? "Reintentar" : "Retry"}</button></p>}
     {saved && <p className="status auth-success">{t.saved}</p>}
     <label className="pa-switch"><span><strong>{t.toggle}</strong><small>{t.hint}</small></span><Switch checked={enabled} onChange={setEnabled} /></label>
     <label className="pa-field"><span><strong>{t.message}</strong></span><input value={message} maxLength={300} placeholder={t.messagePh} onChange={(e) => setMessage(e.target.value)} /></label>
@@ -16778,6 +16833,7 @@ function PATotpSelfSetup({ lang, compact }: { lang: Lang; compact?: boolean }) {
     onError: (caught) => setError(actionErrorMessage(caught)),
   });
   if (status.isLoading) return <div className="loading-block" aria-label={t.loading} />;
+  if (status.isError) return <p className="status error" role="alert">{lang === "es" ? "No se pudo cargar el estado de 2FA." : "Could not load 2FA status."} <button type="button" className="secondary-button" onClick={() => void status.refetch()}>{lang === "es" ? "Reintentar" : "Retry"}</button></p>;
   const verified = status.data?.verified ?? false;
   return <div style={compact ? undefined : { display: "grid", gap: 10 }}>
     {error && <p className="status error">{error}</p>}
@@ -16890,7 +16946,7 @@ function PAAuditTab({ lang }: { lang: Lang }) {
     </div>
     {(actionInput || targetType || from || to) && <button type="button" className="secondary-button" onClick={clear}>{t.clear}</button>}
   </div>;
-  if (query.isLoading) return <div className="loading-block" aria-label={t.loading} />;
+  if (query.isLoading) return <PASlowGate lang={lang} onRetry={() => void query.refetch()} />;
   if (query.isError) return <div className="market-empty"><h2>{t.loadError}</h2><p>{actionErrorMessage(query.error)}</p><button type="button" className="primary-button" onClick={() => query.refetch()}>{t.retry}</button></div>;
   if (!data?.entries.length) return <div className="pa-list">{filters}<div className="market-empty"><h2>{t.empty}</h2></div></div>;
   return <div className="pa-list">
@@ -16975,7 +17031,7 @@ function PAVerificationTab({ lang }: { lang: Lang }) {
     onSuccess: async () => { setError(""); await qc.invalidateQueries({ queryKey: ["pa-verification"] }); },
     onError: (caught) => setError(actionErrorMessage(caught)),
   });
-  if (query.isLoading) return <div className="loading-block" aria-label={t.loading} />;
+  if (query.isLoading) return <PASlowGate lang={lang} onRetry={() => void query.refetch()} />;
   if (query.isError || !query.data) return <div className="market-empty"><h2>{t.loadError}</h2><button type="button" className="primary-button" onClick={() => query.refetch()}>{t.retry}</button></div>;
   if (!query.data.businesses.length) return <div className="market-empty"><p>{t.empty}</p></div>;
   const statusLabel = (s: string) => s === "verified" ? t.verified : s === "rejected" ? t.rejected : t.pending;
@@ -17004,7 +17060,7 @@ function PARevenueTab({ lang }: { lang: Lang }) {
     ? { loading: "Cargando…", loadError: "No se pudo cargar.", retry: "Reintentar", mrr: "Ingresos mensuales (Stripe)", active: "Suscripciones activas", trialing: "En prueba", failed: "Pagos fallidos", local: "Premium en la app", unconfigured: "Stripe no está configurado en el servidor.", cached: "Actualizado" }
     : { loading: "Loading…", loadError: "Could not load.", retry: "Retry", mrr: "MRR (Stripe)", active: "Active subscriptions", trialing: "Trialing", failed: "Failed payments", local: "Premium in app", unconfigured: "Stripe is not configured on the server.", cached: "Updated" };
   const query = useQuery({ queryKey: ["pa-revenue"], queryFn: () => api.adminRevenueDashboard({}), staleTime: 60_000 });
-  if (query.isLoading) return <div className="loading-block" aria-label={t.loading} />;
+  if (query.isLoading) return <PASlowGate lang={lang} onRetry={() => void query.refetch()} />;
   if (query.isError || !query.data) return <div className="market-empty"><h2>{t.loadError}</h2><p>{query.isError ? actionErrorMessage(query.error) : ""}</p><button type="button" className="primary-button" onClick={() => query.refetch()}>{t.retry}</button></div>;
   const d = query.data;
   const money = d.mrrDollars != null ? `$${d.mrrDollars.toFixed(0)}` : "—";
@@ -17039,7 +17095,7 @@ function PAFlagsTab({ lang }: { lang: Lang }) {
     signups_enabled: { en: "New registrations", es: "Nuevos registros" },
     broadcasts_enabled: { en: "Broadcast pushes", es: "Difusiones push" },
   };
-  if (query.isLoading) return <div className="loading-block" aria-label={t.loading} />;
+  if (query.isLoading) return <PASlowGate lang={lang} onRetry={() => void query.refetch()} />;
   if (query.isError || !query.data) return <div className="market-empty"><h2>{t.loadError}</h2><button type="button" className="primary-button" onClick={() => query.refetch()}>{t.retry}</button></div>;
   return <div className="pa-list">
     {error && <p className="status error">{error}</p>}
@@ -17098,7 +17154,7 @@ function PAAbuseTab({ lang }: { lang: Lang }) {
     onSuccess: async () => { setError(""); await refresh(); },
     onError: (caught) => setError(actionErrorMessage(caught)),
   });
-  if (query.isLoading) return <div className="loading-block" aria-label={t.loading} />;
+  if (query.isLoading) return <PASlowGate lang={lang} onRetry={() => void query.refetch()} />;
   if (query.isError || !query.data) return <div className="market-empty"><h2>{t.loadError}</h2><button type="button" className="primary-button" onClick={() => query.refetch()}>{t.retry}</button></div>;
   const d = query.data;
   return <div className="pa-list">
@@ -17248,6 +17304,9 @@ function AdminScreen({ lang, onBack }: { lang: Lang; onBack: () => void }) {
           reset: "Restablecer valores",
           noInbox: "No hay solicitudes con estos filtros.",
           noRows: "No hay filas guardadas.",
+          loading: "Cargando…",
+          loadError: "No se pudo cargar el panel de administración.",
+          retry: "Reintentar",
           ownerOnly: "Esta área solo está disponible para propietarios.",
           recent: "Filas recientes",
           rows: "filas",
@@ -17271,15 +17330,38 @@ function AdminScreen({ lang, onBack }: { lang: Lang; onBack: () => void }) {
           reset: "Reset to defaults",
           noInbox: "No requests match these filters.",
           noRows: "No stored rows yet.",
+          loading: "Loading…",
+          loadError: "Could not load the admin panel.",
+          retry: "Retry",
           ownerOnly: "This area is available to owners only.",
           recent: "Recent rows",
           rows: "rows",
         };
+  // R-01: this gate used to render header + an empty loading block for
+  // BOTH the pending and the error case — an errored getAdminConsole was
+  // indistinguishable from a blank screen (production, Dec 20). Errors and
+  // slow loads now get a visible state with a Retry.
+  const adminSlow = useSlowPending(query.isLoading);
   if (!data)
     return (
       <main className="page admin-page">
         <PageHeader lang={lang} title={labels.title} onBack={onBack} />
-        <div className="loading-block" />
+        {query.isError ? (
+          <div className="market-empty" role="alert">
+            <h2>{labels.loadError}</h2>
+            <p>{actionErrorMessage(query.error)}</p>
+            <button type="button" className="primary-button" onClick={() => void query.refetch()}>
+              {labels.retry}
+            </button>
+          </div>
+        ) : adminSlow ? (
+          <QueryLoadError lang={lang} slow onRetry={() => void query.refetch()} />
+        ) : (
+          <>
+            <div className="loading-block" aria-label={labels.loading} />
+            <p className="pa-muted" role="status">{labels.loading}</p>
+          </>
+        )}
       </main>
     );
   if (!data.allowed)

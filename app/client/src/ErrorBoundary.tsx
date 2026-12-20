@@ -15,7 +15,7 @@
 // rides along behind a collapsed "Technical details" disclosure — a phone
 // crash can be screenshotted with its real cause instead of staying a
 // mystery (contract crash hunt, Danny 2026-10-17).
-import { Component, type ReactNode } from "react";
+import { Component, Fragment, useEffect, useState, type ReactNode } from "react";
 
 export type BoundaryLang = "en" | "es";
 
@@ -115,6 +115,121 @@ export class ScreenErrorBoundary extends Component<ScreenBoundaryProps, { hasErr
         onAction={this.recover}
         detail={this.state.detail}
       />
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// R-01 (2026-12-20): per-tab boundary + query-state helpers for the admin
+// panel. Production showed a COMPLETELY BLANK admin screen and an analytics
+// tab stuck on "Loading analytics…" forever: a tab render throw had no
+// boundary below the whole-screen one, and query gates treated "pending"
+// and "error" as the same invisible state. These pieces make both failure
+// modes visible and recoverable without taking down the panel chrome:
+//  - TabErrorBoundary wraps ONE tab's content; its fallback offers Retry
+//    (remounts the tab) and never touches the tab bar around it. A resetKey
+//    change (switching tabs) clears a stranded fallback.
+//  - QueryLoadError is the shared error/slow state for query-gated tabs.
+//  - useSlowPending flips true when a query stays pending past a threshold
+//    (~15 s), so a spinner can be replaced by a "still loading" state with
+//    a Retry instead of spinning forever.
+export const SLOW_QUERY_MS = 15_000;
+
+export const QUERY_STATE_STRINGS: Record<BoundaryLang, { loadError: string; loadErrorBody: string; retry: string; slow: string; slowBody: string }> = {
+  en: {
+    loadError: "Couldn't load this section",
+    loadErrorBody: "Something went wrong loading this data. Your data is safe — try again.",
+    retry: "Retry",
+    slow: "Still loading…",
+    slowBody: "This is taking longer than usual. Check your connection, or retry.",
+  },
+  es: {
+    loadError: "No se pudo cargar esta sección",
+    loadErrorBody: "Algo salió mal al cargar estos datos. Tus datos están a salvo — inténtalo de nuevo.",
+    retry: "Reintentar",
+    slow: "Sigue cargando…",
+    slowBody: "Esto está tardando más de lo normal. Revisa tu conexión o reinténtalo.",
+  },
+};
+
+export function QueryLoadError({ lang, onRetry, slow = false, detail }: { lang: BoundaryLang; onRetry: () => void; slow?: boolean; detail?: string }) {
+  const t = QUERY_STATE_STRINGS[lang];
+  return (
+    <div className="market-empty" role="alert">
+      <h2>{slow ? t.slow : t.loadError}</h2>
+      <p>{slow ? t.slowBody : t.loadErrorBody}</p>
+      {detail ? <p>{detail}</p> : null}
+      <button type="button" className="primary-button" onClick={onRetry}>
+        {t.retry}
+      </button>
+    </div>
+  );
+}
+
+/** True once `pending` has been continuously true for `thresholdMs`. */
+export function useSlowPending(pending: boolean, thresholdMs: number = SLOW_QUERY_MS): boolean {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    if (!pending) {
+      setSlow(false);
+      return;
+    }
+    const timer = setTimeout(() => setSlow(true), thresholdMs);
+    return () => clearTimeout(timer);
+  }, [pending, thresholdMs]);
+  return slow;
+}
+
+type TabBoundaryProps = {
+  lang: BoundaryLang;
+  // Switching tabs changes resetKey, which clears a stranded fallback so
+  // the newly selected tab renders instead of the previous tab's error.
+  resetKey?: string;
+  children: ReactNode;
+};
+
+export class TabErrorBoundary extends Component<TabBoundaryProps, { hasError: boolean; detail: string | null; attempt: number }> {
+  override state = { hasError: false, detail: null as string | null, attempt: 0 };
+
+  static getDerivedStateFromError(): { hasError: boolean } {
+    return { hasError: true };
+  }
+
+  override componentDidCatch(error: unknown, info?: { componentStack?: string | null }) {
+    console.error("Admin tab render failed:", error);
+    this.setState({ detail: errorDetail(error, info) });
+  }
+
+  override componentDidUpdate(prevProps: TabBoundaryProps) {
+    if (this.state.hasError && prevProps.resetKey !== this.props.resetKey) {
+      this.setState({ hasError: false, detail: null });
+    }
+  }
+
+  retry = () => {
+    // Bumping `attempt` remounts the tab content (fresh queries/render)
+    // instead of just re-rendering the same throwing tree.
+    this.setState((s) => ({ hasError: false, detail: null, attempt: s.attempt + 1 }));
+  };
+
+  override render() {
+    if (!this.state.hasError) return <Fragment key={this.state.attempt}>{this.props.children}</Fragment>;
+    const t = QUERY_STATE_STRINGS[this.props.lang];
+    const base = STRINGS[this.props.lang];
+    return (
+      <div className="market-empty" role="alert">
+        <h2>{base.title}</h2>
+        <p>{base.body}</p>
+        <button type="button" className="primary-button" onClick={this.retry}>
+          {t.retry}
+        </button>
+        {this.state.detail ? (
+          <details className="error-boundary-details">
+            <summary>{base.details}</summary>
+            <pre>{this.state.detail}</pre>
+          </details>
+        ) : null}
+      </div>
     );
   }
 }
