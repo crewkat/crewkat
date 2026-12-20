@@ -1149,6 +1149,30 @@ async function createBackup(ctx: Ctx): Promise<BackupPayload> {
   return { format: "crewkat-backup", version: 1, createdAt: new Date().toISOString(), tables, blobs: {} };
 }
 
+// Per-company export ("Back up my data"). Same payload shape as
+// createBackup, but every table is filtered to the caller's company.
+// createBackup's raw SELECT * is NOT workspace-scoped — the ctx.db proxy
+// only rewrites query-builder calls, raw SQL passes straight through —
+// so without this explicit filter the "my data" download contained
+// EVERY company's rows (found 2026-12-19). Fail closed if a backup
+// table ever lacks a company_id column: exporting it unfiltered would
+// leak other companies' data.
+async function createCompanyBackup(ctx: Ctx, companyId: number): Promise<BackupPayload> {
+  if (!Number.isInteger(companyId) || companyId <= 0) throw new Error("Backup export is unavailable right now.");
+  const db = ctx.db<typeof schema>();
+  const tables: Record<string, BackupRow[]> = {};
+  for (const table of BACKUP_TABLES) {
+    const columns = await db.all(sql.raw(`PRAGMA table_info("${table}")`)) as Array<{ name: string }>;
+    // A table that no longer exists in this database (legacy
+    // marketplace_requests) contributes no rows. A table that EXISTS
+    // without a company_id column is the dangerous case: fail closed.
+    if (columns.length === 0) { tables[table] = []; continue; }
+    if (!columns.some((column) => column.name === "company_id")) throw new Error("Backup export is unavailable right now.");
+    tables[table] = await db.all(sql.raw(`SELECT * FROM "${table}" WHERE "company_id" = ${companyId}`)) as BackupRow[];
+  }
+  return { format: "crewkat-backup", version: 1, createdAt: new Date().toISOString(), tables, blobs: {} };
+}
+
 async function restoreBackup(ctx: Ctx, backup: BackupPayload) {
   const db = ctx.db<typeof schema>();
   const allowedTables = new Set<string>(BACKUP_TABLES);
@@ -8836,7 +8860,9 @@ const versionState=parseOptionSelection(version.optionSelectionJson);const nextS
     request: z.object({}),
     response: z.object({ filename: z.string(), dataBase64: z.string(), tableCount: z.number(), recordCount: z.number(), attachments: z.array(z.object({ key: z.string(), url: z.string(), contentType: z.string() })), createdAt: z.string() }),
     async handler(ctx) {
-      const backup = await createBackup(ctx);
+      // Company-scoped on purpose: this is the per-company "Back up my
+      // data" download, NOT the platform backup (see createCompanyBackup).
+      const backup = await createCompanyBackup(ctx, workspaceIdentity(ctx).workspaceCompanyId);
       const attachments: Array<{ key: string; url: string; contentType: string }> = [];
       const seen = new Set<string>();
       for (const rows of Object.values(backup.tables)) for (const row of rows) for (const [column, value] of Object.entries(row)) {
@@ -8854,6 +8880,11 @@ const versionState=parseOptionSelection(version.optionSelectionJson);const nextS
     request: z.object({ dataBase64: z.string().min(1).max(200_000_000) }),
     response: z.object({ ok: z.literal(true), recordCount: z.number(), attachmentCount: z.number(), restoredAt: z.string() }),
     async handler(ctx, args): Promise<{ ok: true; recordCount: number; attachmentCount: number; restoredAt: string }> {
+      // PLATFORM ADMIN ONLY (2026-12-19): restoreBackup() deletes and
+      // re-inserts EVERY row of every backup table platform-wide — it is
+      // a whole-server recovery tool, not a company-scoped import. It was
+      // previously reachable by any company admin. Fail closed.
+      await requirePlatformAdmin(ctx);
       let parsed: unknown;
       try {
         const compressed = Buffer.from(args.dataBase64, "base64");
@@ -8873,6 +8904,9 @@ const versionState=parseOptionSelection(version.optionSelectionJson);const nextS
     request: z.object({}),
     response: z.object({ ok: z.literal(true), restored: z.literal(true), testRecordRemoved: z.literal(true) }),
     async handler(ctx): Promise<{ ok: true; restored: true; testRecordRemoved: true }> {
+      // PLATFORM ADMIN ONLY (2026-12-19): the round trip performs a real
+      // platform-wide restore (see restoreBackup above).
+      await requirePlatformAdmin(ctx);
       const db = ctx.db<typeof schema>();
       const marker = `Crewkat backup test ${crypto.randomUUID()}`;
       const blobKey = `backup-test/${crypto.randomUUID()}.txt`;
@@ -8912,6 +8946,14 @@ const versionState=parseOptionSelection(version.optionSelectionJson);const nextS
       error: z.string().nullable(),
     }),
     async handler(ctx, args) {
+      // PLATFORM ADMIN ONLY (2026-12-19): performBackup snapshots the
+      // ENTIRE platform database + all companies' blobs and ships it
+      // offsite. It was previously reachable by any company admin (the
+      // Settings → Backup & restore card) — Danny found a test company
+      // could run a full-server backup. Fail closed. The scheduler path
+      // (runScheduledBackup in server.mjs) calls performBackup directly
+      // and is unaffected.
+      await requirePlatformAdmin(ctx);
       if (backupInProgress) throw new Error("A backup is already running. Try again in a few minutes.");
       backupInProgress = true;
       try {
@@ -8946,6 +8988,9 @@ const versionState=parseOptionSelection(version.optionSelectionJson);const nextS
       })),
     }),
     async handler(ctx) {
+      // PLATFORM ADMIN ONLY (2026-12-19): backup_runs is the platform's
+      // backup history (all kinds, sizes, errors) — not company data.
+      await requirePlatformAdmin(ctx);
       const cfg = backupConfig();
       const db = ctx.db<typeof schema>();
       const rows = await db.select().from(schema.backupRuns).orderBy(desc(schema.backupRuns.startedAt)).limit(10);

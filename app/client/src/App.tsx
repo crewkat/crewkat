@@ -14022,6 +14022,10 @@ function SettingsScreen({
   const auth = useContext(AuthContext);
   const teamRoleQuery = useQuery({ queryKey: ["pa-my-team-role"], queryFn: () => api.adminMyTeamRole({}), staleTime: 60000, enabled: !!auth?.user });
   const canAccessPlatformAdmin = !!auth?.user.isPlatformAdmin || !!teamRoleQuery.data?.role;
+  // Platform backups/restores are gated server-side to isPlatformAdmin
+  // only (requirePlatformAdmin) — mirror that exactly here so team-role
+  // members and company admins never see controls that would only error.
+  const isPlatformAdminUser = !!auth?.user.isPlatformAdmin;
   const fallback: Settings = {
     companyName: "",
     licenseNumber: "",
@@ -14541,11 +14545,11 @@ function SettingsScreen({
           </SettingsAccordion>
 
           <SettingsAccordion title={lang === "es" ? "Copia de seguridad y restauración" : "Backup & restore"} icon={<GlyphDownload />}>
-            <AutomaticBackupCard lang={lang} />
+            {isPlatformAdminUser && <AutomaticBackupCard lang={lang} />}
             <div className="settings-heading"><p>{lang === "es" ? "Guarda una copia completa de trabajos, clientes, facturas, fotos, documentos y configuración." : "Save a complete copy of jobs, clients, invoices, photos, documents, and settings."}</p></div>
             <button type="button" className="backup-action" disabled={backup.isPending} onClick={() => { setBackupNotice(""); backup.mutate(); }}><GlyphDownload /><span><strong>{backup.isPending ? (lang === "es" ? "Creando copia…" : "Creating backup…") : (lang === "es" ? "Guardar copia de mis datos" : "Back up my data")}</strong><small>{lang === "es" ? "Descarga un archivo .crewkat" : "Downloads one .crewkat file"}</small></span></button>
-            <label className="backup-action restore-picker"><GlyphUpload /><span><strong>{lang === "es" ? "Restaurar desde una copia" : "Restore from backup"}</strong><small>{restoreFile?.name ?? (lang === "es" ? "Elegir archivo .crewkat" : "Choose a .crewkat file")}</small></span><input className="sr-only" type="file" accept=".crewkat,.fhq,application/gzip" onChange={(e) => { const file = e.target.files?.[0] ?? null; setRestoreFile(file); setConfirmRestore(Boolean(file)); setBackupNotice(""); }} /></label>
-            {confirmRestore && restoreFile && <div className="restore-warning" role="alert"><strong>{lang === "es" ? "Esto reemplazará todos los datos actuales." : "This will replace all current data."}</strong><p>{lang === "es" ? "No cierres la app durante la restauración." : "Do not close the app while restore is running."}</p><div><button type="button" className="danger-button" disabled={restore.isPending} onClick={() => restore.mutate(restoreFile)}>{restore.isPending ? (lang === "es" ? "Restaurando…" : "Restoring…") : (lang === "es" ? "Sí, reemplazar y restaurar" : "Yes, replace and restore")}</button><button type="button" className="secondary-button" onClick={() => { setConfirmRestore(false); setRestoreFile(null); }}>{lang === "es" ? "Cancelar" : "Cancel"}</button></div></div>}
+            {isPlatformAdminUser && <label className="backup-action restore-picker"><GlyphUpload /><span><strong>{lang === "es" ? "Restaurar desde una copia" : "Restore from backup"}</strong><small>{restoreFile?.name ?? (lang === "es" ? "Elegir archivo .crewkat" : "Choose a .crewkat file")}</small></span><input className="sr-only" type="file" accept=".crewkat,.fhq,application/gzip" onChange={(e) => { const file = e.target.files?.[0] ?? null; setRestoreFile(file); setConfirmRestore(Boolean(file)); setBackupNotice(""); }} /></label>}
+            {isPlatformAdminUser && confirmRestore && restoreFile && <div className="restore-warning" role="alert"><strong>{lang === "es" ? "Esto reemplazará todos los datos actuales." : "This will replace all current data."}</strong><p>{lang === "es" ? "No cierres la app durante la restauración." : "Do not close the app while restore is running."}</p><div><button type="button" className="danger-button" disabled={restore.isPending} onClick={() => restore.mutate(restoreFile)}>{restore.isPending ? (lang === "es" ? "Restaurando…" : "Restoring…") : (lang === "es" ? "Sí, reemplazar y restaurar" : "Yes, replace and restore")}</button><button type="button" className="secondary-button" onClick={() => { setConfirmRestore(false); setRestoreFile(null); }}>{lang === "es" ? "Cancelar" : "Cancel"}</button></div></div>}
             {backupNotice && <p className={`status ${backup.isError || restore.isError ? "error" : "success"}`} role="status">{backupNotice}</p>}
             <p className="privacy-note">{lang === "es" ? "La copia protege contra pérdida accidental." : "Backups protect against accidental loss."}</p>
             {auth?.user.access.seeMoney ? <BillingExports lang={lang} /> : null}
