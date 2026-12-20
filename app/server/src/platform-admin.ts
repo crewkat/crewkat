@@ -77,14 +77,15 @@ function parseCap(raw: string, fallback: number): number {
   return Number.isFinite(n) && n >= 1 ? n : fallback;
 }
 
-export async function getSendCaps(db: Db, userId: number): Promise<{ maxSmsPerDay: number; maxPushPerDay: number }> {
+export async function getSendCaps(db: Db, userId: number): Promise<{ maxSmsPerDay: number; maxPushPerDay: number; maxEmailPerDay: number }> {
   const override = (await db.select().from(schema.sendCaps).where(eq(schema.sendCaps.userId, userId)).limit(1))[0];
-  if (override) return { maxSmsPerDay: override.maxSmsPerDay, maxPushPerDay: override.maxPushPerDay };
-  const [smsRaw, pushRaw] = await Promise.all([
+  const [smsRaw, pushRaw, emailRaw] = await Promise.all([
     getPlatformSetting(db, "default_max_sms_per_day", "50"),
     getPlatformSetting(db, "default_max_push_per_day", "100"),
+    getPlatformSetting(db, "default_max_email_per_day", "2000"),
   ]);
-  return { maxSmsPerDay: parseCap(smsRaw, 50), maxPushPerDay: parseCap(pushRaw, 100) };
+  if (override) return { maxSmsPerDay: override.maxSmsPerDay, maxPushPerDay: override.maxPushPerDay, maxEmailPerDay: override.maxEmailPerDay ?? parseCap(emailRaw, 2000) };
+  return { maxSmsPerDay: parseCap(smsRaw, 50), maxPushPerDay: parseCap(pushRaw, 100), maxEmailPerDay: parseCap(emailRaw, 2000) };
 }
 
 export async function isSenderBlocked(db: Db, userId: number): Promise<boolean> {
@@ -92,7 +93,12 @@ export async function isSenderBlocked(db: Db, userId: number): Promise<boolean> 
   return !!row;
 }
 
-async function bumpUsage(db: Db, userId: number, channel: "sms" | "push", period: "day" | "hour", periodStart: Date): Promise<number> {
+// F-21 (security audit 2026-12-19): email is a first-class channel in
+// the send-cap system (it previously relied on scattered local limits
+// while SMS/push had caps, budgets, and auto-block).
+export type SendChannel = "sms" | "push" | "email";
+
+async function bumpUsage(db: Db, userId: number, channel: SendChannel, period: "day" | "hour", periodStart: Date): Promise<number> {
   const existing = (await db.select().from(schema.sendUsage).where(and(
     eq(schema.sendUsage.userId, userId),
     eq(schema.sendUsage.channel, channel),
@@ -119,12 +125,12 @@ export interface SendCheck {
  * account is blocked or the daily cap is reached. Auto-blocks the account
  * when the hourly count exceeds 3x the daily cap.
  */
-export async function recordSendAttempt(db: Db, userId: number, channel: "sms" | "push", opts: { autoBlock?: boolean } = {}): Promise<SendCheck> {
+export async function recordSendAttempt(db: Db, userId: number, channel: SendChannel, opts: { autoBlock?: boolean } = {}): Promise<SendCheck> {
   if (await isSenderBlocked(db, userId)) {
     return { allowed: false, reason: "Sending is blocked on this account." };
   }
   const caps = await getSendCaps(db, userId);
-  const cap = channel === "sms" ? caps.maxSmsPerDay : caps.maxPushPerDay;
+  const cap = channel === "sms" ? caps.maxSmsPerDay : channel === "push" ? caps.maxPushPerDay : caps.maxEmailPerDay;
   const now = new Date();
   const dayStart = new Date(now); dayStart.setHours(0, 0, 0, 0);
   const hourStart = new Date(now); hourStart.setMinutes(0, 0, 0);
@@ -136,7 +142,7 @@ export async function recordSendAttempt(db: Db, userId: number, channel: "sms" |
     // Push attempts are charged to the RECIPIENT (sendPushToUser), so an
     // auto-block there would let anyone get a victim blocked by flooding
     // them with messages (2026-12-19 audit) — cap the pushes, but only
-    // auto-block on sender-charged channels (SMS).
+    // auto-block on sender-charged channels (SMS, email).
     if (opts.autoBlock === false) return { allowed: false, reason: `Daily ${channel} limit reached (${cap}/day).` };
     await db.insert(schema.blockedSenders)
       .values({ userId, reason: `Auto-blocked: ${hourCount} ${channel} sends in one hour (daily cap ${cap}).`, blockedBy: null, blockedAt: now })
@@ -155,12 +161,12 @@ export async function recordSendAttempt(db: Db, userId: number, channel: "sms" |
  * before opening the phone's SMS app, so a capped user sees the error
  * immediately instead of after their messaging app already opened.
  */
-export async function checkSendCap(db: Db, userId: number, channel: "sms" | "push"): Promise<SendCheck> {
+export async function checkSendCap(db: Db, userId: number, channel: SendChannel): Promise<SendCheck> {
   if (await isSenderBlocked(db, userId)) {
     return { allowed: false, reason: "Sending is blocked on this account." };
   }
   const caps = await getSendCaps(db, userId);
-  const cap = channel === "sms" ? caps.maxSmsPerDay : caps.maxPushPerDay;
+  const cap = channel === "sms" ? caps.maxSmsPerDay : channel === "push" ? caps.maxPushPerDay : caps.maxEmailPerDay;
   const now = new Date();
   const dayStart = new Date(now); dayStart.setHours(0, 0, 0, 0);
   const row = (await db.select().from(schema.sendUsage).where(and(
@@ -427,16 +433,17 @@ export const platformAdminActions = {
   adminAbuseOverview: defineAction({
     request: z.object({}),
     response: z.object({
-      defaults: z.object({ maxSmsPerDay: z.number(), maxPushPerDay: z.number() }),
-      overrides: z.array(z.object({ userId: z.number(), userName: z.string(), userEmail: z.string(), maxSmsPerDay: z.number(), maxPushPerDay: z.number() })),
+      defaults: z.object({ maxSmsPerDay: z.number(), maxPushPerDay: z.number(), maxEmailPerDay: z.number() }),
+      overrides: z.array(z.object({ userId: z.number(), userName: z.string(), userEmail: z.string(), maxSmsPerDay: z.number(), maxPushPerDay: z.number(), maxEmailPerDay: z.number() })),
       blocked: z.array(z.object({ userId: z.number(), userName: z.string(), userEmail: z.string(), reason: z.string(), blockedAt: z.string() })),
     }),
     async handler(ctx) {
       await requirePlatformAdmin(ctx);
       const db = platformDb(ctx);
-      const [smsRaw, pushRaw] = await Promise.all([
+      const [smsRaw, pushRaw, emailRaw] = await Promise.all([
         getPlatformSetting(db, "default_max_sms_per_day", "50"),
         getPlatformSetting(db, "default_max_push_per_day", "100"),
+        getPlatformSetting(db, "default_max_email_per_day", "2000"),
       ]);
       const caps = await db.select().from(schema.sendCaps);
       const blocked = await db.select().from(schema.blockedSenders).orderBy(desc(schema.blockedSenders.blockedAt));
@@ -446,44 +453,48 @@ export const platformAdminActions = {
         : [];
       const byId = new Map(users.map((u) => [u.id, u]));
       return {
-        defaults: { maxSmsPerDay: parseCap(smsRaw, 50), maxPushPerDay: parseCap(pushRaw, 100) },
-        overrides: caps.map((c) => ({ userId: c.userId, userName: byId.get(c.userId)?.name ?? `#${c.userId}`, userEmail: byId.get(c.userId)?.email ?? "", maxSmsPerDay: c.maxSmsPerDay, maxPushPerDay: c.maxPushPerDay })),
+        defaults: { maxSmsPerDay: parseCap(smsRaw, 50), maxPushPerDay: parseCap(pushRaw, 100), maxEmailPerDay: parseCap(emailRaw, 2000) },
+        overrides: caps.map((c) => ({ userId: c.userId, userName: byId.get(c.userId)?.name ?? `#${c.userId}`, userEmail: byId.get(c.userId)?.email ?? "", maxSmsPerDay: c.maxSmsPerDay, maxPushPerDay: c.maxPushPerDay, maxEmailPerDay: c.maxEmailPerDay })),
         blocked: blocked.map((b) => ({ userId: b.userId, userName: byId.get(b.userId)?.name ?? `#${b.userId}`, userEmail: byId.get(b.userId)?.email ?? "", reason: b.reason, blockedAt: b.blockedAt.toISOString() })),
       };
     },
   }),
 
   adminAbuseCapSet: defineAction({
-    request: z.object({ userId: z.number().int().positive(), maxSmsPerDay: z.number().int().min(1).max(100000), maxPushPerDay: z.number().int().min(1).max(100000) }),
+    // F-21: maxEmailPerDay is optional so existing admin clients (which
+    // predate the email channel) keep working unchanged.
+    request: z.object({ userId: z.number().int().positive(), maxSmsPerDay: z.number().int().min(1).max(100000), maxPushPerDay: z.number().int().min(1).max(100000), maxEmailPerDay: z.number().int().min(1).max(100000).optional() }),
     response: z.object({ ok: z.literal(true) }),
     async handler(ctx, args): Promise<{ ok: true }> {
       const { admin } = await requirePlatformAdmin(ctx);
       const db = platformDb(ctx);
       const now = new Date();
-      const existing = (await db.select({ userId: schema.sendCaps.userId }).from(schema.sendCaps).where(eq(schema.sendCaps.userId, args.userId)).limit(1))[0];
-      if (existing) await db.update(schema.sendCaps).set({ maxSmsPerDay: args.maxSmsPerDay, maxPushPerDay: args.maxPushPerDay, updatedAt: now }).where(eq(schema.sendCaps.userId, args.userId));
-      else await db.insert(schema.sendCaps).values({ userId: args.userId, maxSmsPerDay: args.maxSmsPerDay, maxPushPerDay: args.maxPushPerDay, updatedAt: now });
-      await logAdminAction(db, admin.id, "abuse.cap_set", "user", String(args.userId), `sms ${args.maxSmsPerDay}/day, push ${args.maxPushPerDay}/day`);
+      const existing = (await db.select().from(schema.sendCaps).where(eq(schema.sendCaps.userId, args.userId)).limit(1))[0];
+      const maxEmailPerDay = args.maxEmailPerDay ?? existing?.maxEmailPerDay ?? parseCap(await getPlatformSetting(db, "default_max_email_per_day", "2000"), 2000);
+      if (existing) await db.update(schema.sendCaps).set({ maxSmsPerDay: args.maxSmsPerDay, maxPushPerDay: args.maxPushPerDay, maxEmailPerDay, updatedAt: now }).where(eq(schema.sendCaps.userId, args.userId));
+      else await db.insert(schema.sendCaps).values({ userId: args.userId, maxSmsPerDay: args.maxSmsPerDay, maxPushPerDay: args.maxPushPerDay, maxEmailPerDay, updatedAt: now });
+      await logAdminAction(db, admin.id, "abuse.cap_set", "user", String(args.userId), `sms ${args.maxSmsPerDay}/day, push ${args.maxPushPerDay}/day, email ${maxEmailPerDay}/day`);
       ctx.invalidateQueries();
       return { ok: true };
     },
   }),
 
   adminAbuseDefaultsSet: defineAction({
-    request: z.object({ maxSmsPerDay: z.number().int().min(1).max(100000), maxPushPerDay: z.number().int().min(1).max(100000) }),
-    response: z.object({ ok: z.literal(true), maxSmsPerDay: z.number(), maxPushPerDay: z.number() }),
-    async handler(ctx, args): Promise<{ ok: true; maxSmsPerDay: number; maxPushPerDay: number }> {
+    request: z.object({ maxSmsPerDay: z.number().int().min(1).max(100000), maxPushPerDay: z.number().int().min(1).max(100000), maxEmailPerDay: z.number().int().min(1).max(100000).optional() }),
+    response: z.object({ ok: z.literal(true), maxSmsPerDay: z.number(), maxPushPerDay: z.number(), maxEmailPerDay: z.number() }),
+    async handler(ctx, args): Promise<{ ok: true; maxSmsPerDay: number; maxPushPerDay: number; maxEmailPerDay: number }> {
       const { admin } = await requirePlatformAdmin(ctx);
       const db = platformDb(ctx);
       const now = new Date();
-      for (const [key, value] of [["default_max_sms_per_day", args.maxSmsPerDay], ["default_max_push_per_day", args.maxPushPerDay]] as const) {
+      const maxEmailPerDay = args.maxEmailPerDay ?? parseCap(await getPlatformSetting(db, "default_max_email_per_day", "2000"), 2000);
+      for (const [key, value] of [["default_max_sms_per_day", args.maxSmsPerDay], ["default_max_push_per_day", args.maxPushPerDay], ["default_max_email_per_day", maxEmailPerDay]] as const) {
         const existing = (await db.select({ key: schema.platformSettings.key }).from(schema.platformSettings).where(eq(schema.platformSettings.key, key)).limit(1))[0];
         if (existing) await db.update(schema.platformSettings).set({ value: String(value), updatedAt: now }).where(eq(schema.platformSettings.key, key));
         else await db.insert(schema.platformSettings).values({ key, value: String(value), updatedAt: now });
       }
-      await logAdminAction(db, admin.id, "abuse.defaults_set", "platform_setting", "send_caps", `defaults: sms ${args.maxSmsPerDay}/day, push ${args.maxPushPerDay}/day`);
+      await logAdminAction(db, admin.id, "abuse.defaults_set", "platform_setting", "send_caps", `defaults: sms ${args.maxSmsPerDay}/day, push ${args.maxPushPerDay}/day, email ${maxEmailPerDay}/day`);
       ctx.invalidateQueries();
-      return { ok: true, maxSmsPerDay: args.maxSmsPerDay, maxPushPerDay: args.maxPushPerDay };
+      return { ok: true, maxSmsPerDay: args.maxSmsPerDay, maxPushPerDay: args.maxPushPerDay, maxEmailPerDay };
     },
   }),
 

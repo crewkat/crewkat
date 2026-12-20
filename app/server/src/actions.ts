@@ -1714,7 +1714,14 @@ async function issueAuthCode(ctx: Ctx, userId: number, purpose: "verify_email" |
   await db.insert(schema.authTokens).values({ userId, purpose, tokenHash: await sha256(code), expiresAt: new Date(now.getTime() + AUTH_CODE_MINUTES * 60_000), createdAt: now });
   return code;
 }
-async function deliverAuthCode(ctx: Ctx, email: string, code: string, purpose: "verify_email" | "reset_password") {
+async function deliverAuthCode(ctx: Ctx, user: { id: number; companyId: number }, email: string, code: string, purpose: "verify_email" | "reset_password") {
+  // F-21: auth-code email is charged to the email send-cap system
+  // (per-user cap + company/global budgets) before it goes out. A
+  // capped or blocked account gets a plain "failed" delivery — the
+  // public callers already map every outcome to the same response
+  // shape, so this leaks nothing about the account.
+  const budget = await recordEmailSendAttempt(ctx.db<typeof schema>(), user.id, user.companyId);
+  if (!budget.allowed) return { emailDelivery: "failed" as const, displayCode: null };
   const result = await ctx.executePrivileged(privileged.sendAuthEmail, { to: email, code, purpose });
   // Production must NEVER hand the code to the caller (2026-12-19 audit):
   // "fallback" only means the email provider key is missing — in prod
@@ -1759,6 +1766,75 @@ async function recordCompanyDailyEvent(db: ReturnType<Ctx["db"]>, scope: string,
   const hits = await db.select({ id: schema.rateLimitEvents.id }).from(schema.rateLimitEvents)
     .where(and(eq(schema.rateLimitEvents.scope, scope), eq(schema.rateLimitEvents.key, String(companyId)), gte(schema.rateLimitEvents.occurredAt, since)));
   return hits.length <= cap;
+}
+
+// ---------------------------------------------------------------------------
+// F-21 (security audit 2026-12-19): email send budgets. SMS/push had a
+// cap system (platform-admin.ts) but email relied on scattered local
+// limits — reset/resend codes could be re-triggered every 61 seconds
+// per account forever and from one IP across many accounts, and
+// campaign sends drew on the platform's sending domain with no
+// platform-level budget. The layers now enforced for accounted sends:
+//   per-user    — recordSendAttempt(db, userId, "email") (send-cap
+//                 system: per-user override or platform default,
+//                 blocked-sender check, hourly auto-block);
+//   per-company — rolling-24h budget in rateLimitEvents
+//                 ("email_company_daily_cap", default 2000);
+//   global      — rolling-24h platform budget ("email_global_daily_cap",
+//                 default 10000) protecting the sending domain itself.
+// Crossing a company/global budget writes ONE admin-log alert at the
+// moment of crossing (plus a server log line) — that is the alerting
+// hook the admin panel's audit log already surfaces.
+// ---------------------------------------------------------------------------
+export const EMAIL_COMPANY_DAILY_CAP_DEFAULT = 2000;
+export const EMAIL_GLOBAL_DAILY_CAP_DEFAULT = 10000;
+
+async function emailBudgetAllows(db: ReturnType<Ctx["db"]>, scope: string, key: string, cap: number, label: string): Promise<boolean> {
+  const now = new Date();
+  await db.insert(schema.rateLimitEvents).values({ scope, key, occurredAt: now });
+  const since = new Date(now.getTime() - 24 * 60 * 60_000);
+  const hits = await db.select({ id: schema.rateLimitEvents.id }).from(schema.rateLimitEvents)
+    .where(and(eq(schema.rateLimitEvents.scope, scope), eq(schema.rateLimitEvents.key, key), gte(schema.rateLimitEvents.occurredAt, since)));
+  if (hits.length <= cap) return true;
+  if (hits.length === cap + 1) {
+    console.error(`[crewkat][email-cap] ${label} daily email budget reached (${cap}/day).`);
+    await logAdminAction(db, 0, "abuse.email_budget", "email", key, `${label} daily email budget reached (${cap}/day). Further sends are refused until the window rolls.`);
+  }
+  return false;
+}
+
+export async function recordEmailSendAttempt(db: ReturnType<Ctx["db"]>, userId: number, companyId: number): Promise<{ allowed: boolean; reason?: string }> {
+  const userCheck = await recordSendAttempt(db, userId, "email");
+  if (!userCheck.allowed) return userCheck;
+  const companyCapRaw = Number.parseInt(await getPlatformSetting(db, "email_company_daily_cap", String(EMAIL_COMPANY_DAILY_CAP_DEFAULT)), 10);
+  const companyCap = Number.isFinite(companyCapRaw) && companyCapRaw >= 1 ? companyCapRaw : EMAIL_COMPANY_DAILY_CAP_DEFAULT;
+  if (!(await emailBudgetAllows(db, "email:company", String(companyId), companyCap, `Company ${companyId}`))) {
+    return { allowed: false, reason: `Daily company email limit reached (${companyCap}/day).` };
+  }
+  const globalCapRaw = Number.parseInt(await getPlatformSetting(db, "email_global_daily_cap", String(EMAIL_GLOBAL_DAILY_CAP_DEFAULT)), 10);
+  const globalCap = Number.isFinite(globalCapRaw) && globalCapRaw >= 1 ? globalCapRaw : EMAIL_GLOBAL_DAILY_CAP_DEFAULT;
+  if (!(await emailBudgetAllows(db, "email:global", "all", globalCap, "Platform"))) {
+    return { allowed: false, reason: "The platform email budget for today has been reached. Try again tomorrow." };
+  }
+  return { allowed: true };
+}
+
+// F-21: per-IP limiter for the PUBLIC auth-email paths
+// (requestPasswordReset / resendVerification). The 60-second
+// per-account cooldown in issueAuthCode does nothing about one IP
+// cycling many accounts; this caps the IP across all of them.
+const AUTH_EMAIL_IP_LIMIT_PER_HOUR = 20;
+async function checkAuthEmailIpRateLimit(ctx: Ctx): Promise<void> {
+  const db = ctx.db<typeof schema>();
+  const now = Date.now();
+  const ip = ((ctx as { clientIp?: string }).clientIp ?? "").trim() || "unknown";
+  const windowStart = new Date(now - 3_600_000);
+  const hits = await db.select({ id: schema.rateLimitEvents.id }).from(schema.rateLimitEvents)
+    .where(and(eq(schema.rateLimitEvents.scope, "auth-email:ip"), eq(schema.rateLimitEvents.key, ip), gte(schema.rateLimitEvents.occurredAt, windowStart)));
+  if (hits.length >= AUTH_EMAIL_IP_LIMIT_PER_HOUR) {
+    throw new Error("Too many email requests from this network. Try again later.");
+  }
+  await db.insert(schema.rateLimitEvents).values({ scope: "auth-email:ip", key: ip, occurredAt: new Date() });
 }
 
 // ---------------------------------------------------------------------------
@@ -5597,7 +5673,7 @@ export const BaseActions = {
         } catch { /* referral tracking is best-effort; never fail signup */ }
       }
       const code = await issueAuthCode(ctx, made.id, "verify_email");
-      const delivery = await deliverAuthCode(ctx, email, code, "verify_email");
+      const delivery = await deliverAuthCode(ctx, { id: made.id, companyId }, email, code, "verify_email");
       return { ok: true, email, verificationCode: delivery.displayCode, emailDelivery: delivery.emailDelivery, existingDataClaimed: counts.some((rows) => rows.length > 0) };
     },
   }),
@@ -5643,6 +5719,8 @@ export const BaseActions = {
     response: z.object({ ok: z.literal(true), verificationCode: z.string().length(6).nullable(), emailDelivery: authCodeDeliverySchema }),
     privileged: [privileged.sendAuthEmail],
     async handler(ctx, args): Promise<{ ok: true; verificationCode: string | null; emailDelivery: "sent" | "fallback" | "failed" }> {
+      // F-21: per-IP limiter on the public resend path.
+      await checkAuthEmailIpRateLimit(ctx);
       const email = normalizedEmail(args.email);
       const user = (await ctx.db<typeof schema>().select().from(schema.authUsers).where(eq(schema.authUsers.email, email)).limit(1))[0];
       if (!user || user.emailVerifiedAt) return { ok: true, verificationCode: null, emailDelivery: "sent" };
@@ -5651,7 +5729,7 @@ export const BaseActions = {
       // oracle. The response shape is identical either way.
       const code = await issueAuthCode(ctx, user.id, "verify_email").catch(() => null);
       if (!code) return { ok: true, verificationCode: null, emailDelivery: "sent" };
-      const delivery = await deliverAuthCode(ctx, email, code, "verify_email");
+      const delivery = await deliverAuthCode(ctx, user, email, code, "verify_email");
       return { ok: true, verificationCode: delivery.displayCode, emailDelivery: delivery.emailDelivery };
     },
   }),
@@ -6311,13 +6389,15 @@ export const BaseActions = {
     response: z.object({ ok: z.literal(true), resetCode: z.string().length(6).nullable(), emailDelivery: authCodeDeliverySchema }),
     privileged: [privileged.sendAuthEmail],
     async handler(ctx, args): Promise<{ ok: true; resetCode: string | null; emailDelivery: "sent" | "fallback" | "failed" }> {
+      // F-21: per-IP limiter on the public reset path.
+      await checkAuthEmailIpRateLimit(ctx);
       const email = normalizedEmail(args.email);
       const user = (await ctx.db<typeof schema>().select().from(schema.authUsers).where(eq(schema.authUsers.email, email)).limit(1))[0];
       if (!user) return { ok: true, resetCode: null, emailDelivery: "sent" };
       // F-37: swallow the 60-second cooldown error (see resendVerification).
       const code = await issueAuthCode(ctx, user.id, "reset_password").catch(() => null);
       if (!code) return { ok: true, resetCode: null, emailDelivery: "sent" };
-      const delivery = await deliverAuthCode(ctx, email, code, "reset_password");
+      const delivery = await deliverAuthCode(ctx, user, email, code, "reset_password");
       return { ok: true, resetCode: delivery.displayCode, emailDelivery: delivery.emailDelivery };
     },
   }),
@@ -8451,7 +8531,15 @@ if(quote){const state=parseOptionSelection(quote.optionSelectionJson);const next
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(args.email)) throw new Error("Enter a valid email address.");
     await checkDocLinkEmailRateLimit(ctx, args.token);
     const { link, doc, bytes, filename } = await loadClientSignedPdf(ctx, args.token);
+    // F-21: one send per email address per link — without this, anyone
+    // holding a signed link could relay signed PDFs to arbitrary
+    // addresses from the platform's mail domain, one rate-limit window
+    // at a time. A different address (e.g. the client's spouse or
+    // their own second inbox) can still receive its one copy.
+    const copyEmail = args.email.trim().toLowerCase();
     const db = ctx.db<typeof schema>();
+    const priorCopy = (await db.select({ id: schema.docLinkEmailSends.id }).from(schema.docLinkEmailSends).where(and(eq(schema.docLinkEmailSends.linkId, link.id), eq(schema.docLinkEmailSends.email, copyEmail))).limit(1))[0];
+    if (priorCopy) throw new Error("A signed copy was already emailed to that address. Check that inbox (or your spam folder).");
     const settings = (await db.select().from(schema.settings).where(eq(schema.settings.companyId, link.companyId)).limit(1))[0];
     const companyName = settings?.companyName ?? "";
     const es = args.lang === "es";
@@ -8464,6 +8552,8 @@ if(quote){const state=parseOptionSelection(quote.optionSelectionJson);const next
       attachments: [{ filename, contentType: "application/pdf", dataBase64: bytes.toString("base64") }],
     });
     if (!result || (result as { delivery?: string }).delivery !== "sent") throw new Error("We couldn't send the email. Please try again.");
+    // F-21: record the one allowed send for this address + link.
+    await db.insert(schema.docLinkEmailSends).values({ linkId: link.id, email: copyEmail, sentAt: new Date() }).onConflictDoNothing();
     return { ok: true as const };
   } }),
   // Phase 2: server-rasterized document pages for the public client link, so
@@ -8980,7 +9070,23 @@ if(quote){const state=parseOptionSelection(quote.optionSelectionJson);const next
       await db.update(schema.campaigns).set({ status: "sending", updatedAt: now }).where(eq(schema.campaigns.id, campaign.id));
       let sent = 0;
       let failed = 0;
+      // F-21: every campaign email is charged to the email send-cap
+      // system (per-user cap + per-company and global daily budgets).
+      // Once a budget is hit, the remaining recipients are recorded as
+      // failed with the cap reason instead of sending — the campaign
+      // still completes and reports honest counts.
+      const senderId = workspaceIdentity(ctx).workspaceUserId;
+      let budgetReason = "";
       for (const recipient of resolved.recipients) {
+        if (!budgetReason) {
+          const budget = await recordEmailSendAttempt(db, senderId, campaign.companyId);
+          if (!budget.allowed) budgetReason = budget.reason ?? "Daily email limit reached.";
+        }
+        if (budgetReason) {
+          failed++;
+          await db.insert(schema.campaignRecipients).values({ companyId: campaign.companyId, campaignId: campaign.id, clientId: recipient.clientId, clientName: recipient.clientName, email: recipient.email, status: "failed", error: budgetReason, unsubscribeToken: [crypto.randomUUID(), crypto.randomUUID()].join("").replace(/-/g, ""), sentAt: null, createdAt: new Date() });
+          continue;
+        }
         const token = [crypto.randomUUID(), crypto.randomUUID()].join("").replace(/-/g, "");
         const unsubscribeUrl = `${appPublicUrl()}/u/${token}`;
         const rendered = renderCampaignEmail({ companyName: setting?.companyName ?? "", phone: setting?.phone ?? "", serviceArea: setting?.serviceArea ?? "", accentColor: setting?.accentColor ?? "#1f5a4a", headline: campaign.headline, bodyText: campaign.bodyText, ctaLabel: campaign.ctaLabel, ctaUrl: campaign.ctaUrl, imageUrl, customHtml: campaign.customHtml, unsubscribeUrl });
