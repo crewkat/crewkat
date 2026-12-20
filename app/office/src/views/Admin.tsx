@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { api, startImpersonation } from "../api";
-import { cleanError, formatDate, formatDateTime, formatMoney } from "../utils";
+import { cleanError, fileToBase64, formatDate, formatDateTime, formatMoney } from "../utils";
 
 /**
  * Platform admin console (Office desktop face for the server-side
@@ -21,7 +21,7 @@ import { cleanError, formatDate, formatDateTime, formatMoney } from "../utils";
 
 export type PlatformRole = "admin" | "support" | "moderator";
 
-type AdminTab = "overview" | "users" | "support" | "broadcasts" | "flags" | "team" | "audit";
+type AdminTab = "overview" | "users" | "support" | "broadcasts" | "flags" | "team" | "audit" | "backup";
 
 const TAB_LABELS: Record<AdminTab, string> = {
   overview: "Overview",
@@ -31,6 +31,7 @@ const TAB_LABELS: Record<AdminTab, string> = {
   flags: "Flags & settings",
   team: "Team roles",
   audit: "Audit log",
+  backup: "Server backup",
 };
 
 export function AdminView({
@@ -49,6 +50,10 @@ export function AdminView({
     ...(isPlatformAdmin ? (["broadcasts", "flags"] as AdminTab[]) : []),
     ...(role === "admin" || role === "support" ? (["team"] as AdminTab[]) : []),
     ...(role === "admin" ? (["audit"] as AdminTab[]) : []),
+    // Server backup: platform admins ONLY — the same isPlatformAdmin flag
+    // requirePlatformAdmin checks server-side (2026-12-19 move out of
+    // Settings; team roles never qualify).
+    ...(isPlatformAdmin ? (["backup"] as AdminTab[]) : []),
   ];
   const [tab, setTab] = useState<AdminTab>(tabs[0] ?? "users");
   const active = tabs.includes(tab) ? tab : (tabs[0] ?? "users");
@@ -78,6 +83,7 @@ export function AdminView({
       {active === "flags" ? <FlagsTab /> : null}
       {active === "team" ? <TeamTab role={role} selfUserId={selfUserId} /> : null}
       {active === "audit" ? <AuditTab /> : null}
+      {active === "backup" && isPlatformAdmin ? <ServerBackupTab /> : null}
     </div>
   );
 }
@@ -1261,6 +1267,135 @@ function AuditTab() {
             </table>
             <Pager page={page} pageSize={pageSize} total={logQuery.data?.total ?? 0} onPage={setPage} />
           </>
+        ) : null}
+      </section>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Server backup (platform admin only)                                 */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Server backup & restore (moved here from Settings → Backup & restore
+ * on 2026-12-19, Danny's directive — "inside admin panel my account
+ * only"). These controls drive the PLATFORM backup: runAutomatedBackup
+ * snapshots the entire server database + every company's files and
+ * ships it offsite, and restoreBackup replaces ALL data on the whole
+ * server from an uploaded .crewkat file. The tab only exists when
+ * isPlatformAdmin, and the server re-gates every action with
+ * requirePlatformAdmin — this UI is cosmetic.
+ */
+function ServerBackupTab() {
+  const queryClient = useQueryClient();
+  const [error, setError] = useState("");
+  const [note, setNote] = useState("");
+  const [restoreFile, setRestoreFile] = useState<File | null>(null);
+  const [confirmingRestore, setConfirmingRestore] = useState(false);
+
+  const statusQuery = useQuery({ queryKey: ["admin-backup-status"], queryFn: () => api.getBackupStatus({}), refetchInterval: 30000 });
+  const runMutation = useMutation({
+    mutationFn: () => api.runAutomatedBackup({ note: "" }),
+    onSuccess: (result) => {
+      setError("");
+      setNote(`Server backup complete${result.offsiteSent ? " and sent offsite" : ""}.`);
+      void queryClient.invalidateQueries({ queryKey: ["admin-backup-status"] });
+    },
+    onError: (e) => { setNote(""); setError(cleanError(e)); },
+  });
+  const restoreMutation = useMutation({
+    mutationFn: async (file: File) => api.restoreBackup({ dataBase64: await fileToBase64(file) }),
+    onSuccess: (result) => {
+      setError("");
+      setConfirmingRestore(false);
+      setRestoreFile(null);
+      setNote(`Restored: ${result.recordCount} records and ${result.attachmentCount} files.`);
+      void queryClient.invalidateQueries();
+    },
+    onError: (e) => { setConfirmingRestore(false); setError(cleanError(e)); },
+  });
+
+  const runs = statusQuery.data?.runs ?? [];
+  const latest = runs[0];
+  const kindLabel = (kind: string) => (kind === "weekly-full" ? "full" : kind === "manual" ? "manual" : "daily");
+  const sizeLabel = (bytes: number | null) => (bytes ? ` · ${(bytes / 1048576).toFixed(1)} MB` : "");
+
+  return (
+    <div className="admin-stack">
+      <section className="panel">
+        <div className="panel-head"><h2>Automatic backups</h2></div>
+        <p className="muted">The server saves a daily snapshot and a full copy with photos every Sunday, and sends them offsite. This is the whole platform — every company on Crewkat.</p>
+        {error ? <p className="inline-error">{error}</p> : null}
+        {note ? <p className="muted small">{note}</p> : null}
+        {statusQuery.isLoading ? <p className="muted">Loading backup status…</p> : null}
+        {statusQuery.isError ? <p className="inline-error">Couldn't load the backup status.</p> : null}
+        {statusQuery.data && !statusQuery.data.configured ? (
+          <p className="inline-error">Not configured: BACKUP_ALERT_EMAIL is missing on the server.</p>
+        ) : null}
+        {statusQuery.data ? (
+          <p className="muted small">
+            Scheduled: daily snapshot at {String(statusQuery.data.backupHourUtc).padStart(2, "0")}:00 UTC · full copy on Sundays.
+          </p>
+        ) : null}
+        {statusQuery.data && !latest ? <p className="muted">No automatic backups yet. The first runs tonight.</p> : null}
+        {latest ? (
+          <p className="muted">
+            {latest.status === "running"
+              ? "Backup running…"
+              : latest.status === "failed"
+                ? <>Last {kindLabel(latest.kind)} backup failed{latest.error ? `: ${latest.error}` : ""}</>
+                : <>Last {kindLabel(latest.kind)} backup: {formatDateTime(latest.startedAt)}{sizeLabel(latest.totalBytes)}{latest.offsiteSent ? " · sent offsite" : ""}</>}
+          </p>
+        ) : null}
+        <button type="button" className="btn btn-primary" disabled={runMutation.isPending} onClick={() => { setError(""); setNote(""); runMutation.mutate(); }}>
+          {runMutation.isPending ? "Creating backup…" : "Back up now"}
+        </button>
+        <span className="muted small" style={{ marginLeft: 10 }}>Full server snapshot + offsite copy</span>
+        {runs.length > 1 ? (
+          <ul className="link-list static export-list">
+            {runs.slice(1).map((run) => (
+              <li key={run.id}>
+                <span>
+                  {kindLabel(run.kind)} backup — {run.status}
+                  <span className="feed-meta">{formatDateTime(run.startedAt)}{sizeLabel(run.totalBytes)}{run.offsiteSent ? " · sent offsite" : ""}{run.error ? ` · ${run.error}` : ""}</span>
+                </span>
+              </li>
+            ))}
+          </ul>
+        ) : null}
+      </section>
+
+      <section className="panel">
+        <div className="panel-head"><h2>Restore from backup</h2></div>
+        <p className="muted">
+          Restoring replaces <strong>ALL data on the whole server</strong> — every company, job, invoice and file — with the
+          contents of the backup file. This cannot be undone.
+        </p>
+        <label className="btn">
+          {restoreFile ? restoreFile.name : "Choose a .crewkat file"}
+          <input
+            type="file"
+            accept=".crewkat,.fhq,application/gzip"
+            style={{ display: "none" }}
+            onChange={(e) => { setRestoreFile(e.target.files?.[0] ?? null); setError(""); setNote(""); }}
+          />
+        </label>
+        {restoreFile ? (
+          <button type="button" className="btn btn-danger-ghost" style={{ marginLeft: 10 }} disabled={restoreMutation.isPending} onClick={() => setConfirmingRestore(true)}>
+            Restore…
+          </button>
+        ) : null}
+        {confirmingRestore && restoreFile ? (
+          <ConfirmDialog
+            title="Replace the entire server?"
+            body={`This will delete every company's current data and replace it with "${restoreFile.name}". This is a whole-server restore and cannot be undone. Do not close this window while the restore is running.`}
+            confirmLabel="Yes, replace everything and restore"
+            danger
+            busy={restoreMutation.isPending}
+            onConfirm={() => restoreMutation.mutate(restoreFile)}
+            onCancel={() => setConfirmingRestore(false)}
+          />
         ) : null}
       </section>
     </div>

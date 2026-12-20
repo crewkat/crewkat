@@ -13276,7 +13276,7 @@ type AutomatedBackupRun = {
 };
 
 const automatedBackupApi = api as unknown as {
-  getBackupStatus: (args: Record<string, never>) => Promise<{ configured: boolean; runs: AutomatedBackupRun[] }>;
+  getBackupStatus: (args: Record<string, never>) => Promise<{ configured: boolean; backupHourUtc: number; runs: AutomatedBackupRun[] }>;
   runAutomatedBackup: (args: { note: string }) => Promise<{ offsiteSent: boolean }>;
 };
 
@@ -13318,6 +13318,9 @@ function AutomaticBackupCard({ lang }: { lang: Lang }) {
       <p className="privacy-note">{lang === "es"
         ? "El servidor guarda una copia diaria y una copia completa con fotos cada domingo, y las envía por correo."
         : "The server saves a daily snapshot and a full copy with photos every Sunday, and emails them offsite."}</p>
+      {status.data && <p className="privacy-note">{lang === "es"
+        ? `Programación: copia diaria a las ${String(status.data.backupHourUtc).padStart(2, "0")}:00 UTC · copia completa los domingos.`
+        : `Scheduled: daily snapshot at ${String(status.data.backupHourUtc).padStart(2, "0")}:00 UTC · full copy on Sundays.`}</p>}
       <button type="button" className="backup-action" disabled={runNow.isPending} onClick={() => { setNotice(""); runNow.mutate(); }}>
         <GlyphDownload />
         <span>
@@ -13326,6 +13329,60 @@ function AutomaticBackupCard({ lang }: { lang: Lang }) {
         </span>
       </button>
       {notice && <p className="status success" role="status">{notice}</p>}
+    </div>
+  );
+}
+
+// Server restore (moved here from Settings → Backup & restore on
+// 2026-12-19, Danny's directive): restoreBackup replaces EVERY row of
+// every backup table platform-wide — a whole-server recovery tool, so it
+// lives only in the Platform admin panel next to the automated-backup
+// card. The server also gates the action with requirePlatformAdmin.
+function ServerRestoreCard({ lang }: { lang: Lang }) {
+  const client = useQueryClient();
+  const [restoreFile, setRestoreFile] = useState<File | null>(null);
+  const [confirmRestore, setConfirmRestore] = useState(false);
+  const [notice, setNotice] = useState("");
+  const [noticeIsError, setNoticeIsError] = useState(false);
+  const restore = useMutation({
+    mutationFn: async (file: File) => {
+      const data = await fileToBase64(file);
+      return api.restoreBackup({ dataBase64: data.dataBase64 });
+    },
+    onSuccess: async (result) => {
+      await client.invalidateQueries();
+      setRestoreFile(null);
+      setConfirmRestore(false);
+      setNoticeIsError(false);
+      setNotice(lang === "es" ? `Restaurado: ${result.recordCount} registros y ${result.attachmentCount} archivos.` : `Restored: ${result.recordCount} records and ${result.attachmentCount} files.`);
+    },
+    onError: () => {
+      setConfirmRestore(false);
+      setNoticeIsError(true);
+      setNotice(lang === "es" ? "No se pudo restaurar. Usa una copia válida de Crewkat." : "Couldn't restore. Choose a valid Crewkat backup.");
+    },
+  });
+  return (
+    <div className="auto-backup-card">
+      <strong>{lang === "es" ? "Restaurar desde una copia" : "Restore from backup"}</strong>
+      <p className="privacy-note">{lang === "es"
+        ? "Restaurar reemplaza TODOS los datos de todo el servidor — cada empresa, trabajo, factura y archivo — con el contenido del archivo de copia. No se puede deshacer."
+        : "Restoring replaces ALL data on the whole server — every company, job, invoice and file — with the contents of the backup file. This cannot be undone."}</p>
+      <label className="backup-action restore-picker"><GlyphUpload /><span><strong>{lang === "es" ? "Restaurar desde una copia" : "Restore from backup"}</strong><small>{restoreFile?.name ?? (lang === "es" ? "Elegir archivo .crewkat" : "Choose a .crewkat file")}</small></span><input className="sr-only" type="file" accept=".crewkat,.fhq,application/gzip" onChange={(e) => { const file = e.target.files?.[0] ?? null; setRestoreFile(file); setConfirmRestore(Boolean(file)); setNotice(""); }} /></label>
+      {confirmRestore && restoreFile && <div className="restore-warning" role="alert"><strong>{lang === "es" ? "Esto reemplazará TODOS los datos de todo el servidor." : "This will replace ALL data on the entire server."}</strong><p>{lang === "es" ? "Los datos actuales de cada empresa se eliminarán y se reemplazarán con el archivo de copia. No cierres la app durante la restauración." : "Every company's current data will be deleted and replaced with the backup file. Do not close the app while restore is running."}</p><div><button type="button" className="danger-button" disabled={restore.isPending} onClick={() => restore.mutate(restoreFile)}>{restore.isPending ? (lang === "es" ? "Restaurando…" : "Restoring…") : (lang === "es" ? "Sí, reemplazar todo y restaurar" : "Yes, replace everything and restore")}</button><button type="button" className="secondary-button" onClick={() => { setConfirmRestore(false); setRestoreFile(null); }}>{lang === "es" ? "Cancelar" : "Cancel"}</button></div></div>}
+      {notice && <p className={`status ${noticeIsError ? "error" : "success"}`} role="status">{notice}</p>}
+    </div>
+  );
+}
+
+// Platform admin → Server backup tab (2026-12-19): status + manual run +
+// whole-server restore. Rendered only for isPlatformAdmin users — the
+// same determination requirePlatformAdmin enforces server-side.
+function PABackupTab({ lang }: { lang: Lang }) {
+  return (
+    <div className="pa-list">
+      <AutomaticBackupCard lang={lang} />
+      <ServerRestoreCard lang={lang} />
     </div>
   );
 }
@@ -14022,10 +14079,9 @@ function SettingsScreen({
   const auth = useContext(AuthContext);
   const teamRoleQuery = useQuery({ queryKey: ["pa-my-team-role"], queryFn: () => api.adminMyTeamRole({}), staleTime: 60000, enabled: !!auth?.user });
   const canAccessPlatformAdmin = !!auth?.user.isPlatformAdmin || !!teamRoleQuery.data?.role;
-  // Platform backups/restores are gated server-side to isPlatformAdmin
-  // only (requirePlatformAdmin) — mirror that exactly here so team-role
-  // members and company admins never see controls that would only error.
-  const isPlatformAdminUser = !!auth?.user.isPlatformAdmin;
+  // Server backup/restore controls moved to the Platform admin panel
+  // (Server backup tab) on 2026-12-19, Danny's directive — Settings
+  // keeps only the per-company "Back up my data" export below.
   const fallback: Settings = {
     companyName: "",
     licenseNumber: "",
@@ -14111,8 +14167,6 @@ function SettingsScreen({
   const [shotError, setShotError] = useState("");
   const shotInputRef = useRef<HTMLInputElement | null>(null);
   const [morePanel, setMorePanel] = useState<"email" | "payments" | "overdue" | "sorting" | "notifications" | "trash" | null>(settingsMorePanelCache);
-  const [restoreFile, setRestoreFile] = useState<File | null>(null);
-  const [confirmRestore, setConfirmRestore] = useState(false);
   const [backupNotice, setBackupNotice] = useState("");
   useEffect(() => {
     if (value) setForm(value);
@@ -14224,22 +14278,6 @@ function SettingsScreen({
       }
     },
     onError: () => setBackupNotice(lang === "es" ? "No se pudo crear la copia. Inténtalo de nuevo." : "Couldn't create the backup. Try again."),
-  });
-  const restore = useMutation({
-    mutationFn: async (file: File) => {
-      const data = await fileToBase64(file);
-      return api.restoreBackup({ dataBase64: data.dataBase64 });
-    },
-    onSuccess: async (result) => {
-      await client.invalidateQueries();
-      setRestoreFile(null);
-      setConfirmRestore(false);
-      setBackupNotice(lang === "es" ? `Restaurado: ${result.recordCount} registros y ${result.attachmentCount} archivos.` : `Restored: ${result.recordCount} records and ${result.attachmentCount} files.`);
-    },
-    onError: () => {
-      setConfirmRestore(false);
-      setBackupNotice(lang === "es" ? "No se pudo restaurar. Usa una copia válida de Crewkat." : "Couldn't restore. Choose a valid Crewkat backup.");
-    },
   });
   const term = helpSearch.trim().toLocaleLowerCase(lang === "es" ? "es" : "en");
   const filteredQas = help.qas.filter(
@@ -14545,12 +14583,9 @@ function SettingsScreen({
           </SettingsAccordion>
 
           <SettingsAccordion title={lang === "es" ? "Copia de seguridad y restauración" : "Backup & restore"} icon={<GlyphDownload />}>
-            {isPlatformAdminUser && <AutomaticBackupCard lang={lang} />}
             <div className="settings-heading"><p>{lang === "es" ? "Guarda una copia completa de trabajos, clientes, facturas, fotos, documentos y configuración." : "Save a complete copy of jobs, clients, invoices, photos, documents, and settings."}</p></div>
             <button type="button" className="backup-action" disabled={backup.isPending} onClick={() => { setBackupNotice(""); backup.mutate(); }}><GlyphDownload /><span><strong>{backup.isPending ? (lang === "es" ? "Creando copia…" : "Creating backup…") : (lang === "es" ? "Guardar copia de mis datos" : "Back up my data")}</strong><small>{lang === "es" ? "Descarga un archivo .crewkat" : "Downloads one .crewkat file"}</small></span></button>
-            {isPlatformAdminUser && <label className="backup-action restore-picker"><GlyphUpload /><span><strong>{lang === "es" ? "Restaurar desde una copia" : "Restore from backup"}</strong><small>{restoreFile?.name ?? (lang === "es" ? "Elegir archivo .crewkat" : "Choose a .crewkat file")}</small></span><input className="sr-only" type="file" accept=".crewkat,.fhq,application/gzip" onChange={(e) => { const file = e.target.files?.[0] ?? null; setRestoreFile(file); setConfirmRestore(Boolean(file)); setBackupNotice(""); }} /></label>}
-            {isPlatformAdminUser && confirmRestore && restoreFile && <div className="restore-warning" role="alert"><strong>{lang === "es" ? "Esto reemplazará todos los datos actuales." : "This will replace all current data."}</strong><p>{lang === "es" ? "No cierres la app durante la restauración." : "Do not close the app while restore is running."}</p><div><button type="button" className="danger-button" disabled={restore.isPending} onClick={() => restore.mutate(restoreFile)}>{restore.isPending ? (lang === "es" ? "Restaurando…" : "Restoring…") : (lang === "es" ? "Sí, reemplazar y restaurar" : "Yes, replace and restore")}</button><button type="button" className="secondary-button" onClick={() => { setConfirmRestore(false); setRestoreFile(null); }}>{lang === "es" ? "Cancelar" : "Cancel"}</button></div></div>}
-            {backupNotice && <p className={`status ${backup.isError || restore.isError ? "error" : "success"}`} role="status">{backupNotice}</p>}
+            {backupNotice && <p className={`status ${backup.isError ? "error" : "success"}`} role="status">{backupNotice}</p>}
             <p className="privacy-note">{lang === "es" ? "La copia protege contra pérdida accidental." : "Backups protect against accidental loss."}</p>
             {auth?.user.access.seeMoney ? <BillingExports lang={lang} /> : null}
             {auth?.user.access.seeMoney ? <BillingImport lang={lang} /> : null}
@@ -15133,7 +15168,7 @@ function ImpersonationBanner({ lang }: { lang: Lang }) {
   </div>;
 }
 
-type PlatformAdminTab = "analytics" | "support" | "queue" | "users" | "refunds" | "settings" | "audit" | "broadcasts" | "verification" | "revenue" | "flags" | "abuse";
+type PlatformAdminTab = "analytics" | "support" | "queue" | "users" | "refunds" | "settings" | "backup" | "audit" | "broadcasts" | "verification" | "revenue" | "flags" | "abuse";
 
 function PlatformAdminScreen({ lang, onBack, setScreen, initialTab, initialRefundEmail }: { lang: Lang; onBack: () => void; setScreen: (screen: Screen) => void; initialTab?: PlatformAdminTab; initialRefundEmail?: string }) {
   const auth = useContext(AuthContext);
@@ -15142,14 +15177,18 @@ function PlatformAdminScreen({ lang, onBack, setScreen, initialTab, initialRefun
   useEffect(() => { if (initialTab) setTab(initialTab); }, [initialTab]);
   useEffect(() => { if (initialRefundEmail !== undefined) setRefundEmail(initialRefundEmail); }, [initialRefundEmail]);
   const t = lang === "es"
-    ? { title: "Administración de la plataforma", denied: "No disponible", deniedBody: "Esta área es para el equipo de la plataforma (admins, soporte, moderadores).", analytics: "Analíticas", support: "Soporte", queue: "Moderación", users: "Usuarios", refunds: "Facturación", settings: "Ajustes", audit: "Registro", broadcasts: "Difusión", verification: "Verificación", revenue: "Ingresos", flags: "Flags", abuse: "Abuso" }
-    : { title: "Platform admin", denied: "Not available", deniedBody: "This area is for the platform team (admins, support, moderators).", analytics: "Analytics", support: "Support", queue: "Moderation", users: "Users", refunds: "Billing", settings: "Settings", audit: "Audit log", broadcasts: "Broadcasts", verification: "Verification", revenue: "Revenue", flags: "Flags", abuse: "Abuse" };
+    ? { title: "Administración de la plataforma", denied: "No disponible", deniedBody: "Esta área es para el equipo de la plataforma (admins, soporte, moderadores).", analytics: "Analíticas", support: "Soporte", queue: "Moderación", users: "Usuarios", refunds: "Facturación", settings: "Ajustes", backup: "Copia del servidor", audit: "Registro", broadcasts: "Difusión", verification: "Verificación", revenue: "Ingresos", flags: "Flags", abuse: "Abuso" }
+    : { title: "Platform admin", denied: "Not available", deniedBody: "This area is for the platform team (admins, support, moderators).", analytics: "Analytics", support: "Support", queue: "Moderation", users: "Users", refunds: "Billing", settings: "Settings", backup: "Server backup", audit: "Audit log", broadcasts: "Broadcasts", verification: "Verification", revenue: "Revenue", flags: "Flags", abuse: "Abuse" };
   const myRoleQuery = useQuery({ queryKey: ["pa-my-team-role"], queryFn: () => api.adminMyTeamRole({}), staleTime: 60000 });
   const teamRole: string | null = auth?.user.isPlatformAdmin ? "admin" : (myRoleQuery.data?.role ?? null);
+  // Server backup tab: platform admins ONLY — the exact flag
+  // requirePlatformAdmin checks server-side (team roles never qualify).
+  const isPlatformAdmin = !!auth?.user.isPlatformAdmin;
   const inboxBadge = useQuery({ queryKey: ["pa-support-inbox"], queryFn: () => api.platformSupportInbox({ status: "all", priority: "all", assignedTo: "all", search: "" }), enabled: teamRole != null, staleTime: 15000 });
   const supportUnread = inboxBadge.data?.unreadCount ?? 0;
   // Phase 1 permission matrix: which tabs each team role may open.
-  const visibleTabs = (["analytics", "support", "queue", "users", "refunds", "settings", "audit", "broadcasts", "verification", "revenue", "flags", "abuse"] as PlatformAdminTab[]).filter((value) => {
+  const visibleTabs = (["analytics", "support", "queue", "users", "refunds", "settings", "backup", "audit", "broadcasts", "verification", "revenue", "flags", "abuse"] as PlatformAdminTab[]).filter((value) => {
+    if (value === "backup") return isPlatformAdmin;
     if (teamRole === "admin") return true;
     if (teamRole === "support") return value === "support" || value === "users";
     if (teamRole === "moderator") return value === "queue" || value === "users";
@@ -15175,6 +15214,7 @@ function PlatformAdminScreen({ lang, onBack, setScreen, initialTab, initialRefun
     {tab === "users" && <PAUsersTab lang={lang} setScreen={setScreen} />}
     {tab === "refunds" && <PABillingTab lang={lang} initialEmail={refundEmail} />}
     {tab === "settings" && <PASettingsTab lang={lang} />}
+    {tab === "backup" && isPlatformAdmin && <PABackupTab lang={lang} />}
     {tab === "audit" && <PAAuditTab lang={lang} />}
     {tab === "broadcasts" && <PABroadcastsTab lang={lang} />}
     {tab === "verification" && <PAVerificationTab lang={lang} />}
