@@ -157,12 +157,44 @@ function blobResponseHeaders(key, contentType, size) {
   };
 }
 
+// ---------------------------------------------------------------------------
+// F-07 (security audit 2026-12-19): global blob-store guard. Per-company
+// quotas live in the action layer; this is the last-resort disk guard —
+// the 2 GB Render disk also holds the SQLite DB and the backup rotation,
+// so blob writes stop at a hard cap (default 1.2 GB, override with
+// CREWKAT_BLOB_CAP_BYTES) and threshold crossings are logged as alerts
+// (75% / 90%) for the operator log stream. The counter is seeded from
+// disk at boot (below) and maintained incrementally on put/delete.
+// ---------------------------------------------------------------------------
+const BLOB_STORE_CAP_BYTES = (() => {
+  const parsed = Number.parseInt(process.env.CREWKAT_BLOB_CAP_BYTES ?? "", 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 1_200_000_000;
+})();
+let totalBlobBytes = 0;
+let blobStoreAlertLevel = 0;
+function noteBlobStoreUsage() {
+  const ratio = BLOB_STORE_CAP_BYTES > 0 ? totalBlobBytes / BLOB_STORE_CAP_BYTES : 0;
+  const level = ratio >= 0.9 ? 2 : ratio >= 0.75 ? 1 : 0;
+  if (level > blobStoreAlertLevel) {
+    console.error(`[crewkat][storage] ALERT: blob store at ${Math.round(ratio * 100)}% of its cap (${totalBlobBytes} / ${BLOB_STORE_CAP_BYTES} bytes). Disk pressure threatens the database and backups — prune blobs or raise CREWKAT_BLOB_CAP_BYTES.`);
+  }
+  blobStoreAlertLevel = level;
+}
+
 const blobs = {
   async put(key, data, options = {}) {
     const filePath = safeBlobPath(key);
-    await mkdir(join(filePath, ".."), { recursive: true });
     const bytes = Buffer.isBuffer(data) ? data : Buffer.from(data);
+    let existingSize = 0;
+    try { existingSize = (await stat(filePath)).size; } catch { /* new key */ }
+    if (totalBlobBytes - existingSize + bytes.length > BLOB_STORE_CAP_BYTES) {
+      console.error(`[crewkat][storage] ALERT: blob write rejected — store cap reached (${totalBlobBytes} / ${BLOB_STORE_CAP_BYTES} bytes, key ${key}).`);
+      throw new Error("Server storage is full. Please try again later or contact support.");
+    }
+    await mkdir(join(filePath, ".."), { recursive: true });
     await writeFile(filePath, bytes);
+    totalBlobBytes += bytes.length - existingSize;
+    noteBlobStoreUsage();
     await writeFile(
       metaPathFor(filePath),
       JSON.stringify({
@@ -194,8 +226,14 @@ const blobs = {
 
   async delete(key) {
     const filePath = safeBlobPath(key);
+    let existingSize = 0;
+    try { existingSize = (await stat(filePath)).size; } catch { /* already gone */ }
     await rm(filePath, { force: true });
     await rm(metaPathFor(filePath), { force: true });
+    if (existingSize > 0) {
+      totalBlobBytes = Math.max(0, totalBlobBytes - existingSize);
+      noteBlobStoreUsage();
+    }
   },
 
   async head(key) {
@@ -252,6 +290,28 @@ const privilegedHandlers = privilegedBundle.privilegedHandlers;
 
 await mkdir(DATA_DIR, { recursive: true });
 await mkdir(BLOB_ROOT, { recursive: true });
+
+// F-07: seed the blob-store byte counter from what's already on disk.
+{
+  async function seedWalk(dir) {
+    let entries;
+    try {
+      entries = await readdir(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) await seedWalk(full);
+      else if (!entry.name.endsWith(".meta.json")) {
+        try { totalBlobBytes += (await stat(full)).size; } catch { /* raced delete */ }
+      }
+    }
+  }
+  await seedWalk(BLOB_ROOT);
+  console.log(`[crewkat][storage] blob store holds ${totalBlobBytes} bytes (cap ${BLOB_STORE_CAP_BYTES}).`);
+  noteBlobStoreUsage();
+}
 
 const libsql = createClient({ url: `file:${DB_PATH}` });
 await libsql.execute("PRAGMA journal_mode = WAL");
@@ -622,6 +682,16 @@ function makeCtx(reqMeta) {
   };
 }
 
+// F-32: patterns that mark an error message as internal plumbing rather
+// than a message a handler deliberately wrote for the caller.
+const INTERNAL_ERROR_PATTERN = /sqlite|drizzle|libsql|no such table|no such column|constraint failed|FOREIGN KEY|UNIQUE constraint|Cannot read properties|is not a function|is not defined|Unexpected token|Failed to parse|at\s+\S+\s+\(|node_modules/i;
+function publicHandlerError(actionName, handlerError) {
+  const message = handlerError?.message || "Action failed.";
+  if (message.length <= 300 && !INTERNAL_ERROR_PATTERN.test(message)) return message;
+  console.error(`[crewkat] action ${actionName} failed with an internal error:`, handlerError);
+  return "Something went wrong on our end. Please try again.";
+}
+
 async function dispatchAction(name, args, reqMeta) {
   const action = Actions[name];
   if (!action) {
@@ -641,7 +711,11 @@ async function dispatchAction(name, args, reqMeta) {
   } catch (handlerError) {
     // The client surfaces body.error for action failures; keep HTTP 200 so
     // the transport treats it as a completed action call.
-    return { status: 200, body: { error: handlerError?.message || "Action failed." } };
+    // F-32 (security audit 2026-12-19): deliberate, user-facing handler
+    // messages pass through, but internal error text (SQL/driver errors,
+    // runtime TypeErrors, anything stack-shaped or oversized) stays
+    // server-side — the client gets a generic message instead.
+    return { status: 200, body: { error: publicHandlerError(name, handlerError) } };
   }
   const parsedResult = action.response.safeParse(result);
   if (!parsedResult.success) {
@@ -668,13 +742,41 @@ function parseCookies(header) {
   return out;
 }
 
+// F-36 (security audit 2026-12-19): X-Forwarded-For is honored ONLY when
+// the socket peer is a known proxy — a loopback / private / link-local /
+// ULA address (a local reverse proxy, or Render's internal proxy hop) or
+// an address listed in TRUSTED_PROXY_IPS (comma-separated). If this
+// process is ever directly reachable, the peer is the attacker's own
+// public address, the header is ignored, and per-IP rate limits key on
+// the real socket address instead of a spoofable header value.
+// DEPLOYMENT ASSUMPTION (asserted): production runs behind Render's
+// proxy (render.yaml), whose hop presents a private address; if the
+// platform ever changes that, set TRUSTED_PROXY_IPS to the proxy's
+// egress addresses or every client will share one rate-limit bucket.
+function isProxyRangeIp(rawIp) {
+  const ip = String(rawIp ?? "").replace(/^::ffff:/, "").toLowerCase();
+  if (!ip) return false;
+  if (ip === "::1" || ip.startsWith("127.") || ip === "0.0.0.0") return true;
+  if (ip.startsWith("10.") || ip.startsWith("192.168.") || ip.startsWith("169.254.")) return true;
+  const v172 = /^172\.(\d{1,3})\./.exec(ip);
+  if (v172 && Number(v172[1]) >= 16 && Number(v172[1]) <= 31) return true;
+  if (ip.startsWith("fe80:") || /^f[cd][0-9a-f]{2}:/.test(ip)) return true; // link-local + unique-local IPv6
+  return false;
+}
+function trustedProxyPeer(req) {
+  const peer = (req.socket?.remoteAddress ?? "").replace(/^::ffff:/, "");
+  const listed = (process.env.TRUSTED_PROXY_IPS || "").split(",").map((value) => value.trim()).filter(Boolean);
+  if (listed.includes(peer)) return true;
+  return isProxyRangeIp(peer);
+}
+
 function clientIp(req) {
   const forwarded = req.headers["x-forwarded-for"];
   // Behind Render's proxy the LAST entry is the one the proxy appended
   // (the real client IP); earlier entries are client-supplied and
   // spoofable — taking the first defeated every per-IP rate limit
-  // (2026-12-19 audit).
-  if (typeof forwarded === "string" && forwarded.length) {
+  // (2026-12-19 audit). F-36: only trust the header from a proxy peer.
+  if (typeof forwarded === "string" && forwarded.length && trustedProxyPeer(req)) {
     const parts = forwarded.split(",").map((part) => part.trim()).filter(Boolean);
     if (parts.length) return parts[parts.length - 1];
   }
@@ -747,16 +849,28 @@ function jsonResponse(res, status, body, setCookies) {
   res.end(payload);
 }
 
-// Bounded body read (2026-12-19 audit): the largest legitimate payload
-// is a restoreBackup upload (200M base64 chars); anything past the cap
-// is rejected instead of buffering unbounded memory.
-const MAX_BODY_BYTES = 210_000_000;
-async function readBody(req, { raw = false } = {}) {
+// Bounded body reads — F-06 (security audit 2026-12-19): the old single
+// 210 MB cap applied PRE-AUTH to every route, so an anonymous attacker
+// could stream several ~210 MB bodies and OOM the 512 MB instance.
+// Per-route caps now, enforced while streaming (count-and-abort):
+//   webhooks (Stripe): 5 MB — events are small; the zod payload cap
+//     inside the action is 1 MB, this is headroom, not a target.
+//   /actions general: 100 MB — the largest legitimate non-restore
+//     payload is an 80 MB-base64 slideshow video plus envelope.
+//   restoreBackup: 210 MB (200M base64 chars in the action schema) —
+//     ONLY after the request is verified as a platform-admin session
+//     (see readActionsBody); everyone else gets the general cap.
+//   small form posts (Google callback, lead form): 1 MB.
+const WEBHOOK_BODY_CAP = 5_000_000;
+const ACTIONS_BODY_CAP = 100_000_000;
+const RESTORE_BODY_CAP = 210_000_000;
+const FORM_BODY_CAP = 1_000_000;
+async function readBody(req, { raw = false, cap = FORM_BODY_CAP } = {}) {
   const chunks = [];
   let total = 0;
   for await (const chunk of req) {
     total += chunk.length;
-    if (total > MAX_BODY_BYTES) {
+    if (total > cap) {
       const error = new Error("Request body too large.");
       error.status = 413;
       throw error;
@@ -765,6 +879,61 @@ async function readBody(req, { raw = false } = {}) {
   }
   const buffer = Buffer.concat(chunks);
   return raw ? buffer.toString("utf8") : buffer;
+}
+
+// Platform-admin check that runs BEFORE the body is read, using the
+// HttpOnly refresh cookie (the session proof itself travels inside the
+// body, after the 200 MB dataBase64 field, so it cannot be sniffed from
+// the prefix). Mirrors requireSession's rules for refresh rows.
+async function requestHasPlatformAdminSession(req) {
+  try {
+    const cookies = parseCookies(req.headers.cookie);
+    const refreshToken = cookies["__Host-crewkat_rt"] || cookies["crewkat_rt"];
+    if (!refreshToken) return false;
+    const tokenHash = await sha256Hex(refreshToken);
+    const rows = await libsql.execute({
+      sql: `SELECT u.is_platform_admin AS is_admin FROM auth_sessions s JOIN auth_users u ON u.id = s.user_id
+            WHERE s.token_hash = ? AND s.token_type = 'refresh' AND s.revoked_at IS NULL AND s.expires_at > ? LIMIT 1`,
+      args: [tokenHash, Date.now()],
+    });
+    return Number(rows.rows[0]?.is_admin ?? 0) === 1;
+  } catch {
+    return false;
+  }
+}
+
+// /actions body reader: streams with the general cap, sniffing the
+// action name from the JSON prefix ({"action": "...", ...} — the client
+// always serializes action first). Only a restoreBackup call backed by
+// a platform-admin refresh cookie earns the 210 MB allowance; the
+// restoreBackup handler ALSO enforces requirePlatformAdmin on the
+// session proof inside the body, so this gate only sizes the buffer.
+async function readActionsBody(req) {
+  const chunks = [];
+  let total = 0;
+  let cap = ACTIONS_BODY_CAP;
+  let capDecided = false;
+  let prefix = Buffer.alloc(0);
+  for await (const chunk of req) {
+    total += chunk.length;
+    if (!capDecided) {
+      prefix = Buffer.concat([prefix, chunk]).subarray(0, 8192);
+      const match = /"action"\s*:\s*"([A-Za-z0-9_]+)"/.exec(prefix.toString("latin1"));
+      if (match || prefix.length >= 8192) {
+        capDecided = true;
+        if (match && match[1] === "restoreBackup" && (await requestHasPlatformAdminSession(req))) {
+          cap = RESTORE_BODY_CAP;
+        }
+      }
+    }
+    if (total > cap) {
+      const error = new Error("Request body too large.");
+      error.status = 413;
+      throw error;
+    }
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks).toString("utf8");
 }
 
 const CLIENT_DIST = join(APP_DIR, "client/dist");
@@ -1072,12 +1241,50 @@ async function documentLinkMeta(linkRow) {
 // Server
 // ---------------------------------------------------------------------------
 
+// F-08 (security audit 2026-12-19): the /d/ and /p/ unfurl routes answer
+// valid codes with an OG page and invalid ones with a fall-through — an
+// enumeration oracle. The action layer rate-limits token resolution
+// (checkDocLinkRateLimit / requirePortalAccess); this in-memory limiter
+// additionally caps the raw route hits per IP so scripted probing of
+// the routes themselves is blunted before any DB work happens.
+const UNFURL_RATE_LIMIT_PER_MIN = 60;
+const unfurlHitsByIp = new Map();
+function unfurlRateLimited(req) {
+  const ip = clientIp(req) || "unknown";
+  const now = Date.now();
+  const hits = (unfurlHitsByIp.get(ip) || []).filter((t) => now - t < 60_000);
+  hits.push(now);
+  unfurlHitsByIp.set(ip, hits);
+  if (unfurlHitsByIp.size > 10_000) {
+    for (const [key, value] of unfurlHitsByIp) {
+      if (!value.length || now - value[value.length - 1] >= 60_000) unfurlHitsByIp.delete(key);
+    }
+  }
+  return hits.length > UNFURL_RATE_LIMIT_PER_MIN;
+}
+
+// F-33 (security audit 2026-12-19): unfurl redirect targets are built
+// from the configured public URL ONLY — never from the request's Host /
+// X-Forwarded-* headers, which a caller controls. When CREWKAT_PUBLIC_URL
+// is unset, fall back to the constant production host.
+const FALLBACK_PUBLIC_BASE = "https://www.crewkat.com";
+function publicBase() {
+  return PUBLIC_URL || FALLBACK_PUBLIC_BASE;
+}
+
 const server = createServer(async (req, res) => {
   // Build 0.6: baseline security headers on every response.
   res.setHeader("strict-transport-security", "max-age=31536000; includeSubDomains");
   res.setHeader("x-content-type-options", "nosniff");
   res.setHeader("x-frame-options", "SAMEORIGIN");
   res.setHeader("referrer-policy", "strict-origin-when-cross-origin");
+  // F-28 (security audit 2026-12-19): Content-Security-Policy, rolled out
+  // Report-Only first so the React shells (which use inline styles and
+  // blob:/data: media) can't be broken by it while violations surface
+  // in browser reports. Blob responses carry their own ENFORCING CSP
+  // (default-src 'none'; sandbox — see blobResponseHeaders). Promote
+  // this policy to enforcing once a violation-free window has passed.
+  res.setHeader("content-security-policy-report-only", "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' data: blob:; connect-src 'self' https:; font-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'");
   try {
     const url = new URL(req.url, "http://localhost");
     const path = url.pathname;
@@ -1159,8 +1366,12 @@ const server = createServer(async (req, res) => {
       }
       let payload;
       try {
-        payload = JSON.parse((await readBody(req, { raw: true })) || "{}");
-      } catch {
+        payload = JSON.parse((await readActionsBody(req)) || "{}");
+      } catch (error) {
+        if (error?.status === 413) {
+          jsonResponse(res, 413, { error: "Request body too large." });
+          return;
+        }
         jsonResponse(res, 400, { error: "Request body must be JSON." });
         return;
       }
@@ -1195,7 +1406,13 @@ const server = createServer(async (req, res) => {
     }
 
     if (path === "/stripe-webhook" && req.method === "POST") {
-      const payload = await readBody(req, { raw: true });
+      let payload;
+      try {
+        payload = await readBody(req, { raw: true, cap: WEBHOOK_BODY_CAP });
+      } catch (error) {
+        jsonResponse(res, error.status || 500, { error: error.message || "Webhook failed." });
+        return;
+      }
       const signature = req.headers["stripe-signature"];
       if (!signature) {
         jsonResponse(res, 400, { error: "Missing Stripe signature." });
@@ -1214,7 +1431,13 @@ const server = createServer(async (req, res) => {
     // events live on a SEPARATE Stripe account from subscriptions and
     // arrive here, verified against that account's own signing secret.
     if (path === "/stripe-connect-webhook" && req.method === "POST") {
-      const payload = await readBody(req, { raw: true });
+      let payload;
+      try {
+        payload = await readBody(req, { raw: true, cap: WEBHOOK_BODY_CAP });
+      } catch (error) {
+        jsonResponse(res, error.status || 500, { error: error.message || "Webhook failed." });
+        return;
+      }
       const signature = req.headers["stripe-signature"];
       if (!signature) {
         jsonResponse(res, 400, { error: "Missing Stripe signature." });
@@ -1238,6 +1461,11 @@ const server = createServer(async (req, res) => {
     // effect when the page loads. Unknown/expired codes fall through.
     const shortDocMatch = (req.method === "GET" || req.method === "HEAD") ? /^\/d\/([A-Za-z0-9]{8,24})$/.exec(path) : null;
     if (shortDocMatch) {
+      if (unfurlRateLimited(req)) {
+        res.writeHead(429, { "x-content-type-options": "nosniff", "cache-control": "private, no-store" });
+        res.end();
+        return;
+      }
       try {
         const code = shortDocMatch[1];
         const rows = await libsql.execute({
@@ -1245,16 +1473,16 @@ const server = createServer(async (req, res) => {
           args: [code, Date.now()],
         });
         if (rows.rows.length) {
-          const host = req.headers.host || "crewkat.com";
-          const proto = req.headers["x-forwarded-proto"] || "https";
-          const base = PUBLIC_URL || `${proto}://${host}`;
+          // F-33: base + target come from the configured public URL (or
+          // the constant fallback), never the request's Host header.
+          const base = publicBase();
           const pageUrl = `${base}/d/${encodeURIComponent(code)}`;
           // Work summaries (0094) ride this same document_links family;
           // their public page is the summary screen, not the document
           // screen — same /d/:code URL, different #fragment target.
           const target = rows.rows[0].document_kind === "work_summary"
-            ? `${proto}://${host}/app/#summary=${encodeURIComponent(code)}`
-            : `${proto}://${host}/app/#doc=${encodeURIComponent(code)}`;
+            ? `${base}/app/#summary=${encodeURIComponent(code)}`
+            : `${base}/app/#doc=${encodeURIComponent(code)}`;
           const meta = await documentLinkMeta(rows.rows[0]);
           const title = escapeHtmlAttr(meta.title);
           const description = escapeHtmlAttr(meta.description);
@@ -1301,6 +1529,11 @@ const server = createServer(async (req, res) => {
     // Privacy: no client name, address, or amounts in the OG tags.
     const shortPortalMatch = (req.method === "GET" || req.method === "HEAD") ? /^\/p\/([A-Za-z0-9]{8,24})$/.exec(path) : null;
     if (shortPortalMatch) {
+      if (unfurlRateLimited(req)) {
+        res.writeHead(429, { "x-content-type-options": "nosniff", "cache-control": "private, no-store" });
+        res.end();
+        return;
+      }
       try {
         const code = shortPortalMatch[1];
         const rows = await libsql.execute({
@@ -1308,11 +1541,10 @@ const server = createServer(async (req, res) => {
           args: [code, Date.now()],
         });
         if (rows.rows.length) {
-          const host = req.headers.host || "crewkat.com";
-          const proto = req.headers["x-forwarded-proto"] || "https";
-          const base = PUBLIC_URL || `${proto}://${host}`;
+          // F-33: configured public URL / constant fallback only.
+          const base = publicBase();
           const pageUrl = `${base}/p/${encodeURIComponent(code)}`;
-          const target = `${proto}://${host}/app/#portal=${encodeURIComponent(code)}`;
+          const target = `${base}/app/#portal=${encodeURIComponent(code)}`;
           let company = "";
           try {
             const r = await libsql.execute({
@@ -1587,6 +1819,12 @@ const server = createServer(async (req, res) => {
 
 server.listen(PORT, "0.0.0.0", () => {
   console.log(`[crewkat] listening on 0.0.0.0:${PORT} (data: ${DATA_DIR})`);
+  // F-36 deployment assertion: per-IP rate limits trust X-Forwarded-For
+  // only from proxy-range peers (see clientIp). Production is Render's
+  // proxy in front of this process (render.yaml); if that ever changes,
+  // set TRUSTED_PROXY_IPS — otherwise XFF is ignored and limits key on
+  // the socket peer.
+  console.log(`[crewkat] XFF trust: proxy-range peers + TRUSTED_PROXY_IPS=${process.env.TRUSTED_PROXY_IPS ? "set" : "unset"} (F-36).`);
 });
 
 // ---------------------------------------------------------------------------
