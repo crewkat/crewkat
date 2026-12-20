@@ -173,6 +173,11 @@ async function createListing(user: typeof owner1, args: Record<string, unknown>)
 const made = await createListing(owner2, listingArgs);
 const listingId = made.id as number;
 // Flagging increments the counter (threshold default 3 -> third flag hides).
+// F-14: only ESTABLISHED reporter companies (>= 7-day-old accounts) weigh
+// toward auto-hide, so age the three flaggers' accounts first.
+for (const flagger of [owner1, owner3, owner4]) {
+  await db.update(schema.authUsers).set({ createdAt: new Date(Date.now() - 30 * 86400000) }).where(eq(schema.authUsers.id, flagger.id));
+}
 for (const flagger of [owner1, owner3, owner4]) {
   await actions.marketplaceListingFlag.handler(ctxFor(flagger), { listingId, reason: "spam", details: "" });
 }
@@ -539,6 +544,119 @@ check("F-18: cap hit is surfaced as a founding_cap_reached event", capEvents.som
 const serverMjs = await readFile(join(import.meta.dir, "..", "server.mjs"), "utf8");
 check("server.mjs has no settings id=1 lookup", !serverMjs.includes("FROM settings WHERE id = 1"));
 check("server.mjs clientIp takes the last XFF entry", serverMjs.includes("parts[parts.length - 1]"));
+
+// --- 11. Portal data minimization (deep-audit F-09/F-11) -----------------------
+// Fresh job + token here: the section-10 restore round-trips replaced the
+// database contents, so section 3's job2 no longer exists.
+const jobF09 = (await db.insert(schema.jobs).values({
+  companyId: 2, clientName: "Portal Client", jobAddress: "1 Main St", jobType: "Kitchen",
+  jobDate: "2026-12-20", createdAt: now, updatedAt: now,
+}).returning())[0]!;
+await db.insert(schema.portalTokens).values({
+  companyId: 2, jobId: jobF09.id, tokenHash: "hash-portal-f09", tokenHint: "hint", shortCode: "PORTALF09",
+  expiresAt: new Date(Date.now() + 86400000), createdAt: now,
+});
+// F-09: portal selections carry NO cost fields; the contractor view keeps them.
+await db.insert(schema.selections).values({ companyId: 2, jobId: jobF09.id, category: "Tile", item: "Floor tile", vendor: "TileCo", estimatedCost: "800", actualCost: "512", createdAt: now, updatedAt: now });
+const portalF09 = await actions.getPortalData.handler(publicCtx(), { token: "PORTALF09" });
+check("F-09: portal returns the selection", portalF09.selections.length === 1, JSON.stringify(portalF09.selections));
+check("F-09: portal selection has no estimatedCost/actualCost", portalF09.selections.length === 1 && !("estimatedCost" in portalF09.selections[0]) && !("actualCost" in portalF09.selections[0]), JSON.stringify(portalF09.selections[0]));
+const opsF09 = await actions.getJobOperations.handler(ctxFor(owner2), { jobId: jobF09.id });
+check("F-09: contractor selection view keeps both costs", opsF09.selections[0]?.estimatedCost === "800" && opsF09.selections[0]?.actualCost === "512", JSON.stringify(opsF09.selections[0]));
+// F-11: portal photo visibility keys on photos.sharedWithClient (0105).
+const mkPortalPhoto = async (over: Record<string, unknown> = {}) => (await db.insert(schema.photos).values({
+  companyId: 2, jobId: jobF09.id, stage: "during", caption: "p", blobKey: `photos/${jobF09.id}/x.jpg`, filename: "x.jpg", contentType: "image/jpeg", createdAt: now, ...over,
+}).returning({ id: schema.photos.id }))[0]!.id;
+const sharedPhotoId = await mkPortalPhoto();
+const unsharedPhotoId = await mkPortalPhoto({ sharedWithClient: false });
+const portalF11 = await actions.getPortalData.handler(publicCtx(), { token: "PORTALF09" });
+check("F-11: portal lists the shared photo", portalF11.photos.some((p: any) => p.id === sharedPhotoId), JSON.stringify(portalF11.photos.map((p: any) => p.id)));
+check("F-11: portal hides the unshared photo", !portalF11.photos.some((p: any) => p.id === unsharedPhotoId));
+await throwsAsync("F-11: unshared photo is not downloadable via the portal", () =>
+  actions.getPortalPhotoDownload.handler(publicCtx(), { token: "PORTALF09", photoId: unsharedPhotoId }), /not found/i);
+await actions.togglePhotoClientShare.handler(ctxFor(owner2), { id: unsharedPhotoId, sharedWithClient: true });
+const portalF11b = await actions.getPortalData.handler(publicCtx(), { token: "PORTALF09" });
+check("F-11: contractor toggle shares the photo with the client", portalF11b.photos.some((p: any) => p.id === unsharedPhotoId));
+const uploadedF11 = await actions.addPhoto.handler(ctxFor(owner2), { jobId: jobF09.id, stage: "before", caption: "", filename: "new.png", contentType: "image/png", capturedAt: now.toISOString(), dataBase64: pngMagic.toString("base64"), annotatedFromId: null });
+const uploadedRowF11 = (await db.select().from(schema.photos).where(eq(schema.photos.id, uploadedF11.id)).limit(1))[0]!;
+check("F-11: new photo uploads default to NOT shared with the client", uploadedRowF11.sharedWithClient === false);
+const journalF11 = JSON.parse(await readFile(join(import.meta.dir, "drizzle/meta/_journal.json"), "utf8"));
+check("F-11: newest migration is 0105_photo_shared_with_client", journalF11.entries[journalF11.entries.length - 1].tag === "0105_photo_shared_with_client", journalF11.entries[journalF11.entries.length - 1].tag);
+const sqlF11 = await readFile(join(import.meta.dir, "drizzle/0105_photo_shared_with_client.sql"), "utf8");
+check("F-11: migration adds photos.shared_with_client defaulting shared (existing rows keep portal behavior)", sqlF11.includes("shared_with_client") && sqlF11.includes("DEFAULT 1"));
+
+// --- 12. Marketplace reveal cap + audit trail (deep-audit F-13) -----------------
+const oldAccount = { createdAt: new Date(Date.now() - 30 * 86400000) };
+const revealOwner = await mkUser("Reveal Owner", "reveal-owner@test.com", 21, oldAccount);
+const revealListing = await createListing(revealOwner, { ...listingArgs, title: "Reveal target", companyName: "Reveal Co", companyPhone: "555-0100" });
+const revealer = await mkUser("Revealer", "revealer@test.com", 22);
+const reveal1 = await actions.unlockMarketplaceContact.handler(ctxFor(revealer), { listingId: revealListing.id });
+check("F-13: reveal still returns the phone, free", reveal1.phone === "555-0100" && reveal1.source === "free", JSON.stringify(reveal1));
+const revealEvents = await db.select().from(schema.rateLimitEvents).where(eq(schema.rateLimitEvents.scope, "marketplace_reveal"));
+check("F-13: reveal writes a rateLimitEvents audit row for the company", revealEvents.some((e) => e.key === "22"), JSON.stringify(revealEvents.map((e) => e.key)));
+await db.insert(schema.rateLimitEvents).values(Array.from({ length: 50 }, () => ({ scope: "marketplace_reveal", key: "22", occurredAt: new Date() })));
+await throwsAsync("F-13: reveal is refused past the daily per-company cap", () =>
+  actions.unlockMarketplaceContact.handler(ctxFor(revealer), { listingId: revealListing.id }), /contacts today/);
+
+// --- 13. Sybil flag resistance (deep-audit F-14) --------------------------------
+const flagTargetOwner = await mkUser("Flag Target", "flagtarget@test.com", 31, oldAccount);
+const flagTarget = await createListing(flagTargetOwner, { ...listingArgs, title: "Flag target", companyName: "Target Co" });
+const sybils = [
+  await mkUser("Sybil 1", "sybil1@test.com", 32),
+  await mkUser("Sybil 2", "sybil2@test.com", 33),
+  await mkUser("Sybil 3", "sybil3@test.com", 34),
+];
+for (const s of sybils) {
+  await actions.marketplaceListingFlag.handler(ctxFor(s), { listingId: flagTarget.id, reason: "spam", details: "" });
+}
+let targetRow = (await db.select().from(schema.marketplaceListings).where(eq(schema.marketplaceListings.id, flagTarget.id)).limit(1))[0]!;
+check("F-14: three fresh Sybil flags do NOT auto-hide a listing", targetRow.moderationStatus === "active", targetRow.moderationStatus);
+check("F-14: Sybil flags are still recorded for moderators", targetRow.flagCount === 3, `flagCount=${targetRow.flagCount}`);
+const sybilSecond = await mkUser("Sybil 1b", "sybil1b@test.com", 32);
+await throwsAsync("F-14: a second flag from the same company is deduped", () =>
+  actions.marketplaceListingFlag.handler(ctxFor(sybilSecond), { listingId: flagTarget.id, reason: "spam", details: "" }), /already reported/);
+const establishedFlaggers = [
+  await mkUser("Established 1", "est1@test.com", 35, oldAccount),
+  await mkUser("Established 2", "est2@test.com", 36, oldAccount),
+  await mkUser("Established 3", "est3@test.com", 37, oldAccount),
+];
+for (const e of establishedFlaggers) {
+  await actions.marketplaceListingFlag.handler(ctxFor(e), { listingId: flagTarget.id, reason: "spam", details: "" });
+}
+targetRow = (await db.select().from(schema.marketplaceListings).where(eq(schema.marketplaceListings.id, flagTarget.id)).limit(1))[0]!;
+check("F-14: flags from 3 distinct established companies auto-hide", targetRow.moderationStatus === "pending_review", targetRow.moderationStatus);
+const ownerNotes = await db.select().from(schema.userNotifications).where(eq(schema.userNotifications.userId, flagTargetOwner.id));
+check("F-14: the listing owner is alerted when auto-hide fires", ownerNotes.some((n) => n.kind === "listing-auto-hidden"), JSON.stringify(ownerNotes.map((n) => n.kind)));
+
+// --- 14. Marketplace messaging abuse controls (deep-audit F-15) ------------------
+const msgOwner = await mkUser("Msg Owner", "msgowner@test.com", 41, oldAccount);
+const msgListing = await createListing(msgOwner, { ...listingArgs, title: "Message target", companyName: "Msg Co" });
+const talker = await mkUser("Talker", "talker@test.com", 42, oldAccount);
+const convoF15 = await actions.startMarketplaceConversation.handler(ctxFor(talker), { listingId: msgListing.id });
+const sentF15 = await actions.sendMarketplaceMessage.handler(ctxFor(talker), { conversationId: convoF15.conversationId, body: "Hello, is this still available?", image: null });
+check("F-15: a normal marketplace message sends", typeof sentF15.id === "number");
+await throwsAsync("F-15: a message body failing the listing text scan is blocked", () =>
+  actions.sendMarketplaceMessage.handler(ctxFor(talker), { conversationId: convoF15.conversationId, body: "I sell cocaine cheap, call me", image: null }), /blocked by marketplace moderation/);
+const blockedUser = await mkUser("Blocked Sender", "blocked@test.com", 43, oldAccount);
+await db.insert(schema.blockedSenders).values({ userId: blockedUser.id, reason: "spam", blockedAt: new Date() });
+await throwsAsync("F-15: a platform-blocked sender cannot start a conversation", () =>
+  actions.startMarketplaceConversation.handler(ctxFor(blockedUser), { listingId: msgListing.id }), /can't send marketplace messages/);
+const blockedConvo = (await db.insert(schema.marketplaceConversations).values({ listingId: msgListing.id, ownerCompanyId: 41, inquirerCompanyId: 43, lastMessageAt: new Date(), createdAt: new Date() }).returning({ id: schema.marketplaceConversations.id }))[0]!;
+await throwsAsync("F-15: a platform-blocked sender cannot send in an existing conversation", () =>
+  actions.sendMarketplaceMessage.handler(ctxFor(blockedUser), { conversationId: blockedConvo.id, body: "hi", image: null }), /can't send marketplace messages/);
+await db.update(schema.marketplaceListings).set({ moderationStatus: "removed" }).where(eq(schema.marketplaceListings.id, msgListing.id));
+await throwsAsync("F-15: messaging stops when the listing is removed", () =>
+  actions.sendMarketplaceMessage.handler(ctxFor(talker), { conversationId: convoF15.conversationId, body: "still there?", image: null }), /no longer available/);
+await db.update(schema.marketplaceListings).set({ moderationStatus: "active" }).where(eq(schema.marketplaceListings.id, msgListing.id));
+const capTalker = await mkUser("Cap Talker", "captalker@test.com", 44, oldAccount);
+await db.insert(schema.rateLimitEvents).values(Array.from({ length: 20 }, () => ({ scope: "marketplace_conversation_start", key: "44", occurredAt: new Date() })));
+await throwsAsync("F-15: conversation starts are capped per company per day", () =>
+  actions.startMarketplaceConversation.handler(ctxFor(capTalker), { listingId: msgListing.id }), /conversations today/);
+await db.insert(schema.featureFlags).values({ key: "marketplace_enabled", enabled: false, description: "", updatedAt: new Date() })
+  .onConflictDoUpdate({ target: schema.featureFlags.key, set: { enabled: false } });
+await throwsAsync("F-15: the marketplace kill-switch blocks conversation reads", () =>
+  actions.marketplaceConversations.handler(ctxFor(talker), {}), /MARKETPLACE_DISABLED/);
+await db.update(schema.featureFlags).set({ enabled: true }).where(eq(schema.featureFlags.key, "marketplace_enabled"));
 
 console.log(failures === 0 ? "\nALL CHECKS PASSED" : `\n${failures} CHECK(S) FAILED`);
 process.exit(failures === 0 ? 0 : 1);
