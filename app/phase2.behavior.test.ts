@@ -233,9 +233,14 @@ const tick3 = await runWeeklyProgressTick(ctx1);
 check("weekly tick respects the disabled toggle", !tick3.emailed.includes(job1.id));
 await db.update(schema.settings).set({ weeklyProgressEnabled: true }).where(eq(schema.settings.companyId, 1));
 
-// --- 10. Online booking → appointment -----------------------------------------------
+// --- 10. Online booking → appointment (F-12: bound to the lead form code) -----------
+// submitEstimateRequest no longer hard-binds to company 1: the caller must
+// present the company's published lead form code and the lead + appointment
+// land on the company that code resolves to.
+await db.update(schema.settings).set({ leadFormCode: "phase2-booking-code" }).where(eq(schema.settings.companyId, 1));
 const before = (await A.listAppointments.handler(ctx1, {})).appointments.length;
 await A.submitEstimateRequest.handler(ctx1, {
+  code: "phase2-booking-code",
   name: "Booking Brenda", phone: "8135550300", email: "brenda@example.com",
   address: "456 Oak St", serviceType: "Bath remodel", projectDetails: "Full bath gut and retile, about 60 sq ft.",
   preferredContactTime: "", preferredDate: "2026-10-05", preferredTime: "10:30", company: "",
@@ -246,6 +251,7 @@ const appts = (await A.listAppointments.handler(ctx1, {})).appointments;
 const booked = appts.find((a: any) => a.clientName === "Booking Brenda");
 check("appointment has the requested date/time", !!booked && booked.startsAt.includes("2026-10-05") && booked.startsAt.includes("10:30"));
 await A.submitEstimateRequest.handler(ctx1, {
+  code: "phase2-booking-code",
   name: "No Date Ned", phone: "8135550400", email: "ned@example.com",
   address: "789 Pine St", serviceType: "Paint", projectDetails: "Interior repaint of living room and hallway.",
   preferredContactTime: "", preferredDate: "", preferredTime: "", company: "",

@@ -35538,6 +35538,16 @@ function PublicToolsScreen({ slug }: { slug: string }) {
 }
 
 function BookingRequestScreen({ lang }: { lang: Lang }) {
+  // F-12: the booking link carries the company's lead form code as a
+  // `code` query param (same search-params routing that mounts this
+  // screen via ?booking). The code is the capability that names the
+  // company on the server; without it the form cannot be submitted.
+  const [formCode] = useState(() => {
+    if (typeof window === "undefined") return "";
+    return (
+      new URLSearchParams(window.location.search).get("code") ?? ""
+    ).trim();
+  });
   const [form, setForm] = useState({
     name: "",
     phone: "",
@@ -35553,7 +35563,7 @@ function BookingRequestScreen({ lang }: { lang: Lang }) {
   const [done, setDone] = useState(false);
   const [error, setError] = useState("");
   const submit = useMutation({
-    mutationFn: () => api.submitEstimateRequest(form),
+    mutationFn: () => api.submitEstimateRequest({ ...form, code: formCode }),
     onSuccess: () => setDone(true),
     onError: () =>
       setError(
@@ -35562,6 +35572,23 @@ function BookingRequestScreen({ lang }: { lang: Lang }) {
           : "Check the information and try again.",
       ),
   });
+  if (!formCode)
+    return (
+      <main className="page public-page">
+        <section className="empty-state">
+          <h1>
+            {lang === "es"
+              ? "Este enlace de reserva está incompleto"
+              : "This booking link is incomplete"}
+          </h1>
+          <p>
+            {lang === "es"
+              ? "A este enlace le falta el código de la empresa. Pida a la empresa su enlace de reserva completo e inténtelo de nuevo."
+              : "This link is missing the company's booking code. Please ask the company for their complete booking link and try again."}
+          </p>
+        </section>
+      </main>
+    );
   if (done)
     return (
       <main className="page public-page">

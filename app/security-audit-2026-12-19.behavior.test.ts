@@ -658,5 +658,46 @@ await throwsAsync("F-15: the marketplace kill-switch blocks conversation reads",
   actions.marketplaceConversations.handler(ctxFor(talker), {}), /MARKETPLACE_DISABLED/);
 await db.update(schema.featureFlags).set({ enabled: true }).where(eq(schema.featureFlags.key, "marketplace_enabled"));
 
+// --- 15. Estimate requests bind to the lead form code (deep-audit F-12) ---------
+// submitEstimateRequest used to hard-bind every public submission (lead AND
+// auto-created appointment) to company 1. It now resolves the tenant from
+// the published lead form code, exactly like submitLeadForm.
+await db.update(schema.settings).set({ leadFormCode: "f12-company-one-code" }).where(eq(schema.settings.companyId, 1));
+// Company B gets a fresh settings row: the F-26 restore in section 10
+// replaced the whole database with a company-1-scoped export, so the
+// original company-2 settings row no longer exists by this point.
+await db.insert(schema.settings).values({ companyId: 51, companyName: "Company B F12", leadFormCode: "f12-company-b-code", updatedAt: now });
+const estArgs = {
+  name: "Estimate Erin", phone: "8135550600", email: "erin@example.com",
+  address: "22 Palm Ave", serviceType: "Kitchen remodel",
+  projectDetails: "Full kitchen gut and reface, roughly 120 sq ft.",
+  preferredContactTime: "", preferredDate: "", preferredTime: "", company: "",
+};
+await throwsAsync("F-12: submitEstimateRequest with NO code is rejected", () =>
+  actions.submitEstimateRequest.handler(publicCtx(), { ...estArgs }), /Request rejected/);
+await throwsAsync("F-12: submitEstimateRequest with an unknown code is rejected", () =>
+  actions.submitEstimateRequest.handler(publicCtx(), { ...estArgs, code: "no-such-code-0000" }), /Request rejected/);
+const erinLeads = (await db.select().from(schema.leads)).filter((l) => l.email === "erin@example.com");
+check("F-12: rejected submissions created no leads", erinLeads.length === 0, JSON.stringify(erinLeads.map((l) => l.companyId)));
+const estB = await actions.submitEstimateRequest.handler(publicCtx(), { ...estArgs, code: "f12-company-b-code", preferredDate: "2027-01-15", preferredTime: "09:30" });
+const leadB = (await db.select().from(schema.leads).where(eq(schema.leads.id, estB.id)))[0]!;
+check("F-12: lead with company B's code lands on company B, not company 1", leadB.companyId === 51, `companyId=${leadB.companyId}`);
+const apptsB = await db.select().from(schema.appointments).where(eq(schema.appointments.companyId, 51));
+check("F-12: appointment with company B's code lands on company B", apptsB.some((a) => a.clientName === "Estimate Erin" && a.startsAt.includes("2027-01-15")), JSON.stringify(apptsB.map((a) => a.clientName)));
+const appts1F12 = await db.select().from(schema.appointments).where(eq(schema.appointments.companyId, 1));
+check("F-12: no appointment landed on company 1", !appts1F12.some((a) => a.clientName === "Estimate Erin"));
+// Duplicate suppression is scoped to the resolved company: 3 submissions
+// with the same phone/email exhaust company B's allowance, the 4th is
+// refused — but the same phone/email is still accepted by company A.
+const dupArgs = { ...estArgs, name: "Dup Dana", phone: "8135550700", email: "dana@example.com", code: "f12-company-b-code" };
+await actions.submitEstimateRequest.handler(publicCtx(), dupArgs);
+await actions.submitEstimateRequest.handler(publicCtx(), dupArgs);
+await actions.submitEstimateRequest.handler(publicCtx(), dupArgs);
+await throwsAsync("F-12: 4th same phone/email request to the same company is suppressed", () =>
+  actions.submitEstimateRequest.handler(publicCtx(), dupArgs), /Too many recent requests/);
+const crossCo = await actions.submitEstimateRequest.handler(publicCtx(), { ...dupArgs, code: "f12-company-one-code" });
+const crossLead = (await db.select().from(schema.leads).where(eq(schema.leads.id, crossCo.id)))[0]!;
+check("F-12: duplicate suppression counts against the resolved company only", crossLead.companyId === 1, `companyId=${crossLead.companyId}`);
+
 console.log(failures === 0 ? "\nALL CHECKS PASSED" : `\n${failures} CHECK(S) FAILED`);
 process.exit(failures === 0 ? 0 : 1);
