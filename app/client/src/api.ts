@@ -394,7 +394,7 @@ const OUTBOX_ACTIONS: ReadonlySet<string> = new Set([
   "addReceipt", "deleteReceipt", "saveBusinessExpense", "deleteBusinessExpense", "saveMileageTrip",
   "deleteMileageTrip", "saveSubcontractor", "deleteSubcontractor", "saveSupplier", "saveSupplierQuote",
   "saveWarranty", "saveCertificate", "saveMaintenancePlan", "completeMaintenancePlan",
-  "createPhotoPair", "updatePhotoPair", "deletePhotoPair", "togglePhotoSocial", "updatePhoto", "deletePhoto",
+  "createPhotoPair", "updatePhotoPair", "deletePhotoPair", "togglePhotoSocial", "togglePhotoClientShare", "updatePhoto", "deletePhoto",
   "saveShareImage", "deleteShareImage", "addVoiceNote", "deleteVoiceNote", "deleteTimeEntry",
   // Leads / pipeline / follow-ups
   "saveLead", "updateLead", "updateLeadStage", "deleteLead", "addLeadActivity", "convertLeadToJob",

@@ -251,7 +251,7 @@ export const ALL_ROLE_ACTIONS: ReadonlySet<string> = new Set([
   "setJobFileShared", "shareOnMyWay", "signDocumentWithDrawnSignature",
   "startTimer", "stopTimer", "submitCancellationFeedback",
   "submitPlatformSupportReport", "submitSupportReport", "suggestJobsByLocation",
-  "togglePhotoSocial", "togglePunchItem", "unpinTool",
+  "togglePhotoSocial", "togglePhotoClientShare", "togglePunchItem", "unpinTool",
   "updateDocument", "updateInvoiceDesign", "updateInvoiceDocument",
   "updateJob", "updateJobClientInfo", "updateJobInfo", "updateJobSiteLocation",
   "updateOnMyWay", "updatePhoto", "updatePhotoPair",

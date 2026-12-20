@@ -35,7 +35,7 @@ const journal = JSON.parse(await readFile(join("drizzle", "meta", "_journal.json
 const entries: Array<{ idx: number; when: number; tag: string }> = journal.entries;
 const last = entries[entries.length - 1]!;
 check("newest migration tag is 0105_photo_shared_with_client", last.tag === "0105_photo_shared_with_client", last.tag);
-check("0104 journal idx is 103", last.idx === 103, String(last.idx));
+check("0105 journal idx is 104", last.idx === 104, String(last.idx));
 check("0103 when is strictly greater than every earlier entry", last.when > Math.max(...entries.slice(0, -1).map((e) => e.when)));
 
 // --- 2. Scratch DB + migrations --------------------------------------------------
