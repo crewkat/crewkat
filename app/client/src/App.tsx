@@ -32553,231 +32553,15 @@ function PortalOwnerPanel({ lang, jobId }: { lang: Lang; jobId: number }) {
 type ClientDoc = ApiResponse<typeof api, "resolveDocumentLink">;
 type DocumentLinkKind = "invoice" | "quote" | "contract" | "change_order";
 
-// Signature placement (0078): for an uploaded-PDF document the signed
-// final is the ORIGINAL pages with the client's signature image + signing
-// date composited at the placed fields (bottom of the last page when
-// unplaced) — no appended summary page. The base bytes come from the
-// token PDF endpoint, which serves the latest signed state, so a
-// contractor stamp already applied survives underneath.
-async function buildUploadedDocSignedPdf(
-  doc: ClientDoc,
-  token: string,
-  signatureBase64: string,
-  lang: Lang,
-): Promise<Blob> {
-  const res = await fetch(`/doc/${encodeURIComponent(token)}/pdf?lang=${lang}`);
-  if (!res.ok) throw new Error("The document file could not be loaded.");
-  const baseBytes = new Uint8Array(await res.arrayBuffer());
-  const dateText = new Intl.DateTimeFormat(lang === "es" ? "es-US" : "en-US", {
-    dateStyle: "long",
-  }).format(new Date());
-  const imageBytes = Uint8Array.from(atob(signatureBase64), (char) => char.charCodeAt(0));
-  const stamped = await compositeSignatureStamps(baseBytes, doc.signatureFields ?? {}, [
-    { role: "client", imageBytes, imageFormat: "png", dateText },
-  ]);
-  return new Blob([stamped as BlobPart], { type: "application/pdf" });
-}
 
-// Signatures fix (2026-10-14): merge PDF byte streams — the base document
-// first, then the extra pages appended. Used so a signed copy contains the
-// real document pages, not just a generated summary page.
-async function mergePdfBytes(baseBytes: ArrayBuffer | Uint8Array, extraBytes: ArrayBuffer | Uint8Array): Promise<Uint8Array> {
-  const base = await PDFDocument.load(baseBytes);
-  const extra = await PDFDocument.load(extraBytes);
-  const pages = await base.copyPages(extra, extra.getPageIndices());
-  pages.forEach((p) => base.addPage(p));
-  return base.save();
-}
-
-// Change-order documents (Danny 2026-10-21): when a client signs a
-// generated change order through its document link, the submitted
-// signed PDF is the FORMAL document (the same buildChangeOrderPdf the
-// server renders for downloads) with both signatures — never the old
-// generic signature stub. All amounts come from the server payload.
-async function buildClientSignedChangeOrderPdf(
-  doc: ClientDoc,
-  signatureBase64: string,
-  signerName: string,
-  lang: Lang,
-): Promise<Blob> {
-  const co = doc.changeOrder;
-  if (!co) throw new Error("Change order data is missing.");
-  const contractorSignatureDataUrl = co.contractorSignatureUrl
-    ? await loadImageDataUrl(co.contractorSignatureUrl)
-    : null;
-  const logoDataUrl = await loadImageDataUrl(doc.company.logoUrl);
-  const data: ChangeOrderPdfData = {
-    coNumber: co.number,
-    dateIso: co.dateIso,
-    clientName: doc.clientName,
-    jobType: doc.jobType,
-    jobAddress: doc.jobAddress,
-    referenceContract: co.referenceContract,
-    scope: doc.description,
-    bodyText: doc.bodyText,
-    contractSumBefore: co.contractSumBefore,
-    amount: co.amount,
-    newContractSum: co.newContractSum,
-    contractorSignerName: doc.contractorSignerName,
-    contractorSignatureDataUrl,
-    contractorSignedAtIso: co.contractorSignedAt,
-    clientSignerName: signerName,
-    clientSignatureDataUrl: `data:image/png;base64,${signatureBase64}`,
-    clientSignedAtIso: new Date().toISOString(),
-    logoDataUrl,
-  };
-  const settings = {
-    companyName: doc.company.name,
-    phone: doc.company.phone,
-    email: doc.company.email,
-    website: doc.company.website,
-    address: "",
-    licenseNumber: doc.company.licenseNumber,
-    accentColor: "#1f5a4a",
-  };
-  return buildChangeOrderPdf(data, settings as never, lang);
-}
-
-async function buildClientSignedContractPdf(
-  doc: ClientDoc,
-  signatureBase64: string,
-  signerName: string,
-  lang: Lang,
-  token: string,
-) {
-  const pdf = new jsPDF({ unit: "pt", format: "letter" });
-  const w = pdf.internal.pageSize.getWidth();
-  const margin = 42;
-  const c = doc.company;
-  pdf.setFillColor(23, 26, 28);
-  pdf.rect(0, 0, w, 56, "F");
-  const logo = await loadImageDataUrl(c.logoUrl);
-  if (logo) {
-    try {
-      pdf.addImage(
-        logo,
-        logo.startsWith("data:image/png") ? "PNG" : "JPEG",
-        margin,
-        12,
-        40,
-        25,
-        undefined,
-        "FAST",
-      );
-    } catch {
-      /* text branding stays */
-    }
-  }
-  pdf.setFont("helvetica", "bold");
-  pdf.setFontSize(9);
-  pdf.setTextColor(255, 255, 255);
-  pdf.text(c.name || "", w - margin, 22, { align: "right" });
-  pdf.setFont("helvetica", "normal");
-  pdf.setFontSize(7);
-  pdf.setTextColor(214, 218, 217);
-  const bits = [c.phone, c.licenseNumber, c.website].filter(Boolean);
-  if (bits.length) pdf.text(bits.join("  ·  "), w - margin, 33, { align: "right" });
-  let y = 82;
-  pdf.setFont("helvetica", "bold");
-  pdf.setFontSize(17);
-  pdf.setTextColor(24, 32, 30);
-  const titleLines = pdf.splitTextToSize(doc.title, w - margin * 2) as string[];
-  pdf.text(titleLines, margin, y);
-  y += titleLines.length * 20 + 6;
-  pdf.setFont("helvetica", "normal");
-  pdf.setFontSize(9);
-  pdf.setTextColor(70, 78, 76);
-  if (doc.clientName) {
-    pdf.text(doc.clientName, margin, y);
-    y += 13;
-  }
-  const sub = [doc.jobType, doc.jobAddress].filter((s) => s && s.trim()).join("  ·  ");
-  if (sub) {
-    const subLines = (pdf.splitTextToSize(sub, w - margin * 2) as string[]).slice(0, 2);
-    pdf.text(subLines, margin, y);
-    y += subLines.length * 11 + 8;
-  }
-  if (doc.description) {
-    pdf.setFont("helvetica", "bold");
-    pdf.setFontSize(10);
-    pdf.setTextColor(24, 32, 30);
-    const descLines = pdf.splitTextToSize(doc.description, w - margin * 2) as string[];
-    pdf.text(descLines, margin, y);
-    y += descLines.length * 13 + 6;
-  }
-  if (doc.bodyText) {
-    pdf.setFont("helvetica", "normal");
-    pdf.setFontSize(9);
-    pdf.setTextColor(24, 32, 30);
-    const bodyLines = pdf.splitTextToSize(doc.bodyText, w - margin * 2) as string[];
-    pdf.text(bodyLines, margin, y);
-    y += bodyLines.length * 12 + 10;
-  }
-  if (doc.amount && money(doc.amount) > 0) {
-    pdf.setFillColor(23, 26, 28);
-    pdf.rect(margin, y - 12, 210, 22, "F");
-    pdf.setFont("helvetica", "bold");
-    pdf.setFontSize(12);
-    pdf.setTextColor(255, 255, 255);
-    pdf.text(
-      `${lang === "es" ? "Monto" : "Amount"}: ${usd(money(doc.amount))}`,
-      margin + 8,
-      y + 3,
-    );
-    y += 30;
-  }
-  pdf.setFont("helvetica", "bold");
-  pdf.setFontSize(11);
-  pdf.setTextColor(24, 32, 30);
-  pdf.text(lang === "es" ? "Firma del cliente" : "Client signature", margin, y);
-  y += 14;
-  try {
-    pdf.addImage(
-      `data:image/png;base64,${signatureBase64}`,
-      "PNG",
-      margin,
-      y,
-      150,
-      46,
-      undefined,
-      "FAST",
-    );
-  } catch {
-    /* typed name below still records the signature */
-  }
-  y += 52;
-  // Styled signature block: rule under the signature image, then name + date.
-  pdf.setDrawColor(120, 128, 125);
-  pdf.setLineWidth(0.75);
-  pdf.line(margin, y, margin + 190, y);
-  y += 14;
-  pdf.setFont("helvetica", "normal");
-  pdf.setFontSize(10);
-  pdf.setTextColor(24, 32, 30);
-  pdf.text(signerName, margin, y);
-  y += 14;
-  pdf.setFontSize(8);
-  pdf.setTextColor(70, 78, 76);
-  pdf.text(new Date().toLocaleString(lang === "es" ? "es-US" : "en-US"), margin, y);
-  const stubBlob = pdf.output("blob");
-  // Signatures fix (2026-10-14): when the contractor uploaded their own
-  // PDF, the signed copy must contain the real document — fetch its bytes
-  // from the token PDF endpoint (same origin) and put the signature page
-  // after the original pages. Any failure falls back to the stub alone so
-  // signing never blocks.
-  if (doc.hasOriginalPdf) {
-    try {
-      const res = await fetch(`/doc/${encodeURIComponent(token)}/pdf?lang=${lang}`);
-      if (res.ok) {
-        const merged = await mergePdfBytes(await res.arrayBuffer(), await stubBlob.arrayBuffer());
-        return new Blob([merged as BlobPart], { type: "application/pdf" });
-      }
-    } catch {
-      /* stub alone still records the signature */
-    }
-  }
-  return stubBlob;
-}
+// F-01 (security audit 2026-12-19): the public sign page used to build
+// the signed PDF in the browser (uploaded-original composite, generated
+// change-order render, generated-contract stub) and upload it as the
+// canonical signed contract. Those builders are gone — the server now
+// composes the canonical signed PDF itself from the stored original +
+// the submitted signature image + fill values (see
+// submitDocumentSignature in server/src/actions.ts), so what gets filed,
+// served, and emailed can never differ from the document on record.
 
 // Phase 3: public "On My Way" status page. Company-agnostic, no login
 // required. Polls the server every 60 seconds for fresh status/ETA.
@@ -33739,19 +33523,16 @@ function ClientDocumentScreen({ token }: { token: string }) {
             );
         }
       }
-      const pdfBlob = doc.hasOriginalPdf
-        ? await buildUploadedDocSignedPdf(doc, token, signature, lang).catch(() =>
-            buildClientSignedContractPdf(doc, signature, name, lang, token),
-          )
-        : doc.kind === "change_order" && doc.changeOrder
-          ? await buildClientSignedChangeOrderPdf(doc, signature, name, lang)
-          : await buildClientSignedContractPdf(doc, signature, name, lang, token);
-      const pdfDataUrl = await blobDataUrl(pdfBlob);
+      // F-01 (security audit 2026-12-19): the canonical signed PDF is
+      // composed SERVER-side from the stored original + this signature
+      // image + these fill values. The client no longer builds or
+      // uploads a signed PDF — the preview the signer reviewed is the
+      // server-served document, and the filed copy is the server's
+      // composite of exactly that document.
       return api.submitDocumentSignature({
         token,
         signerName: name,
         signatureDataBase64: signature,
-        signedPdfDataBase64: pdfDataUrl.split(",")[1] ?? "",
         fillValues: submittedFill,
         consented: true,
         userAgent:
