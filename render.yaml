@@ -79,3 +79,22 @@ services:
       # then https://crewkat.com after the DNS cutover).
       - key: CREWKAT_PUBLIC_URL
         sync: false
+      # F-36 (security audit 2026-12-19): per-IP rate limits trust
+      # X-Forwarded-For ONLY when the socket peer is a proxy-range
+      # (loopback/private/link-local) address or listed here. The
+      # deployment assumption is that this service is reachable ONLY
+      # through Render's proxy, whose hop is proxy-range. If Render's
+      # proxy egress ever presents a public address, set this to those
+      # addresses (comma-separated) — otherwise XFF is ignored and all
+      # clients share one rate-limit bucket keyed on the proxy peer.
+      - key: TRUSTED_PROXY_IPS
+        sync: false # optional: extra proxy peer IPs allowed to set X-Forwarded-For
+      # F-32: set to 1 only while debugging Web Push delivery; the
+      # [push] diagnostic logs are off by default.
+      - key: CREWKAT_PUSH_DEBUG
+        sync: false # optional
+      # F-07: per-company blob quota + global blob-store cap (bytes).
+      - key: CREWKAT_COMPANY_BLOB_CAP_BYTES
+        sync: false # optional (default 1000000000 = 1 GB per company)
+      - key: CREWKAT_BLOB_CAP_BYTES
+        sync: false # optional (default 1200000000 = 1.2 GB total blobs)
