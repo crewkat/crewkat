@@ -308,6 +308,20 @@ const voiceNoteSchema = z.object({ id: z.number(), jobId: z.number(), title: z.s
 const certificateSchema = z.object({ id: z.number(), jobId: z.number(), completionDate: z.string(), warrantyTerms: z.string(), createdAt: z.string(), updatedAt: z.string() });
 const settingsInputSchema = z.object({ companyName: z.string().trim().max(180), licenseNumber: z.string().trim().max(80), phone: z.string().trim().max(80), email: z.string().trim().email().max(200).or(z.literal("")), website: z.string().trim().max(300), address: z.string().trim().max(500), profileDescription: z.string().trim().max(3000), services: z.string().trim().max(1000).default(""), serviceArea: z.string().trim().max(500), facebookUrl: z.string().trim().max(600), instagramUrl: z.string().trim().max(600), youtubeUrl: z.string().trim().max(600), reviewUrl: z.string().trim().max(600), paymentInstructions: z.string().trim().max(1500), quoteFollowUpDays: z.number().int().min(1).max(60), offersFreeEstimates: z.boolean(), socialWatermark: z.boolean(), language: languageSchema, accentColor: z.string().regex(/^#[0-9a-fA-F]{6}$/), themeMode: z.enum(["light", "dark", "system"]), uiAccent: z.enum(["orange", "blue", "green", "purple", "red"]), defaultQuoteTheme: quoteThemeSchema, defaultDocumentFont: documentFontSchema, defaultShowTaxLine: z.boolean(), defaultShowDiscountLine: z.boolean(), defaultShowPaidLine: z.boolean(), defaultShowPaymentTerms: z.boolean(), defaultShowFooterNotes: z.boolean(), defaultShowLogo: z.boolean(), defaultShowCompanyInfo: z.boolean(), defaultCustomizeJson: customizeJsonSchema, defaultFootnote: z.string().trim().max(3000), warrantyTerms: z.string().trim().max(5000), hourlyCostRate: z.string().trim().max(80), lateFeeType: z.enum(["flat","percent"]), lateFeeValue: z.string().trim().max(80), lateFeeGraceDays: z.number().int().min(0).max(365), costAlertPercent: z.number().int().min(50).max(100), paymentRemindersEnabled: z.boolean(), onlineSignatureEnabled: z.boolean(), overdueInvoiceRemindersEnabled: z.boolean(), overdueReminderDays: z.number().int().min(1).max(90), invoiceGroupBy: z.enum(["creation_date", "due_date", "client"]), addShippingAddress: z.boolean(), addJobSiteAddress: z.boolean(), convertToQuote: z.boolean(), notificationsEnabled: z.boolean(), notifyNewMessage: z.boolean().default(true), notifyDocSigned: z.boolean().default(true), notifyInvoiceViewed: z.boolean().default(true), notifyEstimateViewed: z.boolean().default(true), notifyContractViewed: z.boolean().default(true), reviewRequestsEnabled: z.boolean().default(false), reviewRequestDelayDays: z.number().int().min(0).max(30).default(3), weeklyProgressEnabled: z.boolean().default(false), simpleMode: z.boolean() });
 const settingsSchema = settingsInputSchema.extend({ logoUrl: z.string().nullable(), coverUrl: z.string().nullable() });
+// F-31 (security audit 2026-12-19): the URL-bearing settings fields are
+// scheme-validated on SAVE (updateSettings uses this schema). The plain
+// input schema stays the getSettings RESPONSE schema on purpose: a
+// value stored before this fix must still load so the owner can see and
+// correct it — render paths (campaign CTA, jsPDF review link) apply
+// their own scheme guards instead.
+const webUrlField = (max: number) => z.string().trim().max(max).refine((v) => hasAllowedUrlScheme(v, WEB_URL_SCHEMES), { message: "Enter a valid web link (starting with https://)." });
+const settingsSaveSchema = settingsInputSchema.extend({
+  website: webUrlField(300),
+  facebookUrl: webUrlField(600),
+  instagramUrl: webUrlField(600),
+  youtubeUrl: webUrlField(600),
+  reviewUrl: webUrlField(600),
+});
 const clientAddressInputSchema = z.object({ label: z.string().trim().max(60).default(""), address: z.string().trim().max(240).default(""), primary: z.boolean().default(false) });
 const clientInputSchema = z.object({ name: z.string().trim().min(1).max(160), phone: z.string().trim().max(80), email: z.string().trim().email().max(200).or(z.literal("")), address: z.string().trim().max(240), addresses: z.array(clientAddressInputSchema).max(20).default([]), notes: z.string().trim().max(2000), tags: z.array(z.string().trim().min(1).max(40)).max(12).default([]), referredByClientId: z.number().int().positive().nullable().default(null) });
 
@@ -1090,11 +1104,18 @@ const round2 = (n: number): number => Math.round(n * 100) / 100;
 const fmtMoneyNum = (value: string | number): string => moneyNum(value).toFixed(2);
 
 // RFC 4180 CSV: quote any cell containing a quote, comma, or newline.
-function csvCell(value: string | number): string {
-  const s = String(value);
+// F-30 (security audit 2026-12-19): spreadsheet formula injection — a
+// cell whose first character is =, +, -, @, tab, or CR is executed as a
+// formula by Excel/Sheets when the export is opened. Client names, job
+// types, and notes are attacker-influenceable (lead forms, imported
+// CSVs), so neutralize a dangerous leading character with a ' prefix
+// (the spreadsheet renders the literal text, formula never runs).
+export function csvCell(value: string | number): string {
+  let s = String(value);
+  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
-function toCsv(headers: string[], rows: Array<Array<string | number>>): string {
+export function toCsv(headers: string[], rows: Array<Array<string | number>>): string {
   return [headers, ...rows].map((r) => r.map(csvCell).join(",")).join("\r\n") + "\r\n";
 }
 
@@ -1824,10 +1845,17 @@ function workspaceDb(rawDb: any, companyId: number): any {
               const value = Reflect.get(insertTarget, insertProperty);
               return typeof value === "function" ? value.bind(insertTarget) : value;
             }
+            // F-40 (security audit 2026-12-19): the session's companyId
+            // is spread LAST so it always wins — a caller-supplied
+            // companyId inside the values must never redirect the insert
+            // into another tenant (previously { companyId, ...value }
+            // let the payload win; latent today, a cross-tenant write
+            // primitive for any future handler that spreads a parsed
+            // body or stored row into .values()).
             return (values: Record<string, unknown> | Array<Record<string, unknown>>) => insertTarget.values(
               Array.isArray(values)
-                ? values.map((value) => ({ companyId, ...value }))
-                : { companyId, ...values },
+                ? values.map((value) => ({ ...value, companyId }))
+                : { ...values, companyId },
             );
           },
         });
@@ -3298,7 +3326,9 @@ export function composeCampaignContent(args: {
   const area = args.serviceArea.trim();
   const clean = args.prompt.trim().replace(/\s+/g, " ").replace(/[.!]+$/, "");
   const capitalized = clean ? clean.charAt(0).toUpperCase() + clean.slice(1) : "";
-  const estimateUrl = args.website.trim();
+  // F-31: the template CTA is built from settings.website — a stored
+  // website with a dangerous scheme must not become the button's href.
+  const estimateUrl = safeLinkUrl(args.website.trim(), CTA_URL_SCHEMES);
   const ctaUrl = estimateUrl || (args.phone.trim() ? `tel:${args.phone.replace(/[^0-9+]/g, "")}` : "");
 
   if (args.type === "blog") {
@@ -3333,7 +3363,7 @@ export function composeCampaignContent(args: {
     subject,
     headline,
     bodyText:
-      `${offerLine}${financingLine}\n\n${company} is a local, licensed crew${area ? ` serving ${area}` : ""}. We give free, written estimates, show up when we say we will, and leave your home cleaner than we found it. Spots on the schedule fill quickly — reach out today and we'll find a time that works for you.${args.reviewUrl.trim() ? `\n\nSee what your neighbors say about working with us: ${args.reviewUrl.trim()}` : ""}`,
+      `${offerLine}${financingLine}\n\n${company} is a local, licensed crew${area ? ` serving ${area}` : ""}. We give free, written estimates, show up when we say we will, and leave your home cleaner than we found it. Spots on the schedule fill quickly — reach out today and we'll find a time that works for you.${safeLinkUrl(args.reviewUrl.trim(), WEB_URL_SCHEMES) ? `\n\nSee what your neighbors say about working with us: ${args.reviewUrl.trim()}` : ""}`,
     ctaLabel: discount ? "Claim this offer" : financing ? "Ask about financing" : "Get my free estimate",
     ctaUrl,
   };
@@ -3417,6 +3447,71 @@ function escapeHtmlText(value: string): string {
   return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
 
+// ---------------------------------------------------------------------------
+// F-31 (security audit 2026-12-19): URL scheme validation + campaign
+// custom-HTML sanitizing. Campaign CTA URLs, the settings website, and
+// the review/social URL settings were free strings placed into hrefs
+// (and, for reviewUrl, into a jsPDF link annotation) with no scheme
+// check — javascript:/data: passed. Custom campaign HTML was sent
+// exactly as stored from the platform's sending domain.
+// ---------------------------------------------------------------------------
+
+/** Schemes allowed per link field. A scheme-less value (a bare host or
+ *  path like "example.com/reviews") is allowed: consumers render it as
+ *  https. Any explicit scheme outside the allowlist is rejected. ASCII
+ *  whitespace/control characters are stripped before the scheme test —
+ *  browsers strip them too, so "java\tscript:" must not slip past. */
+export const WEB_URL_SCHEMES = ["https:", "http:"] as const;
+export const CTA_URL_SCHEMES = ["https:", "http:", "tel:", "mailto:"] as const;
+export function hasAllowedUrlScheme(value: string, schemes: readonly string[]): boolean {
+  const v = value.replace(/[\u0000-\u0020]+/g, "");
+  if (!v) return true;
+  const m = /^([a-zA-Z][a-zA-Z0-9+.-]*):/.exec(v);
+  if (!m) return true;
+  return schemes.includes(`${m[1]!.toLowerCase()}:`);
+}
+/** Render-time guard: returns the URL when its scheme is allowed, else "". */
+export function safeLinkUrl(value: string, schemes: readonly string[]): string {
+  const v = value.trim();
+  return v && hasAllowedUrlScheme(v, schemes) ? v : "";
+}
+
+const CAMPAIGN_HTML_PAIRED_BLOCKS = ["script", "style", "iframe", "form", "object", "title", "noscript", "template", "svg", "math"];
+const CAMPAIGN_HTML_VOID_BLOCKS = ["link", "meta", "base", "embed", "input", "button", "select", "textarea", "frame", "frameset"];
+const CAMPAIGN_HTML_URL_ATTRS = new Set(["href", "src", "action", "formaction", "xlink:href", "background", "poster"]);
+
+/** Sanitize author-supplied campaign HTML before it is sent from the
+ *  platform's mail domain: drop active-content elements (script, style,
+ *  iframe, form, object, svg, …) with their contents, strip on* event
+ *  handlers, and drop URL attributes whose scheme is not http(s)/
+ *  mailto/tel/cid (cid: covers embedded campaign images). Presentation
+ *  markup — tables, divs, spans, images, links — passes through. */
+export function sanitizeCampaignHtml(html: string): string {
+  let out = html;
+  for (const tag of CAMPAIGN_HTML_PAIRED_BLOCKS) {
+    out = out.replace(new RegExp(`<${tag}\\b[^>]*>[\\s\\S]*?</${tag}\\s*>`, "gi"), "");
+    out = out.replace(new RegExp(`<${tag}\\b[^>]*>`, "gi"), "");
+  }
+  for (const tag of CAMPAIGN_HTML_VOID_BLOCKS) {
+    out = out.replace(new RegExp(`</?${tag}\\b[^>]*>`, "gi"), "");
+  }
+  out = out.replace(/<!--[\s\S]*?-->/g, "");
+  out = out.replace(/<[^>]+>/g, (tagText) => {
+    if (tagText.startsWith("</") || tagText.startsWith("<!")) return tagText;
+    return tagText.replace(/\s+([a-zA-Z-]+)(\s*=\s*("[^"]*"|'[^']*'|[^\s>]+))?/g, (whole, name: string, _eq: string, rawVal: string) => {
+      const attr = name.toLowerCase();
+      if (attr.startsWith("on")) return "";
+      const val = (rawVal ?? "").replace(/^["']|["']$/g, "");
+      if (CAMPAIGN_HTML_URL_ATTRS.has(attr)) {
+        if (!hasAllowedUrlScheme(val, ["https:", "http:", "mailto:", "tel:", "cid:"])) return "";
+      }
+      if (attr === "style" && /(expression\s*\(|javascript:|vbscript:|-moz-binding)/i.test(val)) return "";
+      return whole;
+    });
+  });
+  return out;
+}
+
 /** Render the branded campaign email. When the user supplied custom HTML
  * it is sent as-is, with only the compliance footer (sender + working
  * unsubscribe link) appended. Otherwise the structured template renders:
@@ -3438,9 +3533,14 @@ export function renderCampaignEmail(args: {
   const footerText = `\n\n—\n${args.companyName}${args.phone ? ` · ${args.phone}` : ""}${args.serviceArea ? ` · Serving ${args.serviceArea}` : ""}\nDon't want these emails? Unsubscribe: ${args.unsubscribeUrl}`;
   const footerHtml = `<div style="margin-top:32px;padding-top:16px;border-top:1px solid #e5e7eb;color:#6b7280;font-size:12px;line-height:1.5">${escapeHtmlText(args.companyName)}${args.phone ? ` · ${escapeHtmlText(args.phone)}` : ""}${args.serviceArea ? ` · Serving ${escapeHtmlText(args.serviceArea)}` : ""}<br><a href="${escapeHtmlText(args.unsubscribeUrl)}" style="color:#6b7280;text-decoration:underline">Unsubscribe</a> from these emails.</div>`;
   if (args.customHtml.trim()) {
-    return { html: `${args.customHtml}\n${footerHtml}`, text: `${args.headline}\n\n${args.bodyText}${footerText}` };
+    // F-31: custom HTML is sanitized at render (not only at save) so
+    // campaigns stored before this fix are neutralized too.
+    return { html: `${sanitizeCampaignHtml(args.customHtml)}\n${footerHtml}`, text: `${args.headline}\n\n${args.bodyText}${footerText}` };
   }
   const accent = /^#[0-9a-fA-F]{6}$/.test(args.accentColor) ? args.accentColor : "#1f5a4a";
+  // F-31: a stored CTA URL with a dangerous scheme (javascript:/data:)
+  // never reaches the href — the button is dropped, the email still sends.
+  const ctaUrl = safeLinkUrl(args.ctaUrl, CTA_URL_SCHEMES);
   const paragraphs = args.bodyText.split(/\n{2,}/).map((p) => `<p style="margin:0 0 14px;font-size:15px;line-height:1.65;color:#1f2937">${escapeHtmlText(p.trim()).replace(/\n/g, "<br>")}</p>`).join("");
   const html =
     `<div style="margin:0;padding:24px 12px;background:#f3f4f6;font-family:Arial,Helvetica,sans-serif">` +
@@ -3450,10 +3550,10 @@ export function renderCampaignEmail(args: {
     `<div style="padding:24px">` +
     (args.headline ? `<h1 style="margin:0 0 14px;font-size:23px;line-height:1.3;color:#111827">${escapeHtmlText(args.headline)}</h1>` : "") +
     paragraphs +
-    (args.ctaLabel && args.ctaUrl ? `<div style="margin:22px 0 6px"><a href="${escapeHtmlText(args.ctaUrl)}" style="display:inline-block;background:${accent};color:#ffffff;text-decoration:none;font-weight:bold;font-size:15px;padding:12px 22px;border-radius:8px">${escapeHtmlText(args.ctaLabel)}</a></div>` : "") +
+    (args.ctaLabel && ctaUrl ? `<div style="margin:22px 0 6px"><a href="${escapeHtmlText(ctaUrl)}" style="display:inline-block;background:${accent};color:#ffffff;text-decoration:none;font-weight:bold;font-size:15px;padding:12px 22px;border-radius:8px">${escapeHtmlText(args.ctaLabel)}</a></div>` : "") +
     footerHtml +
     `</div></div></div>`;
-  const text = `${args.headline}\n\n${args.bodyText}${args.ctaLabel && args.ctaUrl ? `\n\n${args.ctaLabel}: ${args.ctaUrl}` : ""}${footerText}`;
+  const text = `${args.headline}\n\n${args.bodyText}${args.ctaLabel && ctaUrl ? `\n\n${args.ctaLabel}: ${ctaUrl}` : ""}${footerText}`;
   return { html, text };
 }
 
@@ -7063,6 +7163,25 @@ setJobClient: defineAction({ request: z.object({ jobId: z.number().int().positiv
       const db = ctx.db<typeof schema>();
       const identity = workspaceIdentity(ctx);
       const companyId = identity.workspaceCompanyId;
+      // F-40 (security audit 2026-12-19): the linked IDs used to be
+      // stored verbatim — only the follow-up row itself was
+      // company-checked, so a foreign lead/job/client/invoice/assignee
+      // ID would sit in the row waiting for a later consumer that
+      // resolves IDs unscoped (an inherited IDOR). Validate every
+      // non-null ID against the caller's company before insert/update
+      // (assignee against authUsers.companyId).
+      const refChecks: Array<{ table: any; id: number | null; label: string }> = [
+        { table: schema.leads, id: args.leadId, label: "lead" },
+        { table: schema.jobs, id: args.jobId, label: "job" },
+        { table: schema.clients, id: args.clientId, label: "client" },
+        { table: schema.invoices, id: args.invoiceId, label: "invoice" },
+        { table: schema.authUsers, id: args.assigneeUserId, label: "assignee" },
+      ];
+      for (const ref of refChecks) {
+        if (ref.id == null) continue;
+        const row = (await db.select({ companyId: ref.table.companyId }).from(ref.table).where(eq(ref.table.id, ref.id)).limit(1))[0];
+        if (!row || row.companyId !== companyId) throw new Error(`The linked ${ref.label} could not be found.`);
+      }
       if (args.id) {
         const existing = (await db.select().from(schema.followUps).where(eq(schema.followUps.id, args.id)).limit(1))[0];
         if (!existing || existing.companyId !== companyId) throw new Error("Follow-up not found.");
@@ -8701,7 +8820,7 @@ if(quote){const state=parseOptionSelection(quote.optionSelectionJson);const next
     },
   }),
   saveCampaign: defineAction({
-    request: z.object({ id: z.number().int().positive().nullable().default(null), name: z.string().trim().min(1).max(160), type: z.enum(["promotion", "blog"]), subject: z.string().trim().max(200).default(""), prompt: z.string().max(1000).default(""), headline: z.string().trim().max(300).default(""), bodyText: z.string().max(50_000).default(""), ctaLabel: z.string().trim().max(80).default(""), ctaUrl: z.string().trim().max(500).default(""), imageBlobKey: z.string().max(300).nullable().default(null), customHtml: z.string().max(100_000).default(""), recipientMode: z.enum(["individual", "never_closed", "all"]), recipientClientIds: z.array(z.number().int().positive()).max(2000).default([]) }),
+    request: z.object({ id: z.number().int().positive().nullable().default(null), name: z.string().trim().min(1).max(160), type: z.enum(["promotion", "blog"]), subject: z.string().trim().max(200).default(""), prompt: z.string().max(1000).default(""), headline: z.string().trim().max(300).default(""), bodyText: z.string().max(50_000).default(""), ctaLabel: z.string().trim().max(80).default(""), ctaUrl: z.string().trim().max(500).default("").refine((v) => hasAllowedUrlScheme(v, CTA_URL_SCHEMES), { message: "The button link must be an https, phone (tel:), or email (mailto:) link." }), imageBlobKey: z.string().max(300).nullable().default(null), customHtml: z.string().max(100_000).default(""), recipientMode: z.enum(["individual", "never_closed", "all"]), recipientClientIds: z.array(z.number().int().positive()).max(2000).default([]) }),
     response: z.object({ id: z.number() }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
@@ -11287,7 +11406,7 @@ const versionState=parseOptionSelection(version.optionSelectionJson);const nextS
   submitSupportReport: defineAction({ request: z.object({ kind: z.enum(["support", "problem", "question", "general", "feature"]), subject: z.string().trim().min(1).max(160), message: z.string().trim().min(1).max(5000), language: languageSchema }), response: z.object({ id: z.number(), sentAt: z.string() }), async handler(ctx, args) { const now = new Date(); const rows = await ctx.db<typeof schema>().insert(schema.supportReports).values({ ...args, status: "open", isUnread: true, createdAt: now, updatedAt: now }).returning({ id: schema.supportReports.id }); const made = rows[0]; if (!made) throw new Error("The report could not be saved."); ctx.invalidateQueries(); return { id: made.id, sentAt: now.toISOString() }; }}),
 
   getSettings: defineAction({ request: z.object({}), response: settingsSchema, async handler(ctx) { const rows = await ctx.db<typeof schema>().select().from(schema.settings).where(eq(schema.settings.companyId, workspaceIdentity(ctx).workspaceCompanyId)).limit(1); const row = rows[0]; if (!row) return { companyName: "", licenseNumber: "", phone: "", email: "", website: "", address: "", profileDescription: "", services: "", serviceArea: "", facebookUrl: "", instagramUrl: "", youtubeUrl: "", reviewUrl: "", paymentInstructions: "", quoteFollowUpDays: 3, offersFreeEstimates: true, socialWatermark: true, language: "en" as const, accentColor: "#1f5a4a", themeMode: "light" as const, uiAccent: "orange" as const, defaultQuoteTheme: "classic" as const, defaultDocumentFont: "Inter" as const, defaultShowTaxLine: true, defaultShowDiscountLine: true, defaultShowPaidLine: true, defaultShowPaymentTerms: true, defaultShowFooterNotes: true, defaultShowLogo: true, defaultShowCompanyInfo: true, defaultCustomizeJson: "{}", defaultFootnote: "", warrantyTerms: "", hourlyCostRate: "0", lateFeeType: "percent" as const, lateFeeValue: "0", lateFeeGraceDays: 0, costAlertPercent: 80, paymentRemindersEnabled: true, onlineSignatureEnabled: true, overdueInvoiceRemindersEnabled: true, overdueReminderDays: 3, invoiceGroupBy: "creation_date" as const, addShippingAddress: false, addJobSiteAddress: true, convertToQuote: false, notificationsEnabled: true, notifyNewMessage: true, notifyDocSigned: true, notifyInvoiceViewed: true, notifyEstimateViewed: true, notifyContractViewed: true, reviewRequestsEnabled: false, reviewRequestDelayDays: 3, weeklyProgressEnabled: false, simpleMode: true, logoUrl: null, coverUrl: null }; return { companyName: row.companyName, licenseNumber: row.licenseNumber, phone: row.phone, email: row.email, website: row.website, address: row.address, profileDescription: row.profileDescription, services: row.services ?? "", serviceArea: row.serviceArea, facebookUrl: row.facebookUrl, instagramUrl: row.instagramUrl, youtubeUrl: row.youtubeUrl, reviewUrl: row.reviewUrl, paymentInstructions: row.paymentInstructions, quoteFollowUpDays: row.quoteFollowUpDays, offersFreeEstimates: row.offersFreeEstimates, socialWatermark: row.socialWatermark, language: row.language, accentColor: row.accentColor, themeMode: row.themeMode, uiAccent: row.uiAccent, defaultQuoteTheme: row.defaultQuoteTheme, defaultDocumentFont: row.defaultDocumentFont, defaultShowTaxLine: row.defaultShowTaxLine, defaultShowDiscountLine: row.defaultShowDiscountLine, defaultShowPaidLine: row.defaultShowPaidLine, defaultShowPaymentTerms: row.defaultShowPaymentTerms, defaultShowFooterNotes: row.defaultShowFooterNotes, defaultShowLogo: row.defaultShowLogo, defaultShowCompanyInfo: row.defaultShowCompanyInfo, defaultCustomizeJson: row.defaultCustomizeJson, defaultFootnote: row.defaultFootnote, warrantyTerms: row.warrantyTerms, hourlyCostRate: row.hourlyCostRate, lateFeeType: row.lateFeeType, lateFeeValue: row.lateFeeValue, lateFeeGraceDays: row.lateFeeGraceDays, costAlertPercent: row.costAlertPercent, paymentRemindersEnabled: row.paymentRemindersEnabled, onlineSignatureEnabled: row.onlineSignatureEnabled, overdueInvoiceRemindersEnabled: row.overdueInvoiceRemindersEnabled, overdueReminderDays: row.overdueReminderDays, invoiceGroupBy: row.invoiceGroupBy, addShippingAddress: row.addShippingAddress, addJobSiteAddress: row.addJobSiteAddress, convertToQuote: row.convertToQuote, notificationsEnabled: row.notificationsEnabled, notifyNewMessage: row.notifyNewMessage, notifyDocSigned: row.notifyDocSigned, notifyInvoiceViewed: row.notifyInvoiceViewed, notifyEstimateViewed: row.notifyEstimateViewed, notifyContractViewed: row.notifyContractViewed, reviewRequestsEnabled: row.reviewRequestsEnabled, reviewRequestDelayDays: row.reviewRequestDelayDays, weeklyProgressEnabled: row.weeklyProgressEnabled, simpleMode: row.simpleMode, logoUrl: row.logoBlobKey ? await ctx.blobs.getUrl(row.logoBlobKey) : null, coverUrl: row.coverBlobKey ? await ctx.blobs.getUrl(row.coverBlobKey) : null }; }}),
-  updateSettings: defineAction({ request: settingsInputSchema, response: z.object({ ok: z.literal(true) }), async handler(ctx, args): Promise<{ ok: true }> { const db = platformDb(ctx); const rows = await db.select({ id: schema.settings.id }).from(schema.settings).where(eq(schema.settings.companyId, workspaceIdentity(ctx).workspaceCompanyId)).limit(1); if (rows[0]) await db.update(schema.settings).set({ ...args, hourlyCostRate: normalizeMoney(args.hourlyCostRate, "0.00"), lateFeeValue: normalizeMoney(args.lateFeeValue, "0.00"), updatedAt: new Date() }).where(eq(schema.settings.companyId, workspaceIdentity(ctx).workspaceCompanyId)); else await db.insert(schema.settings).values({ ...args, companyId: workspaceIdentity(ctx).workspaceCompanyId, hourlyCostRate: normalizeMoney(args.hourlyCostRate, "0.00"), lateFeeValue: normalizeMoney(args.lateFeeValue, "0.00"), updatedAt: new Date() }); ctx.invalidateQueries(); return { ok: true }; }}),
+  updateSettings: defineAction({ request: settingsSaveSchema, response: z.object({ ok: z.literal(true) }), async handler(ctx, args): Promise<{ ok: true }> { const db = platformDb(ctx); const rows = await db.select({ id: schema.settings.id }).from(schema.settings).where(eq(schema.settings.companyId, workspaceIdentity(ctx).workspaceCompanyId)).limit(1); if (rows[0]) await db.update(schema.settings).set({ ...args, hourlyCostRate: normalizeMoney(args.hourlyCostRate, "0.00"), lateFeeValue: normalizeMoney(args.lateFeeValue, "0.00"), updatedAt: new Date() }).where(eq(schema.settings.companyId, workspaceIdentity(ctx).workspaceCompanyId)); else await db.insert(schema.settings).values({ ...args, companyId: workspaceIdentity(ctx).workspaceCompanyId, hourlyCostRate: normalizeMoney(args.hourlyCostRate, "0.00"), lateFeeValue: normalizeMoney(args.lateFeeValue, "0.00"), updatedAt: new Date() }); ctx.invalidateQueries(); return { ok: true }; }}),
   updateAppearance: defineAction({ request: z.object({ themeMode: z.enum(["light", "dark", "system"]), uiAccent: z.enum(["orange", "blue", "green", "purple", "red"]) }), response: z.object({ ok: z.literal(true) }), async handler(ctx, args): Promise<{ ok: true }> { const companyId = workspaceIdentity(ctx).workspaceCompanyId; const db = platformDb(ctx); const rows = await db.select({ id: schema.settings.id }).from(schema.settings).where(eq(schema.settings.companyId, companyId)).limit(1); if (rows[0]) await db.update(schema.settings).set({ themeMode: args.themeMode, uiAccent: args.uiAccent, updatedAt: new Date() }).where(eq(schema.settings.companyId, companyId)); else await db.insert(schema.settings).values({ companyId, companyName: "", themeMode: args.themeMode, uiAccent: args.uiAccent, updatedAt: new Date() }); ctx.invalidateQueries(); return { ok: true }; }}),
   uploadLogo: defineAction({ request: z.object({ filename: z.string().min(1).max(240), contentType: z.enum(["image/jpeg", "image/png"]), dataBase64: z.string().min(1).max(10_000_000) }), response: z.object({ ok: z.literal(true) }), async handler(ctx, args): Promise<{ ok: true }> { const db = platformDb(ctx); const rows = await db.select().from(schema.settings).where(eq(schema.settings.companyId, workspaceIdentity(ctx).workspaceCompanyId)).limit(1); const old = rows[0]; const key = `branding/${crypto.randomUUID()}-${args.filename.replace(/[^a-zA-Z0-9._-]/g, "-")}`; const logoBytes = Buffer.from(args.dataBase64, "base64"); validateUploadBytes(logoBytes, args.contentType, ["image/jpeg", "image/png"]); await ctx.blobs.put(key, logoBytes, { contentType: args.contentType }); if (old) await db.update(schema.settings).set({ logoBlobKey: key, updatedAt: new Date() }).where(eq(schema.settings.companyId, workspaceIdentity(ctx).workspaceCompanyId)); else await db.insert(schema.settings).values({ companyId: workspaceIdentity(ctx).workspaceCompanyId, companyName: "", logoBlobKey: key, updatedAt: new Date() }); if (old?.logoBlobKey) await ctx.blobs.delete(old.logoBlobKey); ctx.invalidateQueries(); return { ok: true }; }}),
   uploadCompanyCover: defineAction({ request: z.object({ filename: z.string().min(1).max(240), contentType: z.enum(["image/jpeg", "image/png"]), dataBase64: z.string().min(1).max(14_000_000) }), response: z.object({ ok: z.literal(true) }), async handler(ctx, args): Promise<{ ok: true }> { const db = platformDb(ctx); const rows = await db.select().from(schema.settings).where(eq(schema.settings.companyId, workspaceIdentity(ctx).workspaceCompanyId)).limit(1); const old = rows[0]; const key = `branding/covers/${crypto.randomUUID()}-${args.filename.replace(/[^a-zA-Z0-9._-]/g, "-")}`; const coverBytes = Buffer.from(args.dataBase64, "base64"); validateUploadBytes(coverBytes, args.contentType, ["image/jpeg", "image/png"]); await ctx.blobs.put(key, coverBytes, { contentType: args.contentType }); if (old) await db.update(schema.settings).set({ coverBlobKey: key, updatedAt: new Date() }).where(eq(schema.settings.companyId, workspaceIdentity(ctx).workspaceCompanyId)); else await db.insert(schema.settings).values({ companyId: workspaceIdentity(ctx).workspaceCompanyId, companyName: "", coverBlobKey: key, updatedAt: new Date() }); if (old?.coverBlobKey) await ctx.blobs.delete(old.coverBlobKey); ctx.invalidateQueries(); return { ok: true }; }}),

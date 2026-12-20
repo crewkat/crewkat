@@ -25739,14 +25739,19 @@ function ProofPacket({
         y += 22;
       }
     }
-    if (settings?.reviewUrl) {
+    // F-31 (security audit 2026-12-19): reviewUrl is embedded as a
+    // jsPDF link annotation — only http(s) URLs may become one. A
+    // stored value with any other scheme (javascript:, data:, …) is
+    // dropped entirely rather than annotated or printed.
+    const reviewLink = settings?.reviewUrl?.trim() ?? "";
+    if (/^https?:\/\//i.test(reviewLink)) {
       space(60);
       doc.setTextColor(31, 90, 74);
       doc.setFontSize(10);
       doc.text(t.reviewAsk, margin, y);
       y += 15;
-      doc.textWithLink(settings.reviewUrl, margin, y, {
-        url: settings.reviewUrl,
+      doc.textWithLink(reviewLink, margin, y, {
+        url: reviewLink,
       });
     }
     return doc.output("blob");
