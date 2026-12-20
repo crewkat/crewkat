@@ -4151,6 +4151,13 @@ button { -webkit-tap-highlight-color: transparent; }
 .exit-survey-actions { display: flex; gap: 10px; }
 .exit-survey-actions .primary-button { flex: 1; }
 
+/* U-01: Play Store shell-update prompt — same bottom-sheet language as
+   the exit survey; a card only, never a blocking modal. */
+.app-update-sheet { position: fixed; inset: auto 0 0 0; z-index: 91; background: var(--surface); border-top: 1px solid var(--border); border-radius: 20px 20px 0 0; padding: 20px 18px calc(18px + env(safe-area-inset-bottom)); box-shadow: 0 -8px 32px rgba(0,0,0,.25); }
+.app-update-sheet h2 { margin: 0 0 6px; font-size: 1.15rem; }
+.app-update-sheet > p { margin: 0 0 14px; color: var(--dim); font-size: .9rem; }
+.app-update-sheet a.primary-button { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
+
 /* Platform support inbox + two-way threads. */
 :root { --support-red: #dc2626; }
 :root[data-theme="dark"] { --support-red: #f87171; }

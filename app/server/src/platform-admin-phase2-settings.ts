@@ -128,22 +128,38 @@ const policyVersionSchema = z.object({
   createdAt: z.string(),
 });
 
+/** U-01 (2026-12-20): latest PRODUCTION Android shell (TWA) versionCode.
+ * The client compares it against the versionCode the shell appends to its
+ * launch URL (`appVersion`) and prompts the user to update in the Play
+ * Store when the shell is behind. Default 7 = production v7 (1.0.4).
+ * Internal-track builds (v9/v10) must NOT raise this until they are
+ * promoted to production — bump LATEST_SHELL_VERSION_CODE (or this
+ * default) in the same change that promotes a new shell. */
+export const DEFAULT_LATEST_SHELL_VERSION_CODE = 7;
+
+export function latestShellVersionCode(env: Record<string, string | undefined> = process.env): number {
+  const raw = Number(env.LATEST_SHELL_VERSION_CODE);
+  return Number.isInteger(raw) && raw > 0 ? raw : DEFAULT_LATEST_SHELL_VERSION_CODE;
+}
+
 export const platformAdminPhase2SettingsActions = {
   // -----------------------------------------------------------------------
   // Maintenance mode
   // -----------------------------------------------------------------------
 
-  /** Public: whether the platform is in maintenance mode and the message. */
+  /** Public: whether the platform is in maintenance mode and the message.
+   * U-01: also carries `latestShellVersionCode` (optional for backward
+   * compatibility — older clients ignore it, older servers omit it). */
   getMaintenanceStatus: defineAction({
     request: z.object({}),
-    response: z.object({ enabled: z.boolean(), message: z.string() }),
+    response: z.object({ enabled: z.boolean(), message: z.string(), latestShellVersionCode: z.number().optional() }),
     async handler(ctx) {
       const db = ctx.db<typeof schema>();
       const [enabledRaw, message] = await Promise.all([
         getPlatformSetting(db, "maintenance_mode", "0"),
         getPlatformSetting(db, "maintenance_message", ""),
       ]);
-      return { enabled: enabledRaw === "1", message };
+      return { enabled: enabledRaw === "1", message, latestShellVersionCode: latestShellVersionCode() };
     },
   }),
 

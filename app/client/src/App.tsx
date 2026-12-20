@@ -54,6 +54,7 @@ import { PUSH_BANNER_SNOOZE_KEY, shouldShowPushBanner, snoozePushBannerUntil } f
 import { FieldIntelligenceScreen } from "./FieldIntelligence";
 import { CrewHome } from "./CrewHome";
 import { QueryLoadError, ScreenErrorBoundary, TabErrorBoundary, useSlowPending } from "./ErrorBoundary";
+import { captureShellVersion, dismissUpdate, PLAY_STORE_URL, readUpdateDismissal, shouldShowUpdatePrompt } from "./appUpdate";
 import { signalBootReady } from "./SplashScreen";
 import { LegalDocumentPage, type LegalDocumentKind } from "./LegalPages";
 // Phase 4: Google Play Billing (Digital Goods API) for the TWA.
@@ -4209,6 +4210,7 @@ function CrewkatApplication({ onBootSettled }: { onBootSettled?: () => void }) {
       <MarketplaceTermsUpdateNotice lang={lang} onReadTerms={() => setScreen({ name: "legal", document: "marketplace" })} />
       <OnboardingTour lang={lang} onActiveChange={setTourActive} />
       <OfflineBanner lang={lang} />
+      <AppUpdatePrompt lang={lang} />
       <ExitSurveySheet lang={lang} />
       {screen.name === "today" && (
         <TodayScreen
@@ -15510,6 +15512,36 @@ function PAAnalyticsTab({ lang }: { lang: Lang }) {
           ))}
         </ul>
       </section>
+    </div>
+  </div>;
+}
+
+// U-01 (2026-12-20): Play Store shell-update prompt. Mounted ONLY inside
+// CrewkatApplication (the signed-in app shell) — public/portal/document
+// screens return before it in App() and never see it. Shows when the
+// shell versionCode captured from the launch URL (`appVersion`, see
+// appUpdate.ts) is known and below the server's latest production shell
+// version; dismissible, and a dismissal suppresses the prompt for that
+// target version for 24h. Non-blocking: a bottom sheet card only.
+function AppUpdatePrompt({ lang }: { lang: Lang }) {
+  const [shellVersion] = useState<number | null>(() => captureShellVersion());
+  const [dismissed, setDismissed] = useState(() => readUpdateDismissal());
+  const status = useQuery({ queryKey: ["platform-maintenance"], queryFn: () => api.getMaintenanceStatus({}), staleTime: 300000, retry: false });
+  const latest = status.data?.latestShellVersionCode ?? null;
+  if (!shouldShowUpdatePrompt(shellVersion, latest, dismissed)) return null;
+  const t = lang === "es"
+    ? { title: "Hay una nueva versión de Crewkat disponible", body: "Actualiza la app en Google Play para obtener las últimas mejoras y correcciones.", update: "Actualizar en Google Play", later: "Ahora no" }
+    : { title: "A new version of Crewkat is available", body: "Update the app in Google Play to get the latest improvements and fixes.", update: "Update in Google Play", later: "Not now" };
+  const dismiss = () => {
+    if (latest != null) dismissUpdate(latest);
+    setDismissed(readUpdateDismissal());
+  };
+  return <div className="app-update-sheet" role="dialog" aria-label={t.title}>
+    <h2>{t.title}</h2>
+    <p>{t.body}</p>
+    <div className="exit-survey-actions">
+      <button type="button" className="secondary-button" onClick={dismiss}>{t.later}</button>
+      <a className="primary-button" href={PLAY_STORE_URL} target="_blank" rel="noopener noreferrer" onClick={dismiss}>{t.update}</a>
     </div>
   </div>;
 }
