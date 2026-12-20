@@ -29,6 +29,7 @@ import { drizzle } from "drizzle-orm/libsql";
 import { migrate } from "drizzle-orm/libsql/migrator";
 import { eq } from "drizzle-orm";
 import { BaseActions, googleAuth } from "./server/src/actions.ts";
+import { totpCode } from "./server/src/platform-admin-phase2-settings.ts";
 import * as schema from "./server/src/schema.ts";
 import { PDFDocument } from "pdf-lib";
 import { gunzipSync, gzipSync, unzlibSync } from "fflate";
@@ -698,6 +699,142 @@ await throwsAsync("F-12: 4th same phone/email request to the same company is sup
 const crossCo = await actions.submitEstimateRequest.handler(publicCtx(), { ...dupArgs, code: "f12-company-one-code" });
 const crossLead = (await db.select().from(schema.leads).where(eq(schema.leads.id, crossCo.id)))[0]!;
 check("F-12: duplicate suppression counts against the resolved company only", crossLead.companyId === 1, `companyId=${crossLead.companyId}`);
+
+// --- 16. Auth hardening (deep-audit F-10/F-35/F-37/F-38/F-39) -----------------
+// F-10: the platform-team TOTP gate is shared by login, googleSignIn,
+// and crewLogin. F-39: TOTP replay protection, recovery codes, the
+// setup-verify attempt burn, and the per-IP+company crew lockout.
+// F-35: legacy sessions no longer renew. F-37: reset/resend cooldown
+// oracle swallowed, dummy KDF derive, attempt pruning. F-38: new
+// hashes at 600k iterations, legacy hashes rehash on login.
+async function pbkdf2Hex(password: string, saltHex: string, iterations: number): Promise<string> {
+  const salt = Uint8Array.from(saltHex.match(/.{1,2}/g) ?? [], (v) => Number.parseInt(v, 16));
+  const material = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt, iterations }, material, 256);
+  return Array.from(new Uint8Array(bits)).map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+async function sha256HexOf(value: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return Array.from(new Uint8Array(digest)).map((v) => v.toString(16).padStart(2, "0")).join("");
+}
+const WS5_PW = "correct horse battery staple";
+const ws5Salt = "00112233445566778899aabbccddeeff";
+const ws5Admin = await mkUser("WS5 Admin", "ws5admin@test.com", 61, {
+  isPlatformAdmin: true,
+  passwordHash: await pbkdf2Hex(WS5_PW, ws5Salt, 210_000), passwordSalt: ws5Salt, passwordIterations: 210_000,
+});
+const ws5Ctx = ctxFor(ws5Admin);
+await db.insert(schema.platformSettings).values({ key: "admin_2fa_required", value: "1", updatedAt: now })
+  .onConflictDoUpdate({ target: schema.platformSettings.key, set: { value: "1", updatedAt: now } });
+const ws5Start = await actions.adminTotpSetupStart.handler(ws5Ctx, {});
+const ws5Verify = await actions.adminTotpSetupVerify.handler(ws5Ctx, { code: totpCode(ws5Start.secret) });
+check("F-39: setup verify returns 8 recovery codes (shown once)", ws5Verify.ok === true && Array.isArray(ws5Verify.recoveryCodes) && ws5Verify.recoveryCodes.length === 8, JSON.stringify(ws5Verify.recoveryCodes?.length));
+const ws5Status = await actions.adminTotpStatus.handler(ws5Ctx, {});
+check("F-39: status reports 8 recovery codes remaining", ws5Status.recoveryCodesRemaining === 8, String(ws5Status.recoveryCodesRemaining));
+
+// Password login: gated, and the legacy-iteration hash upgrades (F-38).
+const ws5Login1 = await actions.login.handler(publicCtx(), { email: "ws5admin@test.com", password: WS5_PW });
+check("F-10: password login is gated (totpRequired, no cookies)", ws5Login1.totpRequired === true && ws5Login1.setCookies.length === 0);
+const ws5AdminRow = await userRow(ws5Admin.id);
+check("F-38: legacy 210k hash is rehashed to 600k on login", ws5AdminRow.passwordIterations === 600_000, String(ws5AdminRow.passwordIterations));
+const ws5PendingSession = await actions.getAuthSession.handler(publicCtx(), { _sessionToken: ws5Login1.sessionToken });
+check("F-10: the pending proof does not authenticate getAuthSession", ws5PendingSession.user === null);
+const ws5Code = totpCode(ws5Start.secret);
+const ws5Done1 = await actions.verifyTotpLogin.handler(publicCtx(), { code: ws5Code, _sessionToken: ws5Login1.sessionToken });
+check("F-10: verifyTotpLogin completes the gated password login", typeof ws5Done1.sessionToken === "string" && ws5Done1.totpRequired === false && ws5Done1.setCookies.length === 1);
+// Replay: the SAME code against a fresh pending proof must fail (F-39).
+const ws5Login2 = await actions.login.handler(publicCtx(), { email: "ws5admin@test.com", password: WS5_PW });
+await throwsAsync("F-39: the same TOTP code cannot be replayed at the next login", () =>
+  actions.verifyTotpLogin.handler(publicCtx(), { code: ws5Code, _sessionToken: ws5Login2.sessionToken }), /not valid/);
+
+// Google sign-in: gated exactly like password login (F-10), and its
+// pending proof completes through verifyTotpLogin (recovery code here).
+googleAuth.verifyIdToken = async () => ({ sub: "google-sub-ws5", email: "ws5admin@test.com", emailVerified: true, name: "WS5 Admin" });
+let ws5Google: any;
+try {
+  ws5Google = await actions.googleSignIn.handler(publicCtx(), { idToken: "stub" });
+} finally {
+  googleAuth.verifyIdToken = originalVerify;
+}
+check("F-10: Google sign-in is gated for an enrolled team member", ws5Google.totpRequired === true && ws5Google.setCookies.length === 0, JSON.stringify({ totpRequired: ws5Google.totpRequired, cookies: ws5Google.setCookies?.length }));
+const ws5GoogleSession = await actions.getAuthSession.handler(publicCtx(), { _sessionToken: ws5Google.sessionToken });
+check("F-10: the Google pending proof does not authenticate getAuthSession", ws5GoogleSession.user === null);
+const ws5GoogleDone = await actions.verifyTotpLogin.handler(publicCtx(), { recoveryCode: ws5Verify.recoveryCodes[0], _sessionToken: ws5Google.sessionToken });
+check("F-10/F-39: the Google pending proof completes via a recovery code", ws5GoogleDone.totpRequired === false && ws5GoogleDone.setCookies.length === 1);
+const ws5Login3 = await actions.login.handler(publicCtx(), { email: "ws5admin@test.com", password: WS5_PW });
+await throwsAsync("F-39: a spent recovery code cannot be reused", () =>
+  actions.verifyTotpLogin.handler(publicCtx(), { recoveryCode: ws5Verify.recoveryCodes[0], _sessionToken: ws5Login3.sessionToken }), /not valid/);
+const ws5Status2 = await actions.adminTotpStatus.handler(ws5Ctx, {});
+check("F-39: recovery codes remaining drops to 7 after one use", ws5Status2.recoveryCodesRemaining === 7, String(ws5Status2.recoveryCodesRemaining));
+
+// Setup verify burns the enrollment after 10 wrong codes (F-39).
+const ws5Burn = await mkUser("WS5 Burn", "ws5burn@test.com", 62, { isPlatformAdmin: true });
+const burnCtx = ctxFor(ws5Burn);
+const burnStart = await actions.adminTotpSetupStart.handler(burnCtx, {});
+const burnCode = totpCode(burnStart.secret);
+const burnWrong = burnCode === "000000" ? "000001" : "000000";
+for (let i = 0; i < 10; i++) {
+  await actions.adminTotpSetupVerify.handler(burnCtx, { code: burnWrong }).catch(() => {});
+}
+await throwsAsync("F-39: setup verify burns the enrollment after 10 wrong codes", () =>
+  actions.adminTotpSetupVerify.handler(burnCtx, { code: burnCode }), /Too many incorrect codes/);
+
+// Crew lockout is per source-IP + company (F-39).
+await db.insert(schema.companies).values({ id: 71, crewCode: "WS5CREW1", tier: "office", createdAt: now, updatedAt: now });
+const pinSalt = "ffeeddccbbaa00112233445566778899";
+const crewUser = await mkUser("WS5 Crew", "crew-ws5@crew.invalid", 71, {
+  credentialType: "crew_pin", role: "field",
+  pinHash: await pbkdf2Hex("246810", pinSalt, 210_000), pinSalt,
+});
+const crewCtxA = publicCtx(undefined, { clientIp: "198.51.100.10" });
+const crewCtxB = publicCtx(undefined, { clientIp: "198.51.100.11" });
+for (let i = 0; i < 10; i++) {
+  await actions.crewLogin.handler(crewCtxA, { companyCode: "WS5CREW1", pin: "999999" }).catch(() => {});
+}
+await throwsAsync("F-39: 10 bad PINs lock crew sign-in for that source IP", () =>
+  actions.crewLogin.handler(crewCtxA, { companyCode: "WS5CREW1", pin: "246810" }), /Too many crew sign-in attempts/);
+const crewOk = await actions.crewLogin.handler(crewCtxB, { companyCode: "WS5CREW1", pin: "246810" });
+check("F-39: crew sign-in from a different IP is NOT locked out", typeof crewOk.sessionToken === "string" && crewOk.user.id === crewUser.id && crewOk.totpRequired === false);
+
+// Legacy sessions: honored inside their issued window, never renewed (F-35).
+const legacyUser = await mkUser("Legacy Lou", "legacy@test.com", 63);
+const legacyToken = `legacy-token-ws5-${"a".repeat(40)}`;
+const legacyExpires = new Date(Date.now() + 29 * 86400000);
+await db.insert(schema.authSessions).values({
+  userId: legacyUser.id, tokenHash: await sha256HexOf(legacyToken), tokenType: "legacy",
+  expiresAt: legacyExpires, lastSeenAt: new Date(Date.now() - 10 * 60000), createdAt: new Date(Date.now() - 86400000),
+});
+const legacySession = await actions.getAuthSession.handler(publicCtx(), { _sessionToken: legacyToken });
+check("F-35: a legacy token still authenticates inside its issued window", legacySession.user?.id === legacyUser.id);
+const legacyRow = (await db.select().from(schema.authSessions).where(eq(schema.authSessions.tokenHash, await sha256HexOf(legacyToken))).limit(1))[0]!;
+check("F-35: using a legacy token does NOT extend its expiry", legacyRow.expiresAt.getTime() === legacyExpires.getTime(), `${legacyRow.expiresAt.toISOString()} vs ${legacyExpires.toISOString()}`);
+
+// Oracles + lockout hygiene (F-37).
+const oracleUser = await mkUser("Oracle Olga", "oracle@test.com", 64, { emailVerifiedAt: null });
+const resend1 = await actions.resendVerification.handler(publicCtx(), { email: "oracle@test.com" });
+check("F-37: first resend returns a code in dev fallback", typeof resend1.verificationCode === "string");
+const resend2 = await actions.resendVerification.handler(publicCtx(), { email: "oracle@test.com" });
+check("F-37: resend inside the cooldown returns the same ok shape (no oracle)", resend2.ok === true && resend2.verificationCode === null, JSON.stringify(resend2));
+await mkUser("Reset Rita", "reset-ws5@test.com", 64);
+const reset1 = await actions.requestPasswordReset.handler(publicCtx(), { email: "reset-ws5@test.com" });
+check("F-37: first reset returns a code in dev fallback", typeof reset1.resetCode === "string");
+const reset2 = await actions.requestPasswordReset.handler(publicCtx(), { email: "reset-ws5@test.com" });
+check("F-37: reset inside the cooldown returns the same ok shape (no oracle)", reset2.ok === true && reset2.resetCode === null, JSON.stringify(reset2));
+const resetUnknown = await actions.requestPasswordReset.handler(publicCtx(), { email: "nobody-here@test.com" });
+check("F-37: unknown-email reset shape matches the cooldown shape", resetUnknown.ok === true && resetUnknown.resetCode === null && resetUnknown.emailDelivery === reset2.emailDelivery, JSON.stringify(resetUnknown));
+await throwsAsync("F-37: unknown-email login still fails generically (dummy derive path)", () =>
+  actions.login.handler(publicCtx(), { email: "ghost@test.com", password: "whatever-password" }), /Email or password is incorrect/);
+await db.insert(schema.authLoginAttempts).values({ email: "prune@test.com", attemptedAt: new Date(Date.now() - 2 * 3600000) });
+await actions.login.handler(publicCtx(), { email: "ghost2@test.com", password: "whatever-password" }).catch(() => {});
+const pruneRows = await db.select().from(schema.authLoginAttempts).where(eq(schema.authLoginAttempts.email, "prune@test.com"));
+check("F-37: login prunes authLoginAttempts older than the lockout window", pruneRows.length === 0, `${pruneRows.length} rows left`);
+
+// New hashes at the current KDF count (F-38).
+const signup600 = await actions.signUp.handler(publicCtx(), { name: "KDF Kate", email: "kdf@test.com", password: "supersecretpassword", marketplaceTermsAccepted: true });
+const kdfRow = (await db.select().from(schema.authUsers).where(eq(schema.authUsers.email, "kdf@test.com")).limit(1))[0]!;
+check("F-38: new password hashes are written at 600,000 iterations", signup600.ok === true && kdfRow.passwordIterations === 600_000, String(kdfRow.passwordIterations));
+const journalWs5 = JSON.parse(await readFile(join(import.meta.dir, "drizzle/meta/_journal.json"), "utf8"));
+check("F-39: newest migration is 0106_totp_replay_and_recovery", journalWs5.entries[journalWs5.entries.length - 1].tag === "0106_totp_replay_and_recovery", journalWs5.entries[journalWs5.entries.length - 1].tag);
 
 console.log(failures === 0 ? "\nALL CHECKS PASSED" : `\n${failures} CHECK(S) FAILED`);
 process.exit(failures === 0 ? 0 : 1);
