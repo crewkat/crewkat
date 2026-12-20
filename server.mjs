@@ -284,6 +284,37 @@ const blobs = {
 // Boot: database, migrations, action bundles
 // ---------------------------------------------------------------------------
 
+// F-27 (security audit 2026-12-19): app/server/dist is no longer
+// committed — the committed copy had silently gone stale (it predated
+// the c336321 security fixes) while `bun server.mjs` kept running it.
+// The bundle is always built: the Dockerfile runs build:server +
+// build:privileged, and locally you run the same two commands in app/
+// first. A missing bundle is a hard, loud failure here rather than a
+// silent fall back to old code; a bundle older than the server source
+// gets a loud warning (in the Docker image the bundle is built after
+// the source is copied, so it is always the newer of the two).
+{
+  const distActions = join(APP_DIR, "server/dist/actions.js");
+  let distStat = null;
+  try { distStat = await stat(distActions); } catch { distStat = null; }
+  if (!distStat) {
+    console.error("[crewkat] app/server/dist is missing — the server bundle is not committed. Build it first:  cd app && bun run build:server && bun run build:privileged");
+    process.exit(1);
+  }
+  try {
+    const srcDir = join(APP_DIR, "server/src");
+    let newestSrc = 0;
+    for (const name of await readdir(srcDir)) {
+      if (!name.endsWith(".ts")) continue;
+      const s = await stat(join(srcDir, name));
+      if (s.mtimeMs > newestSrc) newestSrc = s.mtimeMs;
+    }
+    if (newestSrc > distStat.mtimeMs) {
+      console.error("[crewkat] WARNING: app/server/dist is OLDER than app/server/src — you are running a stale bundle. Rebuild:  cd app && bun run build:server && bun run build:privileged");
+    }
+  } catch { /* freshness warning is best-effort; the missing-bundle check above is the hard gate */ }
+}
+
 const { Actions, runScheduledBackup, recoverStaleBackupRuns, runRecurringInvoiceTick, runEstimateNudgeTick, runReviewRequestTick, runWeeklyProgressTick, runOfficeAutomationTick } = await import(join(APP_DIR, "server/dist/actions.js"));
 const privilegedBundle = await import(join(APP_DIR, "server/dist/privileged.js"));
 const privilegedHandlers = privilegedBundle.privilegedHandlers;

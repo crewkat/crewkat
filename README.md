@@ -61,6 +61,9 @@ SMOKE-TEST-REPORT.md  # local verification results
 ```bash
 cd ~/workspace/crewkat-hosting
 bun install
+# F-27: app/server/dist is NOT committed — build the server bundle
+# first (server.mjs refuses to boot without it and warns when stale).
+(cd app && bun run build:server && bun run build:privileged)
 DATA_DIR=/tmp/crewkat-data PORT=3000 bun server.mjs
 ```
 

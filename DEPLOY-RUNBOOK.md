@@ -110,6 +110,9 @@ Render will prompt for the `sync: false` keys. Enter real values; leave
 
 ## 7. Pre-launch QA checklist
 
+- [ ] Office dist freshness (F-27): `bun scripts/check-office-dist.mjs`
+      passes — the Docker image ships the committed `app/office/dist`
+      verbatim, so a stale dist ships old Office code
 - [ ] Login + email verification code arrives by real email
 - [ ] Jobs (3), clients (2), invoices (1) present; job photos load
 - [ ] Invoice/estimate PDF preview renders (uses `pdftoppm`)

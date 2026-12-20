@@ -6,3 +6,7 @@ node_modules/
 play-store/
 *.tsbuildinfo
 *.crewkat
+
+# F-27: server bundle is always built (Dockerfile / bun run build), never committed
+app/server/dist/
+app/.office-dist-check-*/
