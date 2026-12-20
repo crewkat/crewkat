@@ -47,7 +47,7 @@ import { classifyActionError } from "./offlineCore";
 import { renderPdfPreviewPages } from "./pdfPreviewCore";
 import { renderPdfPagesLocally } from "./pdfPreviewLocal";
 import { blobDataUrl, buildChangeOrderPdf, buildInvoicePdf, buildQuotePdf, changeOrderStrings, companyContact, defaultDocumentCustomize, financialTotals, formatDocumentDate, hexRgb, lineItemsTotal, loadImageDataUrl, money, parseDocumentCustomize, sameOriginBlobPath, usd, type ChangeOrderPdfData, type DocumentCustomize, type DocumentLabels, type FinancialDocument } from "./financialPdf";
-import { activateWaitingServiceWorker, disablePushSubscription, ensurePushSubscription, getPushReadiness, registerAppServiceWorker, requestPushPermissionAndSubscribe, startProactiveSwUpdateChecks, SW_UPDATE_AVAILABLE_EVENT, type PushStatus } from "./push";
+import { activateWaitingServiceWorker, disablePushSubscription, ensurePushSubscription, getPushReadiness, getPushStatus, registerAppServiceWorker, requestPushPermissionAndSubscribe, startProactiveSwUpdateChecks, SW_UPDATE_AVAILABLE_EVENT, type PushStatus } from "./push";
 import { compositeSignatureStamps, SIGNATURE_FIELD_DEFAULTS, type FillField, type FillFieldKind, type SignatureFieldPlacement, type SignatureFields } from "./signatureComposite";
 import { fitPhotoBox, PROOF_PHOTO_MAX_HEIGHT } from "./pdfPhotoFit";
 import { PUSH_BANNER_SNOOZE_KEY, shouldShowPushBanner, snoozePushBannerUntil } from "./push-nudge";
@@ -3152,6 +3152,8 @@ export function App() {
   }, []);
   // Chunk D: keep the push subscription current once signed in. Never prompts —
   // if permission isn't already granted the user enables it from Settings.
+  // ensurePushSubscription respects the durable per-device OFF preference:
+  // a user who turned push off here is never silently re-subscribed.
   useEffect(() => {
     if (user) void ensurePushSubscription();
   }, [user]);
@@ -13334,7 +13336,12 @@ const SettingsAccordionContext = createContext<{
 } | null>(null);
 
 // Chunk D: web push opt-in toggle. The toggle itself must be a user gesture
-// because the browser permission prompt requires one.
+// because the browser permission prompt requires one. Mount reads status
+// with the READ-ONLY getPushStatus — it previously called
+// ensurePushSubscription() here, which silently re-subscribed any device
+// whose OS permission was granted, undoing an explicit OFF before the user
+// even touched the toggle (2026-12-19 fix). The toggle now reflects the
+// stored per-device preference.
 function PushToggle({ lang }: { lang: Lang }) {
   const [status, setStatus] = useState<PushStatus | "checking">("checking");
   const [supported, setSupported] = useState(true);
@@ -13345,7 +13352,7 @@ function PushToggle({ lang }: { lang: Lang }) {
         if (!cancelled) { setSupported(false); setStatus("unavailable"); }
         return;
       }
-      const next = await ensurePushSubscription();
+      const next = await getPushStatus();
       if (!cancelled) setStatus(next);
     })();
     return () => { cancelled = true; };

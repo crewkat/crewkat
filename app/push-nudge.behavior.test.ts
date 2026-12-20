@@ -52,6 +52,12 @@ check("banner hidden when browser denied permission", shouldShowPushBanner(signa
 check("banner hidden when push unsupported", shouldShowPushBanner(signal({ supported: false }), NOW, null) === false);
 check("banner hidden when VAPID not configured", shouldShowPushBanner(signal({ vapidConfigured: false }), NOW, null) === false);
 
+// --- 5. Durable OFF is a decision, not a nudge opportunity (2026-12-19) -------
+check("banner hidden when user opted out on this device",
+  shouldShowPushBanner(signal({ optedOut: true, permission: "granted" }), NOW, null) === false);
+check("banner still shows when optedOut is explicitly false",
+  shouldShowPushBanner(signal({ optedOut: false }), NOW, null) === true);
+
 if (failures > 0) {
   console.error(`\n${failures} check(s) FAILED`);
   process.exit(1);

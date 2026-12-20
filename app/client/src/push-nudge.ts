@@ -10,6 +10,8 @@ export type PushReadiness = {
   vapidConfigured: boolean;
   permission: "default" | "granted" | "denied";
   subscribed: boolean;
+  /** The user explicitly turned push off on this device (durable pref). */
+  optedOut?: boolean;
 };
 
 export type PushBannerSignal = PushReadiness & {
@@ -24,6 +26,8 @@ export function shouldShowPushBanner(
   snoozedUntilMs: number | null,
 ): boolean {
   if (!signal.supported || !signal.vapidConfigured) return false;
+  // A deliberate OFF on this device is a decision, not a nudge opportunity.
+  if (signal.optedOut) return false;
   // Browser-level block: nothing we can do from the banner; the Settings
   // toggle already explains how to unblock. Don't nag.
   if (signal.permission === "denied") return false;

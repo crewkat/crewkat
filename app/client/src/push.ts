@@ -25,6 +25,35 @@ function pushSupported(): boolean {
   );
 }
 
+// Durable per-device push preference (2026-12-19 fix). A push subscription
+// lives in ONE browser context (the Chrome app, Samsung Internet, a desktop
+// browser) and so does this flag: localStorage is per-origin per-browser,
+// which is exactly the scope an OFF tap means — "not on this device". The
+// server-side notify prefs gate notification categories per user; they are
+// not device-scoped and cannot express this. Before this flag existed, the
+// boot/mount auto-ensure re-subscribed any device whose OS permission was
+// still granted, silently undoing the user's OFF (found live 2026-12-18/19:
+// subscriptions kept resurrecting after repeated OFF taps).
+// Absent flag = the user never chose on this device, so the historical
+// auto-ensure behavior applies unchanged (first run / new users unaffected).
+export const PUSH_DEVICE_PREF_KEY = "crewkat:push-device-pref";
+export type PushDevicePref = "on" | "off";
+
+export function getPushDevicePref(): PushDevicePref | null {
+  try {
+    const raw = window.localStorage.getItem(PUSH_DEVICE_PREF_KEY);
+    return raw === "on" || raw === "off" ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
+function setPushDevicePref(pref: PushDevicePref): void {
+  try {
+    window.localStorage.setItem(PUSH_DEVICE_PREF_KEY, pref);
+  } catch { /* private mode — best-effort, never throw over a preference */ }
+}
+
 // Push hang fix (2026-10-12): every awaited step in the subscribe flow can
 // stall forever in some contexts — Notification.requestPermission() inside
 // WebView/TWA shells, navigator.serviceWorker.ready when no worker ever
@@ -124,10 +153,18 @@ export function startProactiveSwUpdateChecks(): void {
  * Ensures a push subscription exists and is stored server-side.
  * Never prompts: if Notification.permission isn't already "granted" this
  * returns "needs-permission" so the UI can ask from a real user gesture.
+ *
+ * Durable OFF: automatic callers (app boot, Settings mount) must never
+ * resurrect a subscription the user explicitly turned off on this device.
+ * When the stored preference is "off" this returns "needs-permission"
+ * without touching PushManager. Only the explicit user-gesture path passes
+ * { explicit: true } (via requestPushPermissionAndSubscribe), which skips
+ * the guard and records "on" once the subscribe succeeds.
  */
-export async function ensurePushSubscription(): Promise<PushStatus> {
+export async function ensurePushSubscription(options?: { explicit?: boolean }): Promise<PushStatus> {
   try {
     if (!pushSupported()) return "unavailable";
+    if (!options?.explicit && getPushDevicePref() === "off") return "needs-permission";
     const { publicKey } = await api.getVapidPublicKey({});
     if (!publicKey) return "unavailable";
     if (Notification.permission === "denied") return "denied";
@@ -144,6 +181,7 @@ export async function ensurePushSubscription(): Promise<PushStatus> {
     const json = subscription.toJSON();
     if (!json.endpoint || !json.keys?.p256dh || !json.keys?.auth) return "error";
     await api.savePushSubscription({ endpoint: json.endpoint, p256dh: json.keys.p256dh, auth: json.keys.auth });
+    setPushDevicePref("on");
     return "subscribed";
   } catch {
     return "error";
@@ -164,7 +202,9 @@ export async function requestPushPermissionAndSubscribe(): Promise<PushStatus> {
       if (!publicKey) return "unavailable";
       const permission = await withPushTimeout(Notification.requestPermission(), PUSH_STEP_TIMEOUT_MS, "denied" as NotificationPermission);
       if (permission !== "granted") return "denied";
-      return ensurePushSubscription();
+      // Explicit user gesture: this is the one path allowed to subscribe
+      // after a durable OFF on this device.
+      return ensurePushSubscription({ explicit: true });
     } catch {
       return "error";
     }
@@ -172,8 +212,13 @@ export async function requestPushPermissionAndSubscribe(): Promise<PushStatus> {
   return withPushTimeout(attempt, PUSH_ENABLE_TIMEOUT_MS, "error");
 }
 
-/** Removes the local subscription and deletes it server-side. */
+/**
+ * Removes the local subscription and deletes it server-side, and records
+ * the durable OFF preference FIRST — before any async step — so a
+ * concurrent boot/mount auto-ensure can never win the race and re-subscribe.
+ */
 export async function disablePushSubscription(): Promise<void> {
+  setPushDevicePref("off");
   try {
     if (!("serviceWorker" in navigator) || !("PushManager" in window)) return;
     const registration = await readyRegistration();
@@ -189,6 +234,27 @@ export async function disablePushSubscription(): Promise<void> {
 }
 
 /**
+ * Read-only push status for display (Settings toggle). Never subscribes,
+ * never prompts, never writes — safe to call on mount. A stored OFF
+ * preference wins over a live subscription object: the toggle must show
+ * what the user chose, not what the browser happens to hold.
+ */
+export async function getPushStatus(): Promise<PushStatus> {
+  try {
+    if (!pushSupported()) return "unavailable";
+    if (getPushDevicePref() === "off") return "needs-permission";
+    if (Notification.permission === "denied") return "denied";
+    if (Notification.permission !== "granted") return "needs-permission";
+    const registration = await readyRegistration();
+    if (!registration) return "unavailable";
+    const subscription = await registration.pushManager.getSubscription();
+    return subscription ? "subscribed" : "needs-permission";
+  } catch {
+    return "error";
+  }
+}
+
+/**
  * Read-only push readiness check. Never prompts and never subscribes — safe
  * to call on any screen to decide whether a nudge UI should appear.
  */
@@ -197,12 +263,15 @@ export type PushReadiness = {
   vapidConfigured: boolean;
   permission: "default" | "granted" | "denied";
   subscribed: boolean;
+  /** The user explicitly turned push off on this device (durable pref). */
+  optedOut: boolean;
 };
 export async function getPushReadiness(): Promise<PushReadiness> {
-  const base: PushReadiness = { supported: false, vapidConfigured: false, permission: "default", subscribed: false };
+  const base: PushReadiness = { supported: false, vapidConfigured: false, permission: "default", subscribed: false, optedOut: false };
   try {
     if (!pushSupported()) return base;
     base.supported = true;
+    base.optedOut = getPushDevicePref() === "off";
     base.permission = Notification.permission;
     const { publicKey } = await api.getVapidPublicKey({});
     if (!publicKey) return base;
