@@ -2420,8 +2420,13 @@ export async function performBackup(ctx: Ctx, kind: BackupKind, notes = ""): Pro
         `The backup itself completed — the on-disk copy and the email offsite are intact — but the S3 offsite upload failed.\n\nKind: ${kind}\nTime: ${new Date().toISOString()}\nError: ${s3Error}\n\nCheck the BACKUP_S3_* env vars and the bucket's availability.`);
     }
 
-    // Warn as the weekly full approaches the email size ceiling.
-    if (tarPath && totalBytes >= cfg.fullSizeAlertMB * 1024 * 1024) {
+    // Warn as the weekly full approaches the email size ceiling — but only
+    // when this run did not land the archive in S3 offsite. Once S3 is
+    // configured and uploading, the email ceiling no longer threatens the
+    // offsite copy, so the weekly alert would be a false alarm. (An S3
+    // upload failure leaves s3Key null, so the alert still fires then —
+    // alongside the dedicated S3-failure alert above.)
+    if (tarPath && !s3Key && totalBytes >= cfg.fullSizeAlertMB * 1024 * 1024) {
       await sendBackupAlert(ctx, cfg,
         `[Crewkat backup] weekly full is ${formatBytes(totalBytes)}`,
         `The weekly full snapshot has reached ${formatBytes(totalBytes)} (alert threshold ${cfg.fullSizeAlertMB} MB).\nEmail offsite stops working at ${formatBytes(BACKUP_RESEND_LIMIT_BYTES)}.\nSet up the S3 offsite option (see dev-briefs/automated-backups.md section 2.5) before then.`);

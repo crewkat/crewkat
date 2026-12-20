@@ -13,10 +13,10 @@
 //  E. Daily Tier-A runs upload the .db snapshot through the same helper.
 //
 // Run from app/:  bun backup-s3.behavior.test.ts
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createHash, createHmac } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import { createClient } from "@libsql/client";
 import { drizzle } from "drizzle-orm/libsql";
 import { migrate } from "drizzle-orm/libsql/migrator";
@@ -240,6 +240,39 @@ fetchCalls = [];
   check("E: completion email notes the snapshot upload",
     sentEmails.slice(emailsBefore).some((e) => e.text.includes("Database snapshot also uploaded to S3 offsite:")));
 }
+
+// --- F. Size alert only fires when the archive has no S3 offsite path -------------
+// Pad the blob store past the (floored) 5 MB alert threshold with random bytes
+// so the tar.gz stays over the threshold after compression.
+const savedAlertMB = process.env.BACKUP_FULL_SIZE_ALERT_MB;
+process.env.BACKUP_FULL_SIZE_ALERT_MB = "5";
+await mkdir(join(dir, "blobs"), { recursive: true });
+await writeFile(join(dir, "blobs", "pad.bin"), randomBytes(6 * 1024 * 1024));
+{
+  // F1: S3 configured + upload ok -> no size alert (offsite copy is safe).
+  setFullS3Env();
+  fetchCalls = [];
+  const state = { putBodyLen: 0 };
+  fetchImpl = okS3Impl(state);
+  const emailsBefore = sentEmails.length;
+  const res = await performBackup(ctx, "manual");
+  check("F1: oversized backup with S3 ok", res.ok === true && res.s3Uploaded === true, res.error ?? "");
+  check("F1: oversized archive really over the alert threshold", (res.totalBytes ?? 0) >= 5 * 1024 * 1024, `${res.totalBytes}`);
+  check("F1: no size alert when S3 carried the archive",
+    !sentEmails.slice(emailsBefore).some((e) => e.subject.includes("weekly full is")));
+}
+{
+  // F2: S3 unconfigured -> the size alert still fires (email is the only offsite).
+  clearS3Env();
+  fetchCalls = [];
+  const emailsBefore = sentEmails.length;
+  const res = await performBackup(ctx, "manual");
+  check("F2: oversized backup without S3 ok", res.ok === true, res.error ?? "");
+  check("F2: size alert fires when email is the only offsite",
+    sentEmails.slice(emailsBefore).some((e) => e.subject.includes("weekly full is")));
+}
+if (savedAlertMB === undefined) delete process.env.BACKUP_FULL_SIZE_ALERT_MB;
+else process.env.BACKUP_FULL_SIZE_ALERT_MB = savedAlertMB;
 
 // --- Cleanup ---------------------------------------------------------------------------
 for (const [k, v] of savedEnv) {
