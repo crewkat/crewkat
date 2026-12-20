@@ -494,7 +494,7 @@ export const invoicePaymentAttempts = sqliteTable("invoice_payment_attempts", {
   stripePaymentIntentId: text("stripe_payment_intent_id"),
   amount: text("amount").notNull(),
   method: text("method").notNull().default(""),
-  status: text("status", { enum: ["pending", "paid", "failed", "expired"] }).notNull().default("pending"),
+  status: text("status", { enum: ["pending", "paid", "failed", "expired", "refunded"] }).notNull().default("pending"),
   createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
   updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
 }, (table) => [
@@ -1605,7 +1605,7 @@ export const bidBoardItems = sqliteTable("bid_board_items", {
 export const subscriptionEvents = sqliteTable("subscription_events", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   userId: integer("user_id").notNull().references(() => authUsers.id, { onDelete: "cascade" }),
-  eventType: text("event_type", { enum: ["subscribed", "cancelled", "expired", "renewed", "founding_claimed", "play_subscribed"] }).notNull(),
+  eventType: text("event_type", { enum: ["subscribed", "cancelled", "expired", "renewed", "founding_claimed", "play_subscribed", "charge_refunded", "refund_reversal", "founding_cap_reached"] }).notNull(),
   plan: text("plan", { enum: ["monthly", "annual", "lifetime", "play_monthly"] }).notNull(),
   createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
 }, (table) => [

@@ -24,7 +24,7 @@
 // (actions.ts) and fires only for calls carrying the Office surface
 // signal, so the phone app is never blocked and Premium is unaffected.
 
-import { eq, isNotNull } from "drizzle-orm";
+import { and, eq, isNotNull, lt } from "drizzle-orm";
 import type { Ctx } from "@hatch/space-sdk";
 import * as schema from "./schema";
 import { OFFICE_BILLING_EXEMPT_ACTIONS, PLATFORM_ACTIONS, isOfficeReadAction } from "./permissions";
@@ -70,31 +70,54 @@ export async function countOfficeFoundingGrants(db: Db): Promise<number> {
   return rows.length;
 }
 
+/** The date Office billing launched, from OFFICE_BILLING_LAUNCH_DATE
+ *  (ISO date/datetime). Danny sets this when he turns billing on; it
+ *  is the grandfathering cutoff. Null when unset or unparseable. */
+export function officeBillingLaunchDate(): Date | null {
+  const raw = process.env.OFFICE_BILLING_LAUNCH_DATE?.trim();
+  if (!raw) return null;
+  const parsed = new Date(raw);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
 // FOUNDING RULE (Danny 2026-11-01, "never punish loyalty"):
 // A company qualifies for the $39/mo-for-life founding price when
-//   (a) GRANDFATHERED — it already uses Office when billing first
-//       switches on, OR
+//   (a) GRANDFATHERED — it already used Office when billing first
+//       switched on, OR
 //   (b) the count of companies EVER granted founding is still < 100.
-// (a) is implemented data-driven: a company is grandfathered when it has
-// Office-surface usage rows (leads, follow-ups, safety sessions, member
-// credentials, automation settings, campaigns — tables only Office
-// flows write) recorded BEFORE its first Office-billing interaction.
-// While billing is off/unconfigured every existing company accumulates
-// exactly that evidence by using Office for free; a company created
-// after billing launches has no Office data at its first checkout (it
-// subscribes before it can build any), so the predicate separates the
-// two cohorts from data alone, with no "billing switched on" timestamp
-// to keep in sync. Grandfathered grants also set the granted flag, so
-// they count toward the same 100-company counter as (b) grants.
-export async function companyHasOfficeUsage(db: Db, companyId: number): Promise<boolean> {
-  const probes = [
-    db.select({ id: schema.leads.id }).from(schema.leads).where(eq(schema.leads.companyId, companyId)).limit(1),
-    db.select({ id: schema.followUps.id }).from(schema.followUps).where(eq(schema.followUps.companyId, companyId)).limit(1),
-    db.select({ id: schema.safetySessions.id }).from(schema.safetySessions).where(eq(schema.safetySessions.companyId, companyId)).limit(1),
-    db.select({ id: schema.memberCredentials.id }).from(schema.memberCredentials).where(eq(schema.memberCredentials.companyId, companyId)).limit(1),
-    db.select({ id: schema.officeAutomationSettings.companyId }).from(schema.officeAutomationSettings).where(eq(schema.officeAutomationSettings.companyId, companyId)).limit(1),
-    db.select({ id: schema.campaigns.id }).from(schema.campaigns).where(eq(schema.campaigns.companyId, companyId)).limit(1),
-  ];
+// Grandfathered grants also set the granted flag, so they count
+// toward the same 100-company counter as (b) grants.
+//
+// F-20 hardening (2026-12-19 deep audit): (a) used to accept ANY
+// Office-usage row, so a brand-new company could create one lead and
+// immediately check out as "grandfathered" past the cap, forever.
+// Grandfather evidence must now PREDATE the billing launch:
+//   - OFFICE_BILLING_LAUNCH_DATE set -> usage rows created before it.
+//   - Billing ENABLED but no launch date configured -> no grandfather
+//     qualification at all (fail closed; the <100 cap path still
+//     applies). Setting the launch date when enabling billing is a
+//     required launch step.
+//   - Billing not yet enabled and no date set (today's world) -> any
+//     usage counts, because every existing user is by definition a
+//     pre-launch user; founding checkout is inert setup state.
+export async function companyHasOfficeUsage(db: Db, companyId: number, before?: Date): Promise<boolean> {
+  const probes = before
+    ? [
+        db.select({ id: schema.leads.id }).from(schema.leads).where(and(eq(schema.leads.companyId, companyId), lt(schema.leads.createdAt, before))).limit(1),
+        db.select({ id: schema.followUps.id }).from(schema.followUps).where(and(eq(schema.followUps.companyId, companyId), lt(schema.followUps.createdAt, before))).limit(1),
+        db.select({ id: schema.safetySessions.id }).from(schema.safetySessions).where(and(eq(schema.safetySessions.companyId, companyId), lt(schema.safetySessions.createdAt, before))).limit(1),
+        db.select({ id: schema.memberCredentials.id }).from(schema.memberCredentials).where(and(eq(schema.memberCredentials.companyId, companyId), lt(schema.memberCredentials.createdAt, before))).limit(1),
+        db.select({ id: schema.officeAutomationSettings.companyId }).from(schema.officeAutomationSettings).where(and(eq(schema.officeAutomationSettings.companyId, companyId), lt(schema.officeAutomationSettings.updatedAt, before))).limit(1),
+        db.select({ id: schema.campaigns.id }).from(schema.campaigns).where(and(eq(schema.campaigns.companyId, companyId), lt(schema.campaigns.createdAt, before))).limit(1),
+      ]
+    : [
+        db.select({ id: schema.leads.id }).from(schema.leads).where(eq(schema.leads.companyId, companyId)).limit(1),
+        db.select({ id: schema.followUps.id }).from(schema.followUps).where(eq(schema.followUps.companyId, companyId)).limit(1),
+        db.select({ id: schema.safetySessions.id }).from(schema.safetySessions).where(eq(schema.safetySessions.companyId, companyId)).limit(1),
+        db.select({ id: schema.memberCredentials.id }).from(schema.memberCredentials).where(eq(schema.memberCredentials.companyId, companyId)).limit(1),
+        db.select({ id: schema.officeAutomationSettings.companyId }).from(schema.officeAutomationSettings).where(eq(schema.officeAutomationSettings.companyId, companyId)).limit(1),
+        db.select({ id: schema.campaigns.id }).from(schema.campaigns).where(eq(schema.campaigns.companyId, companyId)).limit(1),
+      ];
   for (const probe of probes) {
     if ((await probe).length > 0) return true;
   }
@@ -110,7 +133,17 @@ export async function officeFoundingQualification(
     // Already granted — the founding rate is theirs for life.
     return { qualifies: true, grandfathered: true, grantsUsed };
   }
-  const grandfathered = await companyHasOfficeUsage(db, company.id);
+  const launchDate = officeBillingLaunchDate();
+  let grandfathered: boolean;
+  if (launchDate) {
+    grandfathered = await companyHasOfficeUsage(db, company.id, launchDate);
+  } else if (officeBillingEnabled()) {
+    // Billing is live but no launch date was configured: grandfather
+    // claims fail closed (see the founding rule note above).
+    grandfathered = false;
+  } else {
+    grandfathered = await companyHasOfficeUsage(db, company.id);
+  }
   return { qualifies: grandfathered || grantsUsed < OFFICE_FOUNDING_TOTAL, grandfathered, grantsUsed };
 }
 

@@ -3241,6 +3241,15 @@ async function invoiceBalanceRemaining(db: ReturnType<Ctx["db"]>, invoice: typeo
   return Number(invoiceShape(invoice, paymentRows, fee).balanceRemaining);
 }
 
+// F-25 (2026-12-19 deep audit): when an invoice's total changes,
+// outstanding unpaid checkout attempts for it are superseded — a
+// client must never be able to pay a stale amount frozen at attempt
+// creation. (The c336321 paid-amount check compares against the
+// attempt, so expiring the attempt is what closes the hole.)
+async function expirePendingInvoiceAttempts(db: ReturnType<Ctx["db"]>, invoiceId: number): Promise<void> {
+  await db.update(schema.invoicePaymentAttempts).set({ status: "expired", updatedAt: new Date() }).where(and(eq(schema.invoicePaymentAttempts.invoiceId, invoiceId), eq(schema.invoicePaymentAttempts.status, "pending")));
+}
+
 async function startInvoiceCheckout(ctx: Ctx, db: ReturnType<Ctx["db"]>, invoice: typeof schema.invoices.$inferSelect, returnUrl: string): Promise<{ url: string }> {
   const setting = (await db.select().from(schema.settings).where(eq(schema.settings.companyId, invoice.companyId)).limit(1))[0];
   if (!setting?.stripeConnectAccountId || !setting.stripeChargesEnabled) throw new Error("Online payments are not set up for this company yet.");
@@ -3294,6 +3303,397 @@ export async function recordOnlineInvoicePayment(db: ReturnType<Ctx["db"]>, atte
     await recordJobEvent(db, { companyId: invoice.companyId, jobId: invoice.jobId, kind: "note", title: nowPaid ? "Invoice paid online — paid in full" : "Online payment received", body: `${invoice.clientName} paid $${attempt.amount} by ${event.paymentMethodType === "us_bank_account" ? "ACH" : "card"} on invoice ${invoice.invoiceNumber || invoice.id}.` });
   }
   return true;
+}
+
+// ---------------------------------------------------------------------------
+// Stripe webhook processing (subscriptions account + Connect account).
+// Extracted from the two webhook actions so both share the claim /
+// validation / reversal helpers below.
+// ---------------------------------------------------------------------------
+
+type StripeWebhookEvent = {
+  eventId: string;
+  eventType: string;
+  userId: number | null;
+  customerId: string | null;
+  subscriptionId: string | null;
+  subscriptionStatus: string | null;
+  currentPeriodEnd: number | null;
+  cancelAtPeriodEnd: boolean;
+  checkoutType: string | null;
+  plan: string | null;
+  listingId: number | null;
+  companyId: number | null;
+  packSize: number | null;
+  stripeSessionId: string | null;
+  invoiceId: number | null;
+  paymentIntentId: string | null;
+  amountTotalCents: number | null;
+  paymentMethodType: string | null;
+  paymentStatus: string | null;
+  connectAccountId: string | null;
+  priceId: string | null;
+  expectedAmountCents: number | null;
+  discountCents: number | null;
+  amountRefundedCents: number | null;
+  chargeId: string | null;
+  disputeStatus: string | null;
+};
+
+// F-23: claim-then-process dedupe. Returns false when the event id was
+// already claimed (concurrent or repeat delivery).
+async function claimStripeWebhookEvent(db: ReturnType<Ctx["db"]>, eventId: string, type: string): Promise<boolean> {
+  const claimed = await db.insert(schema.stripeWebhookEvents).values({ id: eventId, type, processedAt: new Date() }).onConflictDoNothing().returning({ id: schema.stripeWebhookEvents.id });
+  return claimed.length > 0;
+}
+
+async function releaseStripeWebhookClaim(db: ReturnType<Ctx["db"]>, eventId: string): Promise<void> {
+  await db.delete(schema.stripeWebhookEvents).where(eq(schema.stripeWebhookEvents.id, eventId));
+}
+
+// F-16: a one-time Stripe grant (listing bump, credit pack, founding
+// lifetime) may only fire on money actually received: the session must
+// report payment_status "paid" and the tendered amount (amount_total
+// plus any promotion-code discount) must equal the expected price. The
+// expected price comes from the checkout session's metadata stamp (the
+// env-configured Stripe price, read at checkout creation); credit
+// packs fall back to the pack prices the checkout charges. A field the
+// parser could not supply (null) does not block the grant.
+function oneTimeGrantVerified(event: StripeWebhookEvent, fallbackExpectedCents: number | null): boolean {
+  if (event.paymentStatus != null && event.paymentStatus !== "paid") return false;
+  const expected = event.expectedAmountCents ?? fallbackExpectedCents;
+  if (expected != null && event.amountTotalCents != null) {
+    if (event.amountTotalCents + (event.discountCents ?? 0) !== expected) return false;
+  }
+  return true;
+}
+
+// F-20: Office founding grant with the cap re-checked ATOMICALLY at
+// grant time (mirrors the personal founding pattern): the conditional
+// UPDATE only lands while fewer than OFFICE_FOUNDING_TOTAL companies
+// hold a grant. Grandfathered companies (officeBilling.ts) bypass the
+// counter per the founding rule. Returns true when the company holds
+// the grant after the call.
+async function grantOfficeFounding(db: ReturnType<Ctx["db"]>, company: typeof schema.companies.$inferSelect): Promise<boolean> {
+  if (company.officeFoundingGrantedAt) return true;
+  const qualification = await officeFoundingQualification(db, company);
+  if (qualification.grandfathered) return true;
+  const granted = await db.update(schema.companies).set({ officeFoundingGrantedAt: new Date(), updatedAt: new Date() })
+    .where(and(eq(schema.companies.id, company.id), isNull(schema.companies.officeFoundingGrantedAt), sql`(SELECT COUNT(*) FROM ${schema.companies} WHERE ${schema.companies.officeFoundingGrantedAt} IS NOT NULL) < ${OFFICE_FOUNDING_TOTAL}`));
+  return Number((granted as unknown as { rowsAffected?: number }).rowsAffected ?? 0) > 0;
+}
+
+// F-19 (subscriptions account): a refunded or dispute-lost charge that
+// fully unwinds a founding/lifetime purchase reverses the entitlement.
+// Subscription charges are NOT reversed here — subscription lifecycle
+// events govern those; the refund is only recorded. Disputes carry no
+// customer id and no charge->user mapping is stored, so an unresolvable
+// event is recorded via its webhook row only.
+async function reverseSubscriptionAccountCharge(db: ReturnType<Ctx["db"]>, event: StripeWebhookEvent): Promise<boolean> {
+  if (!event.customerId) return false;
+  const user = (await db.select().from(schema.authUsers).where(eq(schema.authUsers.stripeCustomerId, event.customerId)).limit(1))[0];
+  if (!user) return false;
+  const now = new Date();
+  const disputeLost = event.eventType === "charge.dispute.closed" && event.disputeStatus === "lost";
+  const fullRefund = event.eventType === "charge.refunded"
+    && event.amountRefundedCents != null && event.amountTotalCents != null && event.amountTotalCents > 0
+    && event.amountRefundedCents >= event.amountTotalCents;
+  if (user.subscriptionStatus === "founding_member" && (fullRefund || disputeLost)) {
+    await db.update(schema.authUsers).set({ tier: "free", subscriptionStatus: "refunded", cancelAtPeriodEnd: false, subscriptionCurrentPeriodEnd: null, updatedAt: now }).where(eq(schema.authUsers.id, user.id));
+    await db.insert(schema.subscriptionEvents).values({ userId: user.id, eventType: "refund_reversal", plan: "lifetime", createdAt: now });
+    return true;
+  }
+  await db.insert(schema.subscriptionEvents).values({ userId: user.id, eventType: "charge_refunded", plan: user.subscriptionStatus === "founding_member" ? "lifetime" : "monthly", createdAt: now });
+  return true;
+}
+
+// F-19 (Connect account): a full refund — or a dispute closed as lost —
+// on a Pay Now invoice payment reverses exactly the payment row that
+// recordOnlineInvoicePayment booked: the payment is deleted, the
+// attempt is marked refunded, and a paid-in-full invoice re-opens.
+// Partial refunds and won disputes are recorded (webhook row) only:
+// a lump-sum payment row cannot be reversed proportionally.
+async function reverseConnectInvoicePayment(db: ReturnType<Ctx["db"]>, event: StripeWebhookEvent): Promise<boolean> {
+  if (!event.paymentIntentId) return false;
+  const payment = (await db.select().from(schema.payments).where(eq(schema.payments.stripePaymentIntentId, event.paymentIntentId)).limit(1))[0];
+  if (!payment) return false;
+  // Same attribution bar as the paid path: the event must arrive on
+  // the payment company's own connected account.
+  const attemptSettings = (await db.select({ stripeConnectAccountId: schema.settings.stripeConnectAccountId }).from(schema.settings).where(eq(schema.settings.companyId, payment.companyId)).limit(1))[0];
+  if (!event.connectAccountId || !attemptSettings?.stripeConnectAccountId || event.connectAccountId !== attemptSettings.stripeConnectAccountId) return false;
+  const disputeLost = event.eventType === "charge.dispute.closed" && event.disputeStatus === "lost";
+  const fullRefund = event.eventType === "charge.refunded"
+    && event.amountRefundedCents != null && event.amountTotalCents != null && event.amountTotalCents > 0
+    && event.amountRefundedCents >= event.amountTotalCents;
+  if (!disputeLost && !fullRefund) return false;
+  const now = new Date();
+  await db.delete(schema.payments).where(eq(schema.payments.id, payment.id));
+  const attempt = (await db.select().from(schema.invoicePaymentAttempts).where(eq(schema.invoicePaymentAttempts.stripePaymentIntentId, event.paymentIntentId)).limit(1))[0];
+  if (attempt) await db.update(schema.invoicePaymentAttempts).set({ status: "refunded", updatedAt: now }).where(eq(schema.invoicePaymentAttempts.id, attempt.id));
+  const invoice = (await db.select().from(schema.invoices).where(eq(schema.invoices.id, payment.invoiceId)).limit(1))[0];
+  if (invoice && invoice.status === "paid" && (await invoiceBalanceRemaining(db, invoice)) > 0) {
+    await db.update(schema.invoices).set({ status: "sent", updatedAt: now }).where(eq(schema.invoices.id, invoice.id));
+  }
+  if (invoice?.jobId) {
+    await recordJobEvent(db, { companyId: invoice.companyId, jobId: invoice.jobId, kind: "note", title: "Online payment reversed (refund/dispute)", body: `The $${payment.amount} online payment on invoice ${invoice.invoiceNumber || invoice.id} was refunded or lost to a dispute, so it was removed and the invoice re-opened.` });
+  }
+  return true;
+}
+
+async function processStripeWebhookEvent(ctx: Ctx, db: ReturnType<Ctx["db"]>, event: StripeWebhookEvent): Promise<{ ok: true; duplicate: boolean; processed: boolean }> {
+  if (event.eventType === "ignored") return { ok: true, duplicate: false, processed: false };
+  // F-19: refund / dispute reversal (subscriptions account).
+  if (event.eventType === "charge.refunded" || event.eventType === "charge.dispute.closed") {
+    const reversed = await reverseSubscriptionAccountCharge(db, event);
+    if (reversed) ctx.invalidateQueries();
+    return { ok: true, duplicate: false, processed: reversed };
+  }
+  // One-time grants fire on a completed checkout AND, symmetrically,
+  // when an async payment method (ACH) later settles
+  // (checkout.session.async_payment_succeeded) — F-16.
+  const grantEvent = event.eventType === "checkout.session.completed" || event.eventType === "checkout.session.async_payment_succeeded";
+  // Build 4: marketplace paid bump — one-time purchase, 7-day featured placement.
+  if (grantEvent && event.checkoutType === "listing_bump" && event.listingId) {
+    if (!oneTimeGrantVerified(event, null)) return { ok: true, duplicate: false, processed: false };
+    const listing = (await db.select().from(schema.marketplaceListings).where(eq(schema.marketplaceListings.id, event.listingId)).limit(1))[0];
+    if (!listing) throw new Error("Bump purchase did not match a Marketplace listing.");
+    // Security: the listing must belong to the company that paid (defense in
+    // depth — metadata is Stripe-signed, but never feature a foreign listing).
+    if (!event.companyId || listing.companyId !== event.companyId) throw new Error("Bump purchase did not match the listing's company.");
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + 7 * 86400000);
+    await db.batch([
+      db.update(schema.marketplaceListings).set({ featuredUntil: expiresAt, updatedAt: now }).where(eq(schema.marketplaceListings.id, listing.id)),
+      db.insert(schema.listingBumpPurchases).values({ companyId: listing.companyId, listingId: listing.id, stripeSessionId: event.stripeSessionId ?? "", purchasedAt: now, expiresAt }),
+    ]);
+    ctx.invalidateQueries();
+    return { ok: true, duplicate: false, processed: true };
+  }
+  // Build 0.6 item 22: marketplace credit pack purchase — one-time Stripe
+  // payment for contact-unlock credits (5/$9, 15/$19). Credits never expire.
+  // Idempotent via the unique stripe_session_id constraint.
+  if (grantEvent && event.checkoutType === "credit_pack" && event.packSize && event.companyId && event.stripeSessionId) {
+    const amountCents = event.packSize === 5 ? 900 : 1900;
+    if (!oneTimeGrantVerified(event, amountCents)) return { ok: true, duplicate: false, processed: false };
+    const now = new Date();
+    const existingPurchase = (await db.select({ id: schema.marketplaceCreditPurchases.id }).from(schema.marketplaceCreditPurchases).where(eq(schema.marketplaceCreditPurchases.stripeSessionId, event.stripeSessionId)).limit(1))[0];
+    if (!existingPurchase) {
+      await db.batch([
+        db.insert(schema.marketplaceCreditPurchases).values({ companyId: event.companyId, stripeSessionId: event.stripeSessionId, packSize: event.packSize, amountCents, status: "completed", createdAt: now }),
+        db.insert(schema.marketplaceCredits).values({ companyId: event.companyId, balance: event.packSize, updatedAt: now })
+          .onConflictDoUpdate({ target: schema.marketplaceCredits.companyId, set: { balance: sql`balance + ${event.packSize}`, updatedAt: now } }),
+      ]);
+    }
+    ctx.invalidateQueries();
+    return { ok: true, duplicate: false, processed: true };
+  }
+  // Office billing (0097, Item 5): company-level Crewkat Office
+  // subscriptions live on THIS subscriptions account too. Attribute
+  // the event to a company — by the plan tag ("office" /
+  // "office_founding") + company_id metadata our Office checkout
+  // sets, else by the company's stored Office subscription /
+  // customer ids, else by a line-item price matching one of the
+  // env-configured Office price ids — and maintain the company's
+  // Office plan state. An Office event NEVER falls through to the
+  // per-user Premium flow below (Office checkouts carry no user_id,
+  // so they could not match a user anyway; this branch is explicit
+  // so that stays true by construction).
+  let officeCompany: typeof schema.companies.$inferSelect | undefined;
+  if ((event.plan === "office" || event.plan === "office_founding") && event.companyId) {
+    officeCompany = (await db.select().from(schema.companies).where(eq(schema.companies.id, event.companyId)).limit(1))[0];
+  }
+  if (!officeCompany && event.subscriptionId) {
+    officeCompany = (await db.select().from(schema.companies).where(eq(schema.companies.officeStripeSubscriptionId, event.subscriptionId)).limit(1))[0];
+  }
+  if (!officeCompany && event.customerId) {
+    officeCompany = (await db.select().from(schema.companies).where(eq(schema.companies.officeStripeCustomerId, event.customerId)).limit(1))[0];
+  }
+  if (!officeCompany && event.priceId && event.companyId) {
+    const ids = officePriceIds();
+    if (event.priceId === ids.monthly || event.priceId === ids.annual || event.priceId === ids.founding) {
+      officeCompany = (await db.select().from(schema.companies).where(eq(schema.companies.id, event.companyId)).limit(1))[0];
+    }
+  }
+  if (officeCompany) {
+    const now = new Date();
+    const end = event.currentPeriodEnd ? new Date(event.currentPeriodEnd * 1000) : null;
+    const patch: Partial<typeof schema.companies.$inferInsert> = { updatedAt: now };
+    if (event.customerId) patch.officeStripeCustomerId = event.customerId;
+    if (event.subscriptionId) patch.officeStripeSubscriptionId = event.subscriptionId;
+    if (end) patch.officeCurrentPeriodEnd = end;
+    if (event.eventType === "checkout.session.completed") {
+      const founding = event.plan === "office_founding";
+      if (founding) {
+        // F-20: the founding grant re-checks the cap atomically at
+        // grant time; a company that loses the race keeps its paid
+        // subscription as a regular active plan (no founding lock).
+        const granted = await grantOfficeFounding(db, officeCompany);
+        if (granted) {
+          patch.officePlanState = "founding";
+          if (!officeCompany.officeFoundingGrantedAt) patch.officeFoundingGrantedAt = now;
+        } else {
+          patch.officePlanState = "active";
+          console.error(`[office-billing] founding cap reached at grant time for company ${officeCompany.id} — subscription kept active without the founding lock; manual review required.`);
+        }
+      } else {
+        patch.officePlanState = "active";
+      }
+    } else if (event.eventType === "customer.subscription.deleted") {
+      patch.officePlanState = "canceled";
+    } else if (event.eventType === "customer.subscription.updated") {
+      const status = event.subscriptionStatus ?? "";
+      if (status === "active" || status === "trialing") {
+        // Safety net: a founding-tagged subscription grants the
+        // founding flag on activation even if its
+        // checkout-completed event was somehow missed — under the
+        // same atomic cap re-check as the checkout path (F-20).
+        let foundingHeld = !!officeCompany.officeFoundingGrantedAt;
+        if (event.plan === "office_founding" && !foundingHeld) {
+          foundingHeld = await grantOfficeFounding(db, officeCompany);
+          if (foundingHeld) patch.officeFoundingGrantedAt = now;
+        }
+        patch.officePlanState = foundingHeld ? "founding" : "active";
+      } else if (status === "past_due") {
+        patch.officePlanState = "past_due";
+      } else if (status === "canceled" || status === "unpaid" || status === "incomplete_expired") {
+        patch.officePlanState = "canceled";
+      }
+    }
+    await db.update(schema.companies).set(patch).where(eq(schema.companies.id, officeCompany.id));
+    ctx.invalidateQueries();
+    return { ok: true, duplicate: false, processed: true };
+  }
+  // NOTE (two-account correction, 2026-11-01): invoice payments on
+  // connected accounts do NOT arrive here — Connect events land on
+  // /stripe-connect-webhook → handleConnectWebhook, verified with
+  // the Connect account's own secret. This handler is the
+  // subscription account only.
+  let user = event.userId ? (await db.select().from(schema.authUsers).where(eq(schema.authUsers.id, event.userId)).limit(1))[0] : undefined;
+  if (!user && event.subscriptionId) user = (await db.select().from(schema.authUsers).where(eq(schema.authUsers.stripeSubscriptionId, event.subscriptionId)).limit(1))[0];
+  if (!user && event.customerId) user = (await db.select().from(schema.authUsers).where(eq(schema.authUsers.stripeCustomerId, event.customerId)).limit(1))[0];
+  if (!user) throw new Error("Stripe event did not match a Crewkat account.");
+  // Founding member: one-time $149 payment grants permanent Premium.
+  // Idempotent: already-founding users succeed without re-counting.
+  // Cap-safe: the UPDATE only applies when fewer than 100 founding members
+  // exist, in a single atomic statement — simultaneous completions cannot
+  // overshoot the cap.
+  if (grantEvent && event.plan === "founding_member") {
+    // F-16: no grant on an unpaid / wrong-amount session.
+    if (!oneTimeGrantVerified(event, null)) return { ok: true, duplicate: false, processed: false };
+    const now = new Date();
+    if (user.subscriptionStatus === "founding_member" && user.tier === "premium") {
+      ctx.invalidateQueries();
+      return { ok: true, duplicate: false, processed: true };
+    }
+    const granted = await db.update(schema.authUsers).set({ tier: "premium", subscriptionStatus: "founding_member", stripeCustomerId: event.customerId ?? user.stripeCustomerId, updatedAt: now }).where(and(eq(schema.authUsers.id, user.id), sql`(SELECT COUNT(*) FROM ${schema.authUsers} WHERE ${schema.authUsers.subscriptionStatus} = 'founding_member') < 100`));
+    const affected = Number((granted as unknown as { rowsAffected?: number }).rowsAffected ?? 0);
+    if (affected === 0) {
+      const count = (await db.select({ id: schema.authUsers.id }).from(schema.authUsers).where(eq(schema.authUsers.subscriptionStatus, "founding_member"))).length;
+      throw new Error(count >= 100 ? "Founding member cap reached — payment received after all 100 spots were taken." : "Founding member grant failed; user not found.");
+    }
+    // Mission Control: log the founding claim for analytics.
+    await db.insert(schema.subscriptionEvents).values({ userId: user.id, eventType: "founding_claimed", plan: "lifetime", createdAt: now });
+    ctx.invalidateQueries();
+    return { ok: true, duplicate: false, processed: true };
+  }
+  // F-04: from here on, ONLY subscription lifecycle events and
+  // Premium-plan checkout completions may mutate the user's tier.
+  // Everything else (checkout.session.expired,
+  // checkout.session.async_payment_failed,
+  // payment_intent.payment_failed, ...) is recorded by the claim row
+  // and ignored — an abandoned or failed checkout must never strip a
+  // paying customer's Premium.
+  if (!grantEvent && event.eventType !== "customer.subscription.updated" && event.eventType !== "customer.subscription.deleted") {
+    return { ok: true, duplicate: false, processed: false };
+  }
+  // A founding (lifetime) entitlement is never downgraded by
+  // subscription events — there is no subscription behind it, and no
+  // later subscription event would ever restore it.
+  if (user.subscriptionStatus === "founding_member") {
+    return { ok: true, duplicate: false, processed: false };
+  }
+  const end = event.currentPeriodEnd ? new Date(event.currentPeriodEnd * 1000) : null;
+  const now = new Date();
+  if (event.eventType === "customer.subscription.deleted") {
+    // Only the ending of the user's CURRENT premium subscription
+    // downgrades them; a deleted event for an unrelated old
+    // subscription is recorded and ignored.
+    if (user.stripeSubscriptionId && event.subscriptionId && user.stripeSubscriptionId !== event.subscriptionId) {
+      return { ok: true, duplicate: false, processed: false };
+    }
+    await db.update(schema.authUsers).set({ tier: "free", subscriptionStatus: event.subscriptionStatus ?? "canceled", cancelAtPeriodEnd: false, subscriptionCurrentPeriodEnd: end, stripeCustomerId: event.customerId ?? user.stripeCustomerId, stripeSubscriptionId: event.subscriptionId ?? user.stripeSubscriptionId, updatedAt: new Date() }).where(eq(schema.authUsers.id, user.id));
+    // Mission Control: log the cancellation. The exit survey prompt is
+    // shown to the user on next app open (see pendingCancellationFeedback).
+    await db.insert(schema.subscriptionEvents).values({ userId: user.id, eventType: "cancelled", plan: "monthly", createdAt: now });
+  } else {
+    let active: boolean;
+    if (grantEvent) {
+      // An async (ACH) subscription checkout completes with
+      // payment_status "unpaid"; the grant waits for
+      // checkout.session.async_payment_succeeded.
+      if (event.paymentStatus === "unpaid") return { ok: true, duplicate: false, processed: false };
+      active = true;
+    } else {
+      active = ["active", "trialing", "past_due"].includes(event.subscriptionStatus ?? "");
+    }
+    await db.update(schema.authUsers).set({ tier: active ? "premium" : "free", subscriptionStatus: event.subscriptionStatus ?? (active ? "active" : user.subscriptionStatus), cancelAtPeriodEnd: event.cancelAtPeriodEnd, subscriptionCurrentPeriodEnd: end ?? user.subscriptionCurrentPeriodEnd, stripeCustomerId: event.customerId ?? user.stripeCustomerId, stripeSubscriptionId: event.subscriptionId ?? user.stripeSubscriptionId, updatedAt: new Date() }).where(eq(schema.authUsers.id, user.id));
+    // Mission Control: log new subscriptions from checkout completion.
+    if (grantEvent && active) {
+      const plan = event.plan === "annual" ? "annual" : "monthly";
+      await db.insert(schema.subscriptionEvents).values({ userId: user.id, eventType: "subscribed", plan, createdAt: now });
+    }
+  }
+  ctx.invalidateQueries();
+  return { ok: true, duplicate: false, processed: true };
+}
+
+async function processConnectWebhookEvent(ctx: Ctx, db: ReturnType<Ctx["db"]>, event: StripeWebhookEvent): Promise<{ ok: true; duplicate: boolean; processed: boolean }> {
+  const now = new Date();
+  // F-19: refund / dispute reversal for Pay Now invoice payments.
+  if (event.eventType === "charge.refunded" || event.eventType === "charge.dispute.closed") {
+    const reversed = await reverseConnectInvoicePayment(db, event);
+    if (reversed) ctx.invalidateQueries();
+    return { ok: true, duplicate: false, processed: reversed };
+  }
+  if (event.eventType === "ignored" || event.checkoutType !== "invoice_payment" || !event.companyId) {
+    return { ok: true, duplicate: false, processed: false };
+  }
+  let attempt = event.stripeSessionId ? (await db.select().from(schema.invoicePaymentAttempts).where(eq(schema.invoicePaymentAttempts.stripeSessionId, event.stripeSessionId)).limit(1))[0] : undefined;
+  if (!attempt && event.paymentIntentId) attempt = (await db.select().from(schema.invoicePaymentAttempts).where(eq(schema.invoicePaymentAttempts.stripePaymentIntentId, event.paymentIntentId)).limit(1))[0];
+  if (!attempt && event.invoiceId) attempt = (await db.select().from(schema.invoicePaymentAttempts).where(and(eq(schema.invoicePaymentAttempts.invoiceId, event.invoiceId), eq(schema.invoicePaymentAttempts.status, "pending"))).orderBy(desc(schema.invoicePaymentAttempts.createdAt)).limit(1))[0];
+  if (attempt) {
+    // Attribution hardening (2026-12-19 audit): a Connect webhook is
+    // signed by the PLATFORM endpoint, but any connected account can
+    // create a Checkout Session with arbitrary metadata — so the
+    // event must prove it belongs to THIS attempt before it can move
+    // money state: same company in metadata, the event's connected
+    // account must be the attempt company's own Connect account, and
+    // a paid event must have paid exactly the attempt amount. Without
+    // this, an attacker could pay $0.50 on their own connected
+    // account with metadata naming a victim's invoice and the
+    // invoiceId fallback above would mark that invoice paid in full.
+    const attemptSettings = (await db.select({ stripeConnectAccountId: schema.settings.stripeConnectAccountId }).from(schema.settings).where(eq(schema.settings.companyId, attempt.companyId)).limit(1))[0];
+    const attributed = event.companyId === attempt.companyId
+      && !!event.connectAccountId
+      && !!attemptSettings?.stripeConnectAccountId
+      && event.connectAccountId === attemptSettings.stripeConnectAccountId
+      && attempt.status === "pending";
+    if (!attributed) {
+      return { ok: true, duplicate: false, processed: false };
+    }
+    const paidEvent = ((event.eventType === "checkout.session.completed" || event.eventType === "checkout.session.async_payment_succeeded") && event.paymentStatus === "paid" && event.amountTotalCents === Math.round(Number(attempt.amount) * 100));
+    if (paidEvent) {
+      await recordOnlineInvoicePayment(db, attempt, event);
+    } else if (event.eventType === "checkout.session.expired") {
+      await db.update(schema.invoicePaymentAttempts).set({ status: "expired", updatedAt: now }).where(eq(schema.invoicePaymentAttempts.id, attempt.id));
+    } else if (event.eventType === "payment_intent.payment_failed" || event.eventType === "checkout.session.async_payment_failed") {
+      await db.update(schema.invoicePaymentAttempts).set({ status: "failed", stripePaymentIntentId: event.paymentIntentId ?? attempt.stripePaymentIntentId, updatedAt: now }).where(eq(schema.invoicePaymentAttempts.id, attempt.id));
+    } else if (event.eventType === "checkout.session.completed" && event.paymentStatus === "unpaid") {
+      await db.update(schema.invoicePaymentAttempts).set({ method: "us_bank_account", stripePaymentIntentId: event.paymentIntentId, updatedAt: now }).where(eq(schema.invoicePaymentAttempts.id, attempt.id));
+    }
+  }
+  ctx.invalidateQueries();
+  return { ok: true, duplicate: false, processed: !!attempt };
 }
 
 // Pay Now is Pro-only (Danny 2026-11-01): taking client payments via
@@ -5484,165 +5884,21 @@ export const BaseActions = {
     async handler(ctx, args): Promise<{ ok: true; duplicate: boolean; processed: boolean }> {
       const event = await ctx.executePrivileged(privileged.verifyStripeWebhook, args);
       const db = ctx.db<typeof schema>();
-      if ((await db.select({ id: schema.stripeWebhookEvents.id }).from(schema.stripeWebhookEvents).where(eq(schema.stripeWebhookEvents.id, event.eventId)).limit(1))[0]) return { ok: true, duplicate: true, processed: false };
-      if (event.eventType === "ignored") {
-        await db.insert(schema.stripeWebhookEvents).values({ id: event.eventId, type: event.eventType, processedAt: new Date() });
-        return { ok: true, duplicate: false, processed: false };
+      // F-23 (2026-12-19 deep audit): claim-then-process. The event row
+      // is inserted FIRST; a concurrent or repeat delivery of the same
+      // event id loses the claim and is reported as a duplicate without
+      // re-processing. If processing throws, the claim is released so
+      // Stripe's retry can try again.
+      if (!(await claimStripeWebhookEvent(db, event.eventId, event.eventType))) return { ok: true, duplicate: true, processed: false };
+      try {
+        return await processStripeWebhookEvent(ctx, db, event);
+      } catch (error) {
+        await releaseStripeWebhookClaim(db, event.eventId);
+        throw error;
       }
-      // Build 4: marketplace paid bump — one-time purchase, 7-day featured placement.
-      if (event.eventType === "checkout.session.completed" && event.checkoutType === "listing_bump" && event.listingId) {
-        const listing = (await db.select().from(schema.marketplaceListings).where(eq(schema.marketplaceListings.id, event.listingId)).limit(1))[0];
-        if (!listing) throw new Error("Bump purchase did not match a Marketplace listing.");
-        // Security: the listing must belong to the company that paid (defense in
-        // depth — metadata is Stripe-signed, but never feature a foreign listing).
-        if (!event.companyId || listing.companyId !== event.companyId) throw new Error("Bump purchase did not match the listing's company.");
-        const now = new Date();
-        const expiresAt = new Date(now.getTime() + 7 * 86400000);
-        await db.batch([
-          db.update(schema.marketplaceListings).set({ featuredUntil: expiresAt, updatedAt: now }).where(eq(schema.marketplaceListings.id, listing.id)),
-          db.insert(schema.listingBumpPurchases).values({ companyId: listing.companyId, listingId: listing.id, stripeSessionId: event.stripeSessionId ?? "", purchasedAt: now, expiresAt }),
-          db.insert(schema.stripeWebhookEvents).values({ id: event.eventId, type: event.eventType, processedAt: now }),
-        ]);
-        ctx.invalidateQueries();
-        return { ok: true, duplicate: false, processed: true };
-      }
-      // Build 0.6 item 22: marketplace credit pack purchase — one-time Stripe
-      // payment for contact-unlock credits (5/$9, 15/$19). Credits never expire.
-      // Idempotent via the unique stripe_session_id constraint.
-      if (event.eventType === "checkout.session.completed" && event.checkoutType === "credit_pack" && event.packSize && event.companyId && event.stripeSessionId) {
-        const now = new Date();
-        const amountCents = event.packSize === 5 ? 900 : 1900;
-        const existingPurchase = (await db.select({ id: schema.marketplaceCreditPurchases.id }).from(schema.marketplaceCreditPurchases).where(eq(schema.marketplaceCreditPurchases.stripeSessionId, event.stripeSessionId)).limit(1))[0];
-        if (!existingPurchase) {
-          await db.batch([
-            db.insert(schema.marketplaceCreditPurchases).values({ companyId: event.companyId, stripeSessionId: event.stripeSessionId, packSize: event.packSize, amountCents, status: "completed", createdAt: now }),
-            db.insert(schema.marketplaceCredits).values({ companyId: event.companyId, balance: event.packSize, updatedAt: now })
-              .onConflictDoUpdate({ target: schema.marketplaceCredits.companyId, set: { balance: sql`balance + ${event.packSize}`, updatedAt: now } }),
-            db.insert(schema.stripeWebhookEvents).values({ id: event.eventId, type: event.eventType, processedAt: now }),
-          ]);
-        } else {
-          await db.insert(schema.stripeWebhookEvents).values({ id: event.eventId, type: event.eventType, processedAt: now });
-        }
-        ctx.invalidateQueries();
-        return { ok: true, duplicate: false, processed: true };
-      }
-      // Office billing (0097, Item 5): company-level Crewkat Office
-      // subscriptions live on THIS subscriptions account too. Attribute
-      // the event to a company — by the plan tag ("office" /
-      // "office_founding") + company_id metadata our Office checkout
-      // sets, else by the company's stored Office subscription /
-      // customer ids, else by a line-item price matching one of the
-      // env-configured Office price ids — and maintain the company's
-      // Office plan state. An Office event NEVER falls through to the
-      // per-user Premium flow below (Office checkouts carry no user_id,
-      // so they could not match a user anyway; this branch is explicit
-      // so that stays true by construction).
-      let officeCompany: typeof schema.companies.$inferSelect | undefined;
-      if ((event.plan === "office" || event.plan === "office_founding") && event.companyId) {
-        officeCompany = (await db.select().from(schema.companies).where(eq(schema.companies.id, event.companyId)).limit(1))[0];
-      }
-      if (!officeCompany && event.subscriptionId) {
-        officeCompany = (await db.select().from(schema.companies).where(eq(schema.companies.officeStripeSubscriptionId, event.subscriptionId)).limit(1))[0];
-      }
-      if (!officeCompany && event.customerId) {
-        officeCompany = (await db.select().from(schema.companies).where(eq(schema.companies.officeStripeCustomerId, event.customerId)).limit(1))[0];
-      }
-      if (!officeCompany && event.priceId && event.companyId) {
-        const ids = officePriceIds();
-        if (event.priceId === ids.monthly || event.priceId === ids.annual || event.priceId === ids.founding) {
-          officeCompany = (await db.select().from(schema.companies).where(eq(schema.companies.id, event.companyId)).limit(1))[0];
-        }
-      }
-      if (officeCompany) {
-        const now = new Date();
-        const end = event.currentPeriodEnd ? new Date(event.currentPeriodEnd * 1000) : null;
-        const patch: Partial<typeof schema.companies.$inferInsert> = { updatedAt: now };
-        if (event.customerId) patch.officeStripeCustomerId = event.customerId;
-        if (event.subscriptionId) patch.officeStripeSubscriptionId = event.subscriptionId;
-        if (end) patch.officeCurrentPeriodEnd = end;
-        if (event.eventType === "checkout.session.completed") {
-          const founding = event.plan === "office_founding";
-          patch.officePlanState = founding ? "founding" : "active";
-          // The founding grant lands when the founding checkout
-          // completes (the price was already chosen at checkout
-          // creation under the <100 counter rule in officeBilling.ts).
-          if (founding && !officeCompany.officeFoundingGrantedAt) patch.officeFoundingGrantedAt = now;
-        } else if (event.eventType === "customer.subscription.deleted") {
-          patch.officePlanState = "canceled";
-        } else if (event.eventType === "customer.subscription.updated") {
-          const status = event.subscriptionStatus ?? "";
-          if (status === "active" || status === "trialing") {
-            // Safety net: a founding-tagged subscription grants the
-            // founding flag on activation even if its
-            // checkout-completed event was somehow missed.
-            if (event.plan === "office_founding" && !officeCompany.officeFoundingGrantedAt) patch.officeFoundingGrantedAt = now;
-            patch.officePlanState = officeCompany.officeFoundingGrantedAt || patch.officeFoundingGrantedAt ? "founding" : "active";
-          } else if (status === "past_due") {
-            patch.officePlanState = "past_due";
-          } else if (status === "canceled" || status === "unpaid" || status === "incomplete_expired") {
-            patch.officePlanState = "canceled";
-          }
-        }
-        await db.update(schema.companies).set(patch).where(eq(schema.companies.id, officeCompany.id));
-        await db.insert(schema.stripeWebhookEvents).values({ id: event.eventId, type: event.eventType, processedAt: now });
-        ctx.invalidateQueries();
-        return { ok: true, duplicate: false, processed: true };
-      }
-      // NOTE (two-account correction, 2026-11-01): invoice payments on
-      // connected accounts do NOT arrive here — Connect events land on
-      // /stripe-connect-webhook → handleConnectWebhook, verified with
-      // the Connect account's own secret. This handler is the
-      // subscription account only.
-      let user = event.userId ? (await db.select().from(schema.authUsers).where(eq(schema.authUsers.id, event.userId)).limit(1))[0] : undefined;
-      if (!user && event.subscriptionId) user = (await db.select().from(schema.authUsers).where(eq(schema.authUsers.stripeSubscriptionId, event.subscriptionId)).limit(1))[0];
-      if (!user && event.customerId) user = (await db.select().from(schema.authUsers).where(eq(schema.authUsers.stripeCustomerId, event.customerId)).limit(1))[0];
-      if (!user) throw new Error("Stripe event did not match a Crewkat account.");
-      // Founding member: one-time $149 payment grants permanent Premium.
-      // Idempotent: already-founding users succeed without re-counting.
-      // Cap-safe: the UPDATE only applies when fewer than 100 founding members
-      // exist, in a single atomic statement — simultaneous completions cannot
-      // overshoot the cap.
-      if (event.eventType === "checkout.session.completed" && event.plan === "founding_member") {
-        const now = new Date();
-        if (user.subscriptionStatus === "founding_member" && user.tier === "premium") {
-          await db.insert(schema.stripeWebhookEvents).values({ id: event.eventId, type: event.eventType, processedAt: now });
-          ctx.invalidateQueries();
-          return { ok: true, duplicate: false, processed: true };
-        }
-        const granted = await db.update(schema.authUsers).set({ tier: "premium", subscriptionStatus: "founding_member", stripeCustomerId: event.customerId ?? user.stripeCustomerId, updatedAt: now }).where(and(eq(schema.authUsers.id, user.id), sql`(SELECT COUNT(*) FROM ${schema.authUsers} WHERE ${schema.authUsers.subscriptionStatus} = 'founding_member') < 100`));
-        const affected = Number((granted as unknown as { rowsAffected?: number }).rowsAffected ?? 0);
-        if (affected === 0) {
-          const count = (await db.select({ id: schema.authUsers.id }).from(schema.authUsers).where(eq(schema.authUsers.subscriptionStatus, "founding_member"))).length;
-          throw new Error(count >= 100 ? "Founding member cap reached — payment received after all 100 spots were taken." : "Founding member grant failed; user not found.");
-        }
-        await db.insert(schema.stripeWebhookEvents).values({ id: event.eventId, type: event.eventType, processedAt: now });
-        // Mission Control: log the founding claim for analytics.
-        await db.insert(schema.subscriptionEvents).values({ userId: user.id, eventType: "founding_claimed", plan: "lifetime", createdAt: now });
-        ctx.invalidateQueries();
-        return { ok: true, duplicate: false, processed: true };
-      }
-      const end = event.currentPeriodEnd ? new Date(event.currentPeriodEnd * 1000) : null;
-      const now = new Date();
-      if (event.eventType === "customer.subscription.deleted") {
-        await db.update(schema.authUsers).set({ tier: "free", subscriptionStatus: event.subscriptionStatus ?? "canceled", cancelAtPeriodEnd: false, subscriptionCurrentPeriodEnd: end, stripeCustomerId: event.customerId ?? user.stripeCustomerId, stripeSubscriptionId: event.subscriptionId ?? user.stripeSubscriptionId, updatedAt: new Date() }).where(eq(schema.authUsers.id, user.id));
-        // Mission Control: log the cancellation. The exit survey prompt is
-        // shown to the user on next app open (see pendingCancellationFeedback).
-        const plan = user.subscriptionStatus === "founding_member" ? "lifetime" : "monthly";
-        await db.insert(schema.subscriptionEvents).values({ userId: user.id, eventType: "cancelled", plan, createdAt: now });
-      } else {
-        const active = event.eventType === "checkout.session.completed" || ["active", "trialing", "past_due"].includes(event.subscriptionStatus ?? "");
-        await db.update(schema.authUsers).set({ tier: active ? "premium" : "free", subscriptionStatus: event.subscriptionStatus ?? (active ? "active" : user.subscriptionStatus), cancelAtPeriodEnd: event.cancelAtPeriodEnd, subscriptionCurrentPeriodEnd: end ?? user.subscriptionCurrentPeriodEnd, stripeCustomerId: event.customerId ?? user.stripeCustomerId, stripeSubscriptionId: event.subscriptionId ?? user.stripeSubscriptionId, updatedAt: new Date() }).where(eq(schema.authUsers.id, user.id));
-        // Mission Control: log new subscriptions from checkout completion.
-        if (event.eventType === "checkout.session.completed" && active) {
-          const plan = event.plan === "annual" ? "annual" : "monthly";
-          await db.insert(schema.subscriptionEvents).values({ userId: user.id, eventType: "subscribed", plan, createdAt: now });
-        }
-      }
-      await db.insert(schema.stripeWebhookEvents).values({ id: event.eventId, type: event.eventType, processedAt: new Date() });
-      ctx.invalidateQueries();
-      return { ok: true, duplicate: false, processed: true };
     },
   }),
+
   // Wave 2 (Item 6) + two-account correction (2026-11-01): Connect
   // events (invoice payments on contractors' connected accounts) land
   // on POST /stripe-connect-webhook and verify ONLY against
@@ -5659,50 +5915,14 @@ export const BaseActions = {
     async handler(ctx, args): Promise<{ ok: true; duplicate: boolean; processed: boolean }> {
       const event = await ctx.executePrivileged(privileged.verifyConnectWebhook, args);
       const db = ctx.db<typeof schema>();
-      if ((await db.select({ id: schema.stripeWebhookEvents.id }).from(schema.stripeWebhookEvents).where(eq(schema.stripeWebhookEvents.id, event.eventId)).limit(1))[0]) return { ok: true, duplicate: true, processed: false };
-      const now = new Date();
-      if (event.eventType === "ignored" || event.checkoutType !== "invoice_payment" || !event.companyId) {
-        await db.insert(schema.stripeWebhookEvents).values({ id: event.eventId, type: event.eventType, processedAt: now });
-        return { ok: true, duplicate: false, processed: false };
+      // F-23: claim-then-process, same as the subscriptions webhook.
+      if (!(await claimStripeWebhookEvent(db, event.eventId, event.eventType))) return { ok: true, duplicate: true, processed: false };
+      try {
+        return await processConnectWebhookEvent(ctx, db, event);
+      } catch (error) {
+        await releaseStripeWebhookClaim(db, event.eventId);
+        throw error;
       }
-      let attempt = event.stripeSessionId ? (await db.select().from(schema.invoicePaymentAttempts).where(eq(schema.invoicePaymentAttempts.stripeSessionId, event.stripeSessionId)).limit(1))[0] : undefined;
-      if (!attempt && event.paymentIntentId) attempt = (await db.select().from(schema.invoicePaymentAttempts).where(eq(schema.invoicePaymentAttempts.stripePaymentIntentId, event.paymentIntentId)).limit(1))[0];
-      if (!attempt && event.invoiceId) attempt = (await db.select().from(schema.invoicePaymentAttempts).where(and(eq(schema.invoicePaymentAttempts.invoiceId, event.invoiceId), eq(schema.invoicePaymentAttempts.status, "pending"))).orderBy(desc(schema.invoicePaymentAttempts.createdAt)).limit(1))[0];
-      if (attempt) {
-        // Attribution hardening (2026-12-19 audit): a Connect webhook is
-        // signed by the PLATFORM endpoint, but any connected account can
-        // create a Checkout Session with arbitrary metadata — so the
-        // event must prove it belongs to THIS attempt before it can move
-        // money state: same company in metadata, the event's connected
-        // account must be the attempt company's own Connect account, and
-        // a paid event must have paid exactly the attempt amount. Without
-        // this, an attacker could pay $0.50 on their own connected
-        // account with metadata naming a victim's invoice and the
-        // invoiceId fallback above would mark that invoice paid in full.
-        const attemptSettings = (await db.select({ stripeConnectAccountId: schema.settings.stripeConnectAccountId }).from(schema.settings).where(eq(schema.settings.companyId, attempt.companyId)).limit(1))[0];
-        const attributed = event.companyId === attempt.companyId
-          && !!event.connectAccountId
-          && !!attemptSettings?.stripeConnectAccountId
-          && event.connectAccountId === attemptSettings.stripeConnectAccountId
-          && attempt.status === "pending";
-        if (!attributed) {
-          await db.insert(schema.stripeWebhookEvents).values({ id: event.eventId, type: event.eventType, processedAt: now });
-          return { ok: true, duplicate: false, processed: false };
-        }
-        const paidEvent = ((event.eventType === "checkout.session.completed" || event.eventType === "checkout.session.async_payment_succeeded") && event.paymentStatus === "paid" && event.amountTotalCents === Math.round(Number(attempt.amount) * 100));
-        if (paidEvent) {
-          await recordOnlineInvoicePayment(db, attempt, event);
-        } else if (event.eventType === "checkout.session.expired") {
-          await db.update(schema.invoicePaymentAttempts).set({ status: "expired", updatedAt: now }).where(eq(schema.invoicePaymentAttempts.id, attempt.id));
-        } else if (event.eventType === "payment_intent.payment_failed" || event.eventType === "checkout.session.async_payment_failed") {
-          await db.update(schema.invoicePaymentAttempts).set({ status: "failed", stripePaymentIntentId: event.paymentIntentId ?? attempt.stripePaymentIntentId, updatedAt: now }).where(eq(schema.invoicePaymentAttempts.id, attempt.id));
-        } else if (event.eventType === "checkout.session.completed" && event.paymentStatus === "unpaid") {
-          await db.update(schema.invoicePaymentAttempts).set({ method: "us_bank_account", stripePaymentIntentId: event.paymentIntentId, updatedAt: now }).where(eq(schema.invoicePaymentAttempts.id, attempt.id));
-        }
-      }
-      await db.insert(schema.stripeWebhookEvents).values({ id: event.eventId, type: event.eventType, processedAt: now });
-      ctx.invalidateQueries();
-      return { ok: true, duplicate: false, processed: !!attempt };
     },
   }),
   requestPasswordReset: defineAction({
@@ -6217,11 +6437,11 @@ setJobClient: defineAction({ request: z.object({ jobId: z.number().int().positiv
     }else{for(const payment of auto)await db.delete(schema.payments).where(eq(schema.payments.id,payment.id));await db.update(schema.invoices).set({status:"draft",updatedAt:new Date()}).where(eq(schema.invoices.id,args.id));}ctx.invalidateQueries();return{ok:true};} }),
   duplicateInvoice: defineAction({ request:z.object({id:z.number().int().positive()}),response:z.object({id:z.number()}),async handler(ctx,args){const db=ctx.db<typeof schema>();const row=(await db.select().from(schema.invoices).where(eq(schema.invoices.id,args.id)).limit(1))[0];if(!row)throw new Error("Invoice not found.");await assertInvoiceLimit(ctx, db);const now=new Date();/* A duplicate is a NEW document: it must get the next invoice number (the old {...row} spread kept the original's number, so the copy looked identical to the source), never the original's payments/signatures/links (separate tables, not copied). */const invoiceNumber=await nextInvoiceNumber(db, row.companyId);const made=await db.insert(schema.invoices).values({...row,id:undefined,invoiceNumber,quoteId:null,status:"draft",issueDate:now.toISOString().slice(0,10),dueDate:"",recurringFrequency:"none",nextDueDate:"",seriesId:null,parentInvoiceId:row.id,recurringEndDate:"",recurringCancelled:false,createdAt:now,updatedAt:now}).returning({id:schema.invoices.id});const next=made[0];if(!next)throw new Error("Could not duplicate invoice.");try{const companyId=workspaceIdentity(ctx).workspaceCompanyId;const srcAtts=await db.select().from(schema.documentAttachments).where(and(eq(schema.documentAttachments.docType,"invoice"),eq(schema.documentAttachments.docId,row.id),eq(schema.documentAttachments.companyId,companyId))).orderBy(schema.documentAttachments.sortOrder,schema.documentAttachments.id);for(const a of srcAtts){await db.insert(schema.documentAttachments).values({companyId,docType:"invoice",docId:next.id,kind:a.kind,blobKey:a.blobKey,fileName:a.fileName,contentType:a.contentType,sortOrder:a.sortOrder,createdAt:now});}}catch{/* attachments are additive — never fail duplication */}ctx.invalidateQueries();return{id:next.id};} }),
   duplicateQuote: defineAction({ request:z.object({id:z.number().int().positive()}),response:z.object({id:z.number()}),async handler(ctx,args){const db=ctx.db<typeof schema>();const row=(await db.select().from(schema.quotes).where(eq(schema.quotes.id,args.id)).limit(1))[0];if(!row)throw new Error("Estimate not found.");const now=new Date();const made=await db.insert(schema.quotes).values({...row,id:undefined,jobId:null,seriesId:null,parentQuoteId:row.id,versionNumber:1,superseded:false,accepted:false,sentAt:"",automationStatus:"awaiting",lostReason:null,lostNote:"",optionSelectionJson:"{}",createdAt:now,updatedAt:now}).returning({id:schema.quotes.id});const next=made[0];if(!next)throw new Error("Could not duplicate estimate.");ctx.invalidateQueries();return{id:next.id};} }),
-  updateInvoiceDocument: defineAction({ request:z.object({id:z.number().int().positive(),invoiceNumber:z.string().trim().min(1).max(40).optional(),issueDate:z.string().max(10).optional(),dueDate:z.string().max(10).optional(),lineItems:z.array(invoiceItemRequestSchema).min(1).max(50),discountType:adjustmentTypeSchema,discountValue:z.string().max(80),taxType:adjustmentTypeSchema,taxValue:z.string().max(80),subtotal:z.string().max(80),total:z.string().max(80),footnote:z.string().max(3000),depositType:depositTypeSchema.default("none"),depositValue:z.string().max(80).default("0"),cardPaymentsEnabled:z.boolean().optional(),cardFeeEnabled:z.boolean().optional()}),response:z.object({ok:z.literal(true)}),async handler(ctx,args):Promise<{ok:true}>{const {id,depositType,depositValue:rawDeposit,cardPaymentsEnabled:cardPayArg,cardFeeEnabled:cardFeeArg,invoiceNumber:invoiceNumberArg,...values}=args;const depositValue=normalizeMoney(rawDeposit,"0.00");const db=ctx.db<typeof schema>();const existing=(await db.select().from(schema.invoices).where(eq(schema.invoices.id,id)).limit(1))[0];const cardPaymentsEnabled=cardPayArg??existing?.cardPaymentsEnabled??true;const cardFeeEnabled=cardFeeArg??existing?.cardFeeEnabled??false;/* Card fee (0100): the editor echoes the fee-inclusive total (its pre-fee recompute + the stored cardFeeCents), so strip the stored fee to recover the pre-fee base — a fee never stacks on a fee — then recompute from the current totals and toggles. */const baseCents=moneyStringToCents(normalizeMoney(args.total,"0.00"))-(existing?.cardFeeCents??0);const cardFeeCents=cardProcessingFeeCents(baseCents,cardFeeEnabled&&cardPaymentsEnabled);const canonicalInvoiceNumberValue=invoiceNumberArg!==undefined?canonicalizeInvoiceNumberInput(invoiceNumberArg):undefined; if(canonicalInvoiceNumberValue!==undefined&&existing&&canonicalInvoiceNumberValue!==existing.invoiceNumber)await assertInvoiceNumberFree(db,existing.companyId,canonicalInvoiceNumberValue,id); const finalInvoiceNumber=canonicalInvoiceNumberValue??existing?.invoiceNumber; await db.update(schema.invoices).set({...values,invoiceNumber:finalInvoiceNumber,depositType,depositValue,cardPaymentsEnabled,cardFeeEnabled,cardFeeCents,lineItemsJson:JSON.stringify(normalizeLineItems(args.lineItems)),subtotal:normalizeMoney(args.subtotal,"0.00"),discountValue:normalizeMoney(args.discountValue,"0.00"),taxValue:normalizeMoney(args.taxValue,"0.00"),total:centsToMoneyString(baseCents+cardFeeCents),updatedAt:new Date()}).where(eq(schema.invoices.id,id));ctx.invalidateQueries();return{ok:true};} }),
+  updateInvoiceDocument: defineAction({ request:z.object({id:z.number().int().positive(),invoiceNumber:z.string().trim().min(1).max(40).optional(),issueDate:z.string().max(10).optional(),dueDate:z.string().max(10).optional(),lineItems:z.array(invoiceItemRequestSchema).min(1).max(50),discountType:adjustmentTypeSchema,discountValue:z.string().max(80),taxType:adjustmentTypeSchema,taxValue:z.string().max(80),subtotal:z.string().max(80),total:z.string().max(80),footnote:z.string().max(3000),depositType:depositTypeSchema.default("none"),depositValue:z.string().max(80).default("0"),cardPaymentsEnabled:z.boolean().optional(),cardFeeEnabled:z.boolean().optional()}),response:z.object({ok:z.literal(true)}),async handler(ctx,args):Promise<{ok:true}>{const {id,depositType,depositValue:rawDeposit,cardPaymentsEnabled:cardPayArg,cardFeeEnabled:cardFeeArg,invoiceNumber:invoiceNumberArg,...values}=args;const depositValue=normalizeMoney(rawDeposit,"0.00");const db=ctx.db<typeof schema>();const existing=(await db.select().from(schema.invoices).where(eq(schema.invoices.id,id)).limit(1))[0];const cardPaymentsEnabled=cardPayArg??existing?.cardPaymentsEnabled??true;const cardFeeEnabled=cardFeeArg??existing?.cardFeeEnabled??false;/* Card fee (0100): the editor echoes the fee-inclusive total (its pre-fee recompute + the stored cardFeeCents), so strip the stored fee to recover the pre-fee base — a fee never stacks on a fee — then recompute from the current totals and toggles. */const baseCents=moneyStringToCents(normalizeMoney(args.total,"0.00"))-(existing?.cardFeeCents??0);const cardFeeCents=cardProcessingFeeCents(baseCents,cardFeeEnabled&&cardPaymentsEnabled);const canonicalInvoiceNumberValue=invoiceNumberArg!==undefined?canonicalizeInvoiceNumberInput(invoiceNumberArg):undefined; if(canonicalInvoiceNumberValue!==undefined&&existing&&canonicalInvoiceNumberValue!==existing.invoiceNumber)await assertInvoiceNumberFree(db,existing.companyId,canonicalInvoiceNumberValue,id); const finalInvoiceNumber=canonicalInvoiceNumberValue??existing?.invoiceNumber; await db.update(schema.invoices).set({...values,invoiceNumber:finalInvoiceNumber,depositType,depositValue,cardPaymentsEnabled,cardFeeEnabled,cardFeeCents,lineItemsJson:JSON.stringify(normalizeLineItems(args.lineItems)),subtotal:normalizeMoney(args.subtotal,"0.00"),discountValue:normalizeMoney(args.discountValue,"0.00"),taxValue:normalizeMoney(args.taxValue,"0.00"),total:centsToMoneyString(baseCents+cardFeeCents),updatedAt:new Date()}).where(eq(schema.invoices.id,id));if(existing&&centsToMoneyString(baseCents+cardFeeCents)!==existing.total)await expirePendingInvoiceAttempts(db,id);ctx.invalidateQueries();return{ok:true};} }),
   // Card payment controls (0100): the invoice detail screen's two switches
   // write through here — the same fee recompute as the document saves,
   // based on the stored row (base = stored total - stored fee).
-  setInvoiceCardOptions: defineAction({ request: z.object({ id: z.number().int().positive(), cardPaymentsEnabled: z.boolean().optional(), cardFeeEnabled: z.boolean().optional() }), response: z.object({ ok: z.literal(true), cardPaymentsEnabled: z.boolean(), cardFeeEnabled: z.boolean(), cardFeeCents: z.number(), total: z.string() }), async handler(ctx, args) { const db = ctx.db<typeof schema>(); const row = (await db.select().from(schema.invoices).where(eq(schema.invoices.id, args.id)).limit(1))[0]; if (!row) throw new Error("Invoice not found."); const cardPaymentsEnabled = args.cardPaymentsEnabled ?? row.cardPaymentsEnabled; const cardFeeEnabled = args.cardFeeEnabled ?? row.cardFeeEnabled; const baseCents = moneyStringToCents(row.total) - row.cardFeeCents; const cardFeeCents = cardProcessingFeeCents(baseCents, cardFeeEnabled && cardPaymentsEnabled); const total = centsToMoneyString(baseCents + cardFeeCents); await db.update(schema.invoices).set({ cardPaymentsEnabled, cardFeeEnabled, cardFeeCents, total, updatedAt: new Date() }).where(eq(schema.invoices.id, args.id)); ctx.invalidateQueries(); return { ok: true as const, cardPaymentsEnabled, cardFeeEnabled, cardFeeCents, total }; } }),
+  setInvoiceCardOptions: defineAction({ request: z.object({ id: z.number().int().positive(), cardPaymentsEnabled: z.boolean().optional(), cardFeeEnabled: z.boolean().optional() }), response: z.object({ ok: z.literal(true), cardPaymentsEnabled: z.boolean(), cardFeeEnabled: z.boolean(), cardFeeCents: z.number(), total: z.string() }), async handler(ctx, args) { const db = ctx.db<typeof schema>(); const row = (await db.select().from(schema.invoices).where(eq(schema.invoices.id, args.id)).limit(1))[0]; if (!row) throw new Error("Invoice not found."); const cardPaymentsEnabled = args.cardPaymentsEnabled ?? row.cardPaymentsEnabled; const cardFeeEnabled = args.cardFeeEnabled ?? row.cardFeeEnabled; const baseCents = moneyStringToCents(row.total) - row.cardFeeCents; const cardFeeCents = cardProcessingFeeCents(baseCents, cardFeeEnabled && cardPaymentsEnabled); const total = centsToMoneyString(baseCents + cardFeeCents); await db.update(schema.invoices).set({ cardPaymentsEnabled, cardFeeEnabled, cardFeeCents, total, updatedAt: new Date() }).where(eq(schema.invoices.id, args.id)); if (total !== row.total) await expirePendingInvoiceAttempts(db, args.id); ctx.invalidateQueries(); return { ok: true as const, cardPaymentsEnabled, cardFeeEnabled, cardFeeCents, total }; } }),
   updateQuoteDocument: defineAction({ request:z.object({id:z.number().int().positive(),expiryDate:z.string().max(10).optional(),lineItems:z.array(quoteItemRequestSchema).min(1).max(50),discountType:adjustmentTypeSchema,discountValue:z.string().max(80),taxType:adjustmentTypeSchema,taxValue:z.string().max(80),subtotal:z.string().max(80),total:z.string().max(80),footnote:z.string().max(3000),depositType:depositTypeSchema.default("none"),depositValue:z.string().max(80).default("0")}),response:z.object({ok:z.literal(true)}),async handler(ctx,args):Promise<{ok:true}>{const {id,depositType,depositValue:rawDeposit,...values}=args;const depositValue=normalizeMoney(rawDeposit,"0.00");if(depositType==="percent"&&(Number(depositValue)<0||Number(depositValue)>100))throw new Error("Deposit percent must be 0-100.");if(depositType==="fixed"&&Number(depositValue)<0)throw new Error("Deposit amount cannot be negative.");await ctx.db<typeof schema>().update(schema.quotes).set({...values,depositType,depositValue,lineItemsJson:JSON.stringify(normalizeLineItems(args.lineItems)),subtotal:normalizeMoney(args.subtotal,"0.00"),discountValue:normalizeMoney(args.discountValue,"0.00"),taxValue:normalizeMoney(args.taxValue,"0.00"),total:normalizeMoney(args.total,"0.00"),updatedAt:new Date()}).where(eq(schema.quotes.id,id));ctx.invalidateQueries();return{ok:true};} }),
   deleteInvoice: defineAction({request:z.object({id:z.number().int().positive()}),response:z.object({ok:z.literal(true)}),async handler(ctx,args):Promise<{ok:true}>{const db=ctx.db<typeof schema>();const sigs=await db.select().from(schema.financialDocumentSignatures).where(and(eq(schema.financialDocumentSignatures.documentKind,"invoice"),eq(schema.financialDocumentSignatures.documentId,args.id)));for(const sig of sigs)await ctx.blobs.delete(sig.signatureBlobKey);await db.delete(schema.financialDocumentSignatures).where(and(eq(schema.financialDocumentSignatures.documentKind,"invoice"),eq(schema.financialDocumentSignatures.documentId,args.id)));for(const a of await db.select().from(schema.documentAttachments).where(and(eq(schema.documentAttachments.docType,"invoice"),eq(schema.documentAttachments.docId,args.id)))){await ctx.blobs.delete(a.blobKey);}await db.delete(schema.documentAttachments).where(and(eq(schema.documentAttachments.docType,"invoice"),eq(schema.documentAttachments.docId,args.id)));await db.update(schema.paymentMilestones).set({invoiceId:null,updatedAt:new Date()}).where(eq(schema.paymentMilestones.invoiceId,args.id));await db.delete(schema.invoices).where(eq(schema.invoices.id,args.id));ctx.invalidateQueries();return{ok:true};} }),
   deleteQuote: defineAction({request:z.object({id:z.number().int().positive()}),response:z.object({ok:z.literal(true)}),async handler(ctx,args):Promise<{ok:true}>{const db=ctx.db<typeof schema>();const sigs=await db.select().from(schema.financialDocumentSignatures).where(and(eq(schema.financialDocumentSignatures.documentKind,"quote"),eq(schema.financialDocumentSignatures.documentId,args.id)));for(const sig of sigs)await ctx.blobs.delete(sig.signatureBlobKey);await db.delete(schema.financialDocumentSignatures).where(and(eq(schema.financialDocumentSignatures.documentKind,"quote"),eq(schema.financialDocumentSignatures.documentId,args.id)));for(const a of await db.select().from(schema.documentAttachments).where(and(eq(schema.documentAttachments.docType,"quote"),eq(schema.documentAttachments.docId,args.id)))){await ctx.blobs.delete(a.blobKey);}await db.delete(schema.documentAttachments).where(and(eq(schema.documentAttachments.docType,"quote"),eq(schema.documentAttachments.docId,args.id)));await db.delete(schema.quotes).where(eq(schema.quotes.id,args.id));ctx.invalidateQueries();return{ok:true};} }),
@@ -8943,7 +9163,7 @@ if(quote){const state=parseOptionSelection(quote.optionSelectionJson);const next
   }),
   listInvoicePaymentAttempts: defineAction({
     request: z.object({}),
-    response: z.object({ attempts: z.array(z.object({ id: z.number(), invoiceId: z.number(), invoiceNumber: z.string(), clientName: z.string(), amount: z.string(), method: z.string(), status: z.enum(["pending", "paid", "failed", "expired"]), createdAt: z.string() })) }),
+    response: z.object({ attempts: z.array(z.object({ id: z.number(), invoiceId: z.number(), invoiceNumber: z.string(), clientName: z.string(), amount: z.string(), method: z.string(), status: z.enum(["pending", "paid", "failed", "expired", "refunded"]), createdAt: z.string() })) }),
     async handler(ctx) {
       const db = ctx.db<typeof schema>();
       const companyId = workspaceIdentity(ctx).workspaceCompanyId;
@@ -10390,9 +10610,26 @@ const versionState=parseOptionSelection(version.optionSelectionJson);const nextS
       const { admin } = await requirePlatformAdmin(ctx);
       const db = platformDb(ctx);
       const refund = await ctx.executePrivileged(privileged.issueStripeRefund, { chargeId: args.chargeId, amountCents: args.amountCents, reason: args.reason });
-      await logAdminAction(db, admin.id, "stripe.refund", "stripe_charge", args.chargeId, `Refund ${refund.id}: ${(refund.amount / 100).toFixed(2)} ${refund.currency.toUpperCase()}${args.reason ? ` — ${args.reason}` : ""}`);
+      // F-19: when this refund fully unwinds the charge behind a
+      // founding/lifetime purchase, the entitlement is reversed too —
+      // refunding the money must not leave permanent Premium behind.
+      // Partial refunds (or refunds that only partially unwind the
+      // charge across multiple refunds) leave entitlement untouched
+      // until the charge is fully refunded.
+      let entitlementNote = "";
+      const chargeFullyRefunded = refund.chargeAmountCents > 0 && (refund.chargeRefundedCents + refund.amount) >= refund.chargeAmountCents;
+      if (refund.customerId && chargeFullyRefunded) {
+        const user = (await db.select().from(schema.authUsers).where(eq(schema.authUsers.stripeCustomerId, refund.customerId)).limit(1))[0];
+        if (user && user.subscriptionStatus === "founding_member") {
+          const now = new Date();
+          await db.update(schema.authUsers).set({ tier: "free", subscriptionStatus: "refunded", cancelAtPeriodEnd: false, subscriptionCurrentPeriodEnd: null, updatedAt: now }).where(eq(schema.authUsers.id, user.id));
+          await db.insert(schema.subscriptionEvents).values({ userId: user.id, eventType: "refund_reversal", plan: "lifetime", createdAt: now });
+          entitlementNote = ` Founding entitlement for ${user.email} reversed.`;
+        }
+      }
+      await logAdminAction(db, admin.id, "stripe.refund", "stripe_charge", args.chargeId, `Refund ${refund.id}: ${(refund.amount / 100).toFixed(2)} ${refund.currency.toUpperCase()}${args.reason ? ` — ${args.reason}` : ""}${entitlementNote}`);
       ctx.invalidateQueries();
-      return refund;
+      return { id: refund.id, amount: refund.amount, currency: refund.currency, status: refund.status };
     },
   }),
   adminSettingsGet: defineAction({

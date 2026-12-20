@@ -262,6 +262,10 @@ check("webhook: subscription.updated active -> company active again", (await com
 await feedEvent({ eventId: "evt_ob_4", eventType: "customer.subscription.deleted", subscriptionId: "sub_office_700", subscriptionStatus: "canceled", currentPeriodEnd: periodSec + 60 * 86400 });
 check("webhook: subscription.deleted -> company canceled", (await companyRow(700)).officePlanState === "canceled");
 // Founding checkout completes -> founding state + grant timestamp (the counter source).
+// F-20: the grant now re-checks the cap atomically (grants are already at
+// 100 in this fixture), so company 701 qualifies via the grandfather path —
+// it has pre-existing Office usage (a lead) from before billing launched.
+await db.insert(schema.leads).values({ companyId: 701, name: "Old Office Lead" } as any);
 await feedEvent({ eventId: "evt_ob_5", eventType: "checkout.session.completed", plan: "office_founding", companyId: 701, customerId: "cus_office_701", subscriptionId: "sub_office_701", stripeSessionId: "cs_ob_5" });
 const c701 = await companyRow(701);
 check("webhook: founding checkout -> state founding + grant recorded", c701.officePlanState === "founding" && c701.officeFoundingGrantedAt !== null, JSON.stringify(c701));
