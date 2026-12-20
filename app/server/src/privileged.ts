@@ -119,7 +119,7 @@ export const privileged = definePrivilegedContracts({
     request: z.object({ payload: z.string().min(1).max(1_000_000), signature: z.string().min(1).max(2000) }),
     response: z.object({
       eventId: z.string(),
-      eventType: z.enum(["checkout.session.completed", "checkout.session.expired", "checkout.session.async_payment_succeeded", "checkout.session.async_payment_failed", "payment_intent.payment_failed", "customer.subscription.updated", "customer.subscription.deleted", "ignored"]),
+      eventType: z.enum(["checkout.session.completed", "checkout.session.expired", "checkout.session.async_payment_succeeded", "checkout.session.async_payment_failed", "payment_intent.payment_failed", "customer.subscription.updated", "customer.subscription.deleted", "charge.refunded", "charge.dispute.closed", "ignored"]),
       userId: z.number().int().positive().nullable(),
       customerId: z.string().nullable(),
       subscriptionId: z.string().nullable(),
@@ -143,6 +143,14 @@ export const privileged = definePrivilegedContracts({
       // so the webhook can also recognize Office subscriptions by
       // matching the env-configured Office price ids.
       priceId: z.string().nullable(),
+      // F-16/F-19 (2026-12-19 deep audit): expected-amount stamp +
+      // tendered discount for one-time grant validation; refund /
+      // dispute reversal fields.
+      expectedAmountCents: z.number().int().positive().nullable(),
+      discountCents: z.number().int().nullable(),
+      amountRefundedCents: z.number().int().nullable(),
+      chargeId: z.string().nullable(),
+      disputeStatus: z.string().nullable(),
     }),
     capabilities: [],
     timeoutMs: 20_000,
@@ -154,7 +162,7 @@ export const privileged = definePrivilegedContracts({
     request: z.object({ payload: z.string().min(1).max(1_000_000), signature: z.string().min(1).max(2000) }),
     response: z.object({
       eventId: z.string(),
-      eventType: z.enum(["checkout.session.completed", "checkout.session.expired", "checkout.session.async_payment_succeeded", "checkout.session.async_payment_failed", "payment_intent.payment_failed", "customer.subscription.updated", "customer.subscription.deleted", "ignored"]),
+      eventType: z.enum(["checkout.session.completed", "checkout.session.expired", "checkout.session.async_payment_succeeded", "checkout.session.async_payment_failed", "payment_intent.payment_failed", "customer.subscription.updated", "customer.subscription.deleted", "charge.refunded", "charge.dispute.closed", "ignored"]),
       userId: z.number().int().positive().nullable(),
       customerId: z.string().nullable(),
       subscriptionId: z.string().nullable(),
@@ -178,6 +186,14 @@ export const privileged = definePrivilegedContracts({
       // so the webhook can also recognize Office subscriptions by
       // matching the env-configured Office price ids.
       priceId: z.string().nullable(),
+      // F-16/F-19 (2026-12-19 deep audit): expected-amount stamp +
+      // tendered discount for one-time grant validation; refund /
+      // dispute reversal fields.
+      expectedAmountCents: z.number().int().positive().nullable(),
+      discountCents: z.number().int().nullable(),
+      amountRefundedCents: z.number().int().nullable(),
+      chargeId: z.string().nullable(),
+      disputeStatus: z.string().nullable(),
     }),
     capabilities: [],
     timeoutMs: 20_000,
@@ -302,7 +318,10 @@ export const privileged = definePrivilegedContracts({
   },
   issueStripeRefund: {
     request: z.object({ chargeId: z.string().min(1).max(200), amountCents: z.number().int().positive().max(10_000_000).optional(), reason: z.string().trim().max(500).default("") }),
-    response: z.object({ id: z.string(), amount: z.number().int(), currency: z.string(), status: z.string() }),
+    // F-19: the response also carries the charge's customer and totals
+    // (already fetched for validation) so the action layer can reverse
+    // entitlement when a refund fully unwinds a founding purchase.
+    response: z.object({ id: z.string(), amount: z.number().int(), currency: z.string(), status: z.string(), customerId: z.string().nullable(), chargeAmountCents: z.number().int(), chargeRefundedCents: z.number().int() }),
     capabilities: [],
     timeoutMs: 20_000,
   },
@@ -355,6 +374,14 @@ export const privileged = definePrivilegedContracts({
       amountOffCents: z.number().int().positive().max(10_000_000).optional(),
       duration: z.enum(["once", "repeating", "forever"]).default("once"),
       durationInMonths: z.number().int().min(1).max(36).optional(),
+      // F-17 (2026-12-19 deep audit): every coupon is bounded — a max
+      // redemption count and a redeem-by date are ALWAYS sent to
+      // Stripe (safe defaults when the admin did not specify), and a
+      // coupon may be scoped to the product behind one env-configured
+      // price so it cannot be redeemed against every checkout type.
+      maxRedemptions: z.number().int().min(1).max(100_000).optional(),
+      redeemByDays: z.number().int().min(1).max(3650).optional(),
+      appliesToPriceId: z.string().trim().min(1).max(200).optional(),
     }),
     response: z.object({ id: z.string(), code: z.string().nullable(), percentOff: z.number().nullable(), amountOff: z.number().nullable(), duration: z.string() }),
     capabilities: [],
@@ -489,6 +516,29 @@ function stripeAdminAuthHeader(required: boolean): { Authorization: string } | n
 // price objects change only when Danny edits the product in the dashboard).
 let bumpPriceCache: { priceId: string; display: string | null; at: number } | null = null;
 
+// F-16 (2026-12-19 deep audit): read a Stripe price's unit_amount so
+// one-time checkout builders can stamp the expected amount into the
+// session metadata; the webhook then refuses to grant on a session
+// whose tendered amount does not match the price the checkout was
+// built from. Best-effort: any failure resolves to null and the
+// checkout proceeds without the stamp (the webhook's payment_status
+// check still applies).
+async function stripePriceAmountCents(secretKey: string, priceId: string): Promise<number | null> {
+  try {
+    const response = await fetch(`https://api.stripe.com/v1/prices/${encodeURIComponent(priceId)}`, {
+      method: "GET",
+      headers: { Authorization: `Bearer ${secretKey}` },
+      redirect: "error",
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (!response.ok) return null;
+    const price = await response.json() as { unit_amount?: unknown };
+    return typeof price.unit_amount === "number" && Number.isFinite(price.unit_amount) ? Math.round(price.unit_amount) : null;
+  } catch {
+    return null;
+  }
+}
+
 // Two-account Stripe architecture (correction, Danny 2026-11-01):
 // subscriptions live on the ORIGINAL Stripe account and Connect /
 // Pay Now on a SEPARATE platform account. Each webhook op verifies
@@ -518,7 +568,7 @@ function verifyAndParseStripeWebhook(secret: string, payload: string, signature:
   const subscriptionId = typeof object.subscription === "string" ? object.subscription : typeof object.id === "string" && event.type.startsWith("customer.subscription.") ? object.id : null;
   const subscriptionStatus = typeof object.status === "string" ? object.status : null;
   const currentPeriodEnd = typeof object.current_period_end === "number" ? object.current_period_end : null;
-  const KNOWN_EVENT_TYPES = ["checkout.session.completed", "checkout.session.expired", "checkout.session.async_payment_succeeded", "checkout.session.async_payment_failed", "payment_intent.payment_failed", "customer.subscription.updated", "customer.subscription.deleted"] as const;
+  const KNOWN_EVENT_TYPES = ["checkout.session.completed", "checkout.session.expired", "checkout.session.async_payment_succeeded", "checkout.session.async_payment_failed", "payment_intent.payment_failed", "customer.subscription.updated", "customer.subscription.deleted", "charge.refunded", "charge.dispute.closed"] as const;
   const eventType: typeof KNOWN_EVENT_TYPES[number] | "ignored" = (KNOWN_EVENT_TYPES as readonly string[]).includes(event.type) ? event.type as typeof KNOWN_EVENT_TYPES[number] : "ignored";
   const listingIdValue = metadata.listing_id;
   const parsedListingId = typeof listingIdValue === "string" ? Number(listingIdValue) : null;
@@ -537,6 +587,24 @@ function verifyAndParseStripeWebhook(secret: string, payload: string, signature:
   const priceId = typeof firstItem?.price?.id === "string" ? firstItem.price.id : null;
   const amountTotalCents = typeof object.amount_total === "number" ? Math.round(object.amount_total) : (typeof object.amount_received === "number" ? Math.round(object.amount_received) : (typeof object.amount === "number" ? Math.round(object.amount) : null));
   const pmTypes = Array.isArray(object.payment_method_types) ? object.payment_method_types.filter((t) => typeof t === "string") as string[] : [];
+  // F-16 (2026-12-19 deep audit): one-time checkout builders stamp the
+  // expected amount (read from the env-configured Stripe price at
+  // checkout creation) into the session metadata; the webhook compares
+  // the amount actually tendered — amount_total plus any promotion-code
+  // discount — against it before granting anything.
+  const expectedAmountValue = metadata.expected_amount_cents;
+  const parsedExpectedAmount = typeof expectedAmountValue === "string" ? Number(expectedAmountValue) : (typeof expectedAmountValue === "number" ? expectedAmountValue : null);
+  const totalDetails = object.total_details && typeof object.total_details === "object" ? object.total_details as Record<string, unknown> : {};
+  const discountCents = typeof totalDetails.amount_discount === "number" ? Math.round(totalDetails.amount_discount) : null;
+  // F-19: refund / dispute reversal fields. Charge objects carry
+  // amount + amount_refunded + payment_intent + customer; dispute
+  // objects carry charge + payment_intent + amount + status
+  // ("lost" is the only closed outcome that claws money back).
+  const amountRefundedCents = typeof object.amount_refunded === "number" ? Math.round(object.amount_refunded) : null;
+  const chargeId = event.type === "charge.dispute.closed"
+    ? (typeof object.charge === "string" ? object.charge : null)
+    : (event.type.startsWith("charge.") && typeof object.id === "string" ? object.id : null);
+  const disputeStatus = event.type === "charge.dispute.closed" && typeof object.status === "string" ? object.status : null;
   return {
     eventId: event.id,
     eventType,
@@ -559,6 +627,11 @@ function verifyAndParseStripeWebhook(secret: string, payload: string, signature:
     paymentStatus: typeof object.payment_status === "string" ? object.payment_status : null,
     connectAccountId: typeof event.account === "string" ? event.account : null,
     priceId,
+    expectedAmountCents: parsedExpectedAmount && Number.isInteger(parsedExpectedAmount) && parsedExpectedAmount > 0 ? parsedExpectedAmount : null,
+    discountCents,
+    amountRefundedCents,
+    chargeId,
+    disputeStatus,
   };
 }
 
@@ -804,12 +877,14 @@ export const privilegedHandlers = definePrivilegedHandlers(privileged, {
     ].filter(Boolean);
     if (missing.length || !secretKey || !priceId || !publicUrl) return { configured: false, checkoutUrl: null, missing };
     if (!/^https:\/\//i.test(publicUrl)) return { configured: false, checkoutUrl: null, missing: ["CREWKAT_PUBLIC_URL (must be HTTPS)"] };
+    const bumpAmountCents = await stripePriceAmountCents(secretKey, priceId);
     const body = new URLSearchParams({
       mode: "payment",
       "line_items[0][price]": priceId,
       "line_items[0][quantity]": "1",
       customer_email: args.email,
       client_reference_id: String(args.userId),
+      ...(bumpAmountCents ? { "metadata[expected_amount_cents]": String(bumpAmountCents) } : {}),
       "metadata[type]": "listing_bump",
       "metadata[user_id]": String(args.userId),
       "metadata[company_id]": String(args.companyId),
@@ -879,12 +954,14 @@ export const privilegedHandlers = definePrivilegedHandlers(privileged, {
     ].filter(Boolean);
     if (missing.length || !secretKey || !priceId || !publicUrl) return { configured: false, checkoutUrl: null, missing };
     if (!/^https:\/\//i.test(publicUrl)) return { configured: false, checkoutUrl: null, missing: ["CREWKAT_PUBLIC_URL (must be HTTPS)"] };
+    const packAmountCents = await stripePriceAmountCents(secretKey, priceId);
     const body = new URLSearchParams({
       mode: "payment",
       "line_items[0][price]": priceId,
       "line_items[0][quantity]": "1",
       customer_email: args.email,
       client_reference_id: String(args.userId),
+      ...(packAmountCents ? { "metadata[expected_amount_cents]": String(packAmountCents) } : {}),
       "metadata[type]": "credit_pack",
       "metadata[user_id]": String(args.userId),
       "metadata[company_id]": String(args.companyId),
@@ -951,12 +1028,17 @@ export const privilegedHandlers = definePrivilegedHandlers(privileged, {
     ].filter(Boolean);
     if (missing.length || !secretKey || !priceId || !publicUrl) return { configured: false, checkoutUrl: null, missing };
     if (!/^https:\/\//i.test(publicUrl)) return { configured: false, checkoutUrl: null, missing: ["CREWKAT_PUBLIC_URL (must be HTTPS)"] };
+    // F-16: only the one-time founding (lifetime) checkout needs the
+    // expected-amount stamp — subscription checkouts are governed by
+    // subscription state, not by a single tendered amount.
+    const foundingAmountCents = lifetime ? await stripePriceAmountCents(secretKey, priceId) : null;
     const body = new URLSearchParams({
       mode: lifetime ? "payment" : "subscription",
       "line_items[0][price]": priceId,
       "line_items[0][quantity]": "1",
       customer_email: args.email,
       client_reference_id: String(args.userId),
+      ...(foundingAmountCents ? { "metadata[expected_amount_cents]": String(foundingAmountCents) } : {}),
       "metadata[user_id]": String(args.userId),
       "metadata[company_id]": String(args.companyId),
       "metadata[plan]": lifetime ? "founding_member" : args.plan,
@@ -1360,8 +1442,11 @@ export const privilegedHandlers = definePrivilegedHandlers(privileged, {
       signal: AbortSignal.timeout(15_000),
     });
     if (!chargeResponse.ok) throw new Error("Stripe could not find that charge.");
-    const charge = await chargeResponse.json() as { amount?: unknown; amount_refunded?: unknown };
-    const refundable = (typeof charge.amount === "number" ? Math.round(charge.amount) : 0) - (typeof charge.amount_refunded === "number" ? Math.round(charge.amount_refunded) : 0);
+    const charge = await chargeResponse.json() as { amount?: unknown; amount_refunded?: unknown; customer?: unknown };
+    const chargeAmountCents = typeof charge.amount === "number" ? Math.round(charge.amount) : 0;
+    const chargeRefundedCents = typeof charge.amount_refunded === "number" ? Math.round(charge.amount_refunded) : 0;
+    const chargeCustomerId = typeof charge.customer === "string" ? charge.customer : null;
+    const refundable = chargeAmountCents - chargeRefundedCents;
     if (args.amountCents && args.amountCents > refundable) throw new Error(`Only ${(refundable / 100).toFixed(2)} is refundable on this charge.`);
     const body = new URLSearchParams({ charge: args.chargeId });
     if (args.amountCents) body.set("amount", String(args.amountCents));
@@ -1388,6 +1473,9 @@ export const privilegedHandlers = definePrivilegedHandlers(privileged, {
       amount: Math.round(result.amount),
       currency: typeof result.currency === "string" ? result.currency : "usd",
       status: typeof result.status === "string" ? result.status : "unknown",
+      customerId: chargeCustomerId,
+      chargeAmountCents,
+      chargeRefundedCents,
     };
   },
   // Admin panel Phase 1: billing surfaces. Unconfigured -> configured:false;
@@ -1500,6 +1588,28 @@ export const privilegedHandlers = definePrivilegedHandlers(privileged, {
     else body.set("amount_off", String(args.amountOffCents));
     if (!args.percentOff) body.set("currency", "usd");
     if (args.duration === "repeating") body.set("duration_in_months", String(args.durationInMonths ?? 3));
+    // F-17: bounds are ALWAYS applied — an unbounded code learned by
+    // anyone would redeem on every checkout type forever. Defaults
+    // mirror the admin action's (100 redemptions, 90 days).
+    body.set("max_redemptions", String(args.maxRedemptions ?? 100));
+    body.set("redeem_by", String(Math.floor(Date.now() / 1000) + (args.redeemByDays ?? 90) * 86400));
+    // Product scoping: resolve the env-configured price to its Stripe
+    // product and restrict the coupon to it. Fail closed — a scoped
+    // code must never silently come out unrestricted.
+    if (args.appliesToPriceId) {
+      const secretKey = process.env.STRIPE_SECRET_KEY?.trim();
+      if (!secretKey) throw new Error("Stripe is not configured.");
+      const priceResponse = await fetch(`https://api.stripe.com/v1/prices/${encodeURIComponent(args.appliesToPriceId)}`, {
+        method: "GET",
+        headers: { Authorization: `Bearer ${secretKey}` },
+        redirect: "error",
+        signal: AbortSignal.timeout(15_000),
+      });
+      if (!priceResponse.ok) throw new Error("Stripe could not resolve the product for this code's scope.");
+      const price = await priceResponse.json() as { product?: unknown };
+      if (typeof price.product !== "string" || !price.product) throw new Error("Stripe could not resolve the product for this code's scope.");
+      body.set("applies_to[products][0]", price.product);
+    }
     const response = await fetch("https://api.stripe.com/v1/coupons", {
       method: "POST",
       headers: { ...authHeader, "Content-Type": "application/x-www-form-urlencoded" },
