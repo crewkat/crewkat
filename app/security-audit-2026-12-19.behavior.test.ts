@@ -836,7 +836,7 @@ const signup600 = await actions.signUp.handler(publicCtx(), { name: "KDF Kate", 
 const kdfRow = (await db.select().from(schema.authUsers).where(eq(schema.authUsers.email, "kdf@test.com")).limit(1))[0]!;
 check("F-38: new password hashes are written at 600,000 iterations", signup600.ok === true && kdfRow.passwordIterations === 600_000, String(kdfRow.passwordIterations));
 const journalWs5 = JSON.parse(await readFile(join(import.meta.dir, "drizzle/meta/_journal.json"), "utf8"));
-check("F-39: newest migration is 0106_totp_replay_and_recovery", journalWs5.entries[journalWs5.entries.length - 1].tag === "0106_totp_replay_and_recovery", journalWs5.entries[journalWs5.entries.length - 1].tag);
+check("F-39: newest migration is 0107_settings_company_unique", journalWs5.entries[journalWs5.entries.length - 1].tag === "0107_settings_company_unique", journalWs5.entries[journalWs5.entries.length - 1].tag);
 
 // --- WS6 (infrastructure): F-06 / F-07 / F-08 / F-29 / F-33 / F-36 ----------
 

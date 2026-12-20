@@ -331,6 +331,9 @@ export const progressUpdates = sqliteTable("progress_updates", {
 });
 
 export const settings = sqliteTable("settings", {
+  // F-41 (migration 0107): one settings row per company, enforced by
+  // the settings_company_id_unique index — first-save is an upsert on
+  // company_id (see updateSettings).
   companyId: integer("company_id").notNull().default(1),
   id: integer("id").primaryKey(),
   companyName: text("company_name").notNull(),
@@ -417,7 +420,11 @@ export const settings = sqliteTable("settings", {
   // Wave 2 (0093): public lead-capture form code (crewkat.com/lead/<code>).
   leadFormCode: text("lead_form_code"),
   updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
-});
+}, (table) => [
+  // F-41: mirrors the 0107 unique index (settings_lead_form_code_idx
+  // from 0093 stays a separate partial-purpose index).
+  uniqueIndex("settings_company_id_unique").on(table.companyId),
+]);
 
 export const timeEntries = sqliteTable("time_entries", {
   companyId: integer("company_id").notNull().default(1),
@@ -1062,6 +1069,19 @@ export const documentLinkEvents = sqliteTable("document_link_events", {
   userAgent: text("user_agent").notNull().default(""),
   occurredAt: integer("occurred_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
 });
+
+// F-21 (migration 0107): "email me a copy" of a signed document is
+// restricted to ONE send per email address per link — this table is
+// the record (unique on link + normalized address). Without it the
+// public action was a small-scale mail relay off the platform domain.
+export const docLinkEmailSends = sqliteTable("doc_link_email_sends", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  linkId: integer("link_id").notNull().references(() => documentLinks.id, { onDelete: "cascade" }),
+  email: text("email").notNull(),
+  sentAt: integer("sent_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
+}, (table) => [
+  uniqueIndex("doc_link_email_sends_link_email_unique").on(table.linkId, table.email),
+]);
 
 // Growth loop (0091): one row per client-link landing click — the
 // /paperwork funnel records which surface (estimate, invoice, etc.)
@@ -1781,6 +1801,8 @@ export const sendCaps = sqliteTable("send_caps", {
   userId: integer("user_id").primaryKey(),
   maxSmsPerDay: integer("max_sms_per_day").notNull(),
   maxPushPerDay: integer("max_push_per_day").notNull(),
+  // F-21 (migration 0107): email joins the send-cap system.
+  maxEmailPerDay: integer("max_email_per_day").notNull().default(2000),
   updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
 });
 
@@ -1796,7 +1818,7 @@ export const blockedSenders = sqliteTable("blocked_senders", {
 export const sendUsage = sqliteTable("send_usage", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   userId: integer("user_id").notNull(),
-  channel: text("channel", { enum: ["sms", "push"] }).notNull(),
+  channel: text("channel", { enum: ["sms", "push", "email"] }).notNull(),
   period: text("period", { enum: ["day", "hour"] }).notNull(),
   periodStart: integer("period_start", { mode: "timestamp_ms" }).notNull(),
   count: integer("count").notNull().default(0),

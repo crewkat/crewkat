@@ -743,6 +743,13 @@
       "when": 1791739800000,
       "tag": "0106_totp_replay_and_recovery",
       "breakpoints": true
+    },
+    {
+      "idx": 106,
+      "version": "6",
+      "when": 1791739900000,
+      "tag": "0107_settings_company_unique",
+      "breakpoints": true
     }
   ]
 }
