@@ -2554,6 +2554,7 @@ function authStrings(lang: Lang) {
     introSignup: "Crea una cuenta de propietario segura y un espacio de empresa vacío.",
     introVerify: (email: string) => `Ingresa el código de 6 dígitos para ${email}.`,
     introTotp: "Ingresa el código de 6 dígitos de tu app de autenticación.",
+    codeOrRecovery: "Código de autenticación o de recuperación",
     introCode: "Usa un código de un solo uso para elegir una contraseña nueva.",
     closedTitle: "Registros cerrados", closedBody: "Las cuentas nuevas están desactivadas temporalmente. Vuelve pronto.",
     claimTitle: "Tu espacio existente está listo",
@@ -2605,6 +2606,7 @@ function authStrings(lang: Lang) {
     introSignup: "Create a secure owner account and an empty company workspace.",
     introVerify: (email: string) => `Enter the 6-digit code for ${email}.`,
     introTotp: "Enter the 6-digit code from your authenticator app.",
+    codeOrRecovery: "Authenticator or recovery code",
     introCode: "Use a one-time code to choose a new password.",
     closedTitle: "Registrations are closed", closedBody: "New accounts are temporarily disabled. Please check back soon.",
     claimTitle: "Your existing workspace is ready",
@@ -2775,11 +2777,16 @@ function AuthScreen({ onAuthenticated, onRestoreSettled }: { onAuthenticated: (u
     (async () => {
       let googleOkLanding = false;
       let googleFailedLanding = false;
+      let googleTotpLanding = false;
       try {
         const hash = new URLSearchParams(window.location.hash.replace(/^#/, ""));
         googleOkLanding = hash.get("google") === "ok";
         googleFailedLanding = hash.get("google") === "error";
-        if (googleOkLanding || googleFailedLanding) {
+        // F-10: Google sign-in now applies the TOTP gate too — the
+        // callback lands here with the pending proof in the crewkat_tp
+        // cookie (no session yet) when 2FA is required.
+        googleTotpLanding = hash.get("google") === "totp";
+        if (googleOkLanding || googleFailedLanding || googleTotpLanding) {
           window.history.replaceState(null, "", window.location.pathname + window.location.search);
         }
       } catch { /* no hash to read */ }
@@ -2852,6 +2859,12 @@ function AuthScreen({ onAuthenticated, onRestoreSettled }: { onAuthenticated: (u
         }
       }
       if (googleFailedLanding) setError(authStrings(authLang).googleFailed);
+      if (googleTotpLanding) {
+        // Land on the authenticator prompt; verifyTotpLogin reads the
+        // pending proof from the crewkat_tp cookie server-side.
+        setNotice(authStrings(authLang).introTotp);
+        setMode("totp");
+      }
       // Boot splash: session restore has settled signed-out — the sign-in
       // form below is the destination, so the splash can fade out over it.
       onRestoreSettled?.();
@@ -2957,7 +2970,13 @@ function AuthScreen({ onAuthenticated, onRestoreSettled }: { onAuthenticated: (u
         // Admin panel Phase 2: the pending proof is already the active session
         // token (parked when login returned totpRequired); the fetch layer
         // attaches it so verifyTotpLogin can find the pending session row.
-        const result = await api.verifyTotpLogin({ code });
+        // For a Google sign-in the proof rides the crewkat_tp cookie
+        // instead (F-10). F-39: a recovery code (xxxxx-xxxxx) is accepted
+        // in place of the 6-digit authenticator code.
+        const trimmed = code.trim();
+        const result = /^\d{6}$/.test(trimmed)
+          ? await api.verifyTotpLogin({ code: trimmed })
+          : await api.verifyTotpLogin({ recoveryCode: trimmed });
         setActiveSessionToken(result.sessionToken);
         onAuthenticated(result.user);
       } else if (mode === "crew") {
@@ -2965,9 +2984,14 @@ function AuthScreen({ onAuthenticated, onRestoreSettled }: { onAuthenticated: (u
         // the returned user's credentialType ("crew_pin") routes the app
         // shell to the crew home (see App()).
         const result = await api.crewLogin({ companyCode: crewCode.trim(), pin: crewPin });
-        if (isCookieLoginResult(result)) setActiveSessionToken(result.sessionToken);
-        else persistLegacySessionToken(result.sessionToken);
-        onAuthenticated(result.user);
+        if (result.totpRequired) {
+          // F-10: the shared TOTP gate covers crew sign-in too.
+          setActiveSessionToken(result.sessionToken);
+          setCode("");
+          setNotice(t.introTotp);
+          setMode("totp");
+        } else if (isCookieLoginResult(result)) { setActiveSessionToken(result.sessionToken); onAuthenticated(result.user); }
+        else { persistLegacySessionToken(result.sessionToken); onAuthenticated(result.user); }
       } else {
         const result = await api.login({ email, password });
         if (result.totpRequired) {
@@ -3030,7 +3054,8 @@ function AuthScreen({ onAuthenticated, onRestoreSettled }: { onAuthenticated: (u
         {mode === "crew" && <label><span>{t.pin}</span><input inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{4,6}" maxLength={6} value={crewPin} onChange={(e) => setCrewPin(e.target.value.replace(/\D/g, "").slice(0, 6))} required /></label>}
         {mode !== "crew" && <label><span>{t.email}</span><input type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} required disabled={mode === "verify" || mode === "reset" || mode === "totp"} /></label>}
         {(mode === "login" || mode === "signup" || mode === "reset") && <label><span>{mode === "reset" ? t.newPassword : t.password}</span><span className="auth-password-wrap"><input type={pwVisible ? "text" : "password"} autoComplete={mode === "login" ? "current-password" : "new-password"} value={password} onChange={(e) => setPassword(e.target.value)} required minLength={mode === "login" ? 1 : 10} readOnly={!pwEditable} onFocus={() => setPwEditable(true)} /><button type="button" className="auth-password-toggle" aria-label={pwVisible ? t.hidePassword : t.showPassword} aria-pressed={pwVisible} onMouseDown={(e) => e.preventDefault()} onClick={() => setPwVisible((v) => !v)}>{pwVisible ? <GlyphEyeOff size={22} /> : <GlyphEye size={22} />}</button></span><small>{mode !== "login" ? t.passwordHint : ""}</small></label>}
-        {(mode === "verify" || mode === "reset" || mode === "totp") && <label><span>{t.code}</span><input inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))} required /></label>}
+        {(mode === "verify" || mode === "reset") && <label><span>{t.code}</span><input inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))} required /></label>}
+        {mode === "totp" && <label><span>{t.codeOrRecovery}</span><input autoComplete="one-time-code" maxLength={11} value={code} onChange={(e) => setCode(e.target.value.replace(/[^0-9a-fA-F-]/g, "").slice(0, 11))} required /></label>}
         {mode === "signup" && <div className="auth-consent"><input aria-label="Agree to the Terms of Service and Privacy Policy" type="checkbox" checked={acceptedTerms} onChange={(event) => setAcceptedTerms(event.target.checked)} required /><span>{t.consentTermsA}<button type="button" className="legal-inline-button" onClick={() => setLegalDocument("terms")}>{t.termsLabel}</button>{t.consentTermsB}<button type="button" className="legal-inline-button" onClick={() => setLegalDocument("privacy")}>{t.privacyLabel}</button>.</span></div>}
         {mode === "signup" && <div className="auth-consent"><input aria-label="Agree to the Marketplace Terms of Use" type="checkbox" checked={acceptedMarketplaceTerms} onChange={(event) => setAcceptedMarketplaceTerms(event.target.checked)} required /><span>{t.consentMarketplaceA}<button type="button" className="legal-inline-button" onClick={() => setLegalDocument("marketplace")}>{t.marketplaceTermsLabel}</button>.</span></div>}
         {devCode && <div className="dev-code" role="status"><strong>{t.testingCode}</strong><code>{devCode}</code><small>{t.testingCodeNote}</small></div>}
@@ -16856,9 +16881,15 @@ function PATotpSelfSetup({ lang, compact }: { lang: Lang; compact?: boolean }) {
   const [code, setCode] = useState("");
   const [error, setError] = useState("");
   const [done, setDone] = useState(false);
+  // F-39: recovery codes are shown exactly once (in the setup-verify
+  // response); disabling 2FA needs a step-up (password or current code).
+  const [recoveryCodes, setRecoveryCodes] = useState<string[]>([]);
+  const [showDisable, setShowDisable] = useState(false);
+  const [disablePassword, setDisablePassword] = useState("");
+  const [disableCode, setDisableCode] = useState("");
   const t = lang === "es"
-    ? { loading: "Cargando…", on: "La verificación en dos pasos está activada en tu cuenta.", disable: "Desactivar 2FA", disabling: "Desactivando…", setup: "Activar 2FA", starting: "Generando…", intro: "1. Abre tu app de autenticación (Google Authenticator, Authy, 1Password). 2. Agrega una cuenta con esta clave secreta:", secretLabel: "Clave secreta", verifyLabel: "Código de 6 dígitos", verify: "Verificar y activar", verifying: "Verificando…", cancel: "Cancelar", doneMsg: "2FA activada correctamente.", badCode: "Escribe el código de 6 dígitos." }
-    : { loading: "Loading…", on: "Two-factor auth is on for your account.", disable: "Disable 2FA", disabling: "Disabling…", setup: "Set up 2FA", starting: "Generating…", intro: "1. Open your authenticator app (Google Authenticator, Authy, 1Password). 2. Add an account with this secret key:", secretLabel: "Secret key", verifyLabel: "6-digit code", verify: "Verify and enable", verifying: "Verifying…", cancel: "Cancel", doneMsg: "2FA enabled.", badCode: "Enter the 6-digit code." };
+    ? { loading: "Cargando…", on: "La verificación en dos pasos está activada en tu cuenta.", disable: "Desactivar 2FA", disabling: "Desactivando…", setup: "Activar 2FA", starting: "Generando…", intro: "1. Abre tu app de autenticación (Google Authenticator, Authy, 1Password). 2. Agrega una cuenta con esta clave secreta:", secretLabel: "Clave secreta", verifyLabel: "Código de 6 dígitos", verify: "Verificar y activar", verifying: "Verificando…", cancel: "Cancelar", doneMsg: "2FA activada correctamente.", badCode: "Escribe el código de 6 dígitos.", recoveryTitle: "Guarda tus códigos de recuperación", recoveryHint: "Cada código sirve una sola vez si pierdes tu app de autenticación. No se volverán a mostrar.", stepUpHint: "Para desactivar 2FA, confirma tu contraseña o un código actual de tu app de autenticación.", passwordLabel: "Tu contraseña", confirmDisable: "Confirmar desactivación", recoveryLeft: (n: number) => `${n} códigos de recuperación sin usar.` }
+    : { loading: "Loading…", on: "Two-factor auth is on for your account.", disable: "Disable 2FA", disabling: "Disabling…", setup: "Set up 2FA", starting: "Generating…", intro: "1. Open your authenticator app (Google Authenticator, Authy, 1Password). 2. Add an account with this secret key:", secretLabel: "Secret key", verifyLabel: "6-digit code", verify: "Verify and enable", verifying: "Verifying…", cancel: "Cancel", doneMsg: "2FA enabled.", badCode: "Enter the 6-digit code.", recoveryTitle: "Save your recovery codes", recoveryHint: "Each code works once if you lose your authenticator app. They won't be shown again.", stepUpHint: "To disable 2FA, confirm your password or a current code from your authenticator app.", passwordLabel: "Your password", confirmDisable: "Confirm disable", recoveryLeft: (n: number) => `${n} unused recovery codes left.` };
   const start = useMutation({
     mutationFn: () => api.adminTotpSetupStart({}),
     onSuccess: (res) => { setSecret(res.secret); setCode(""); setError(""); setDone(false); },
@@ -16869,12 +16900,15 @@ function PATotpSelfSetup({ lang, compact }: { lang: Lang; compact?: boolean }) {
       if (!/^\d{6}$/.test(code.trim())) throw new Error(t.badCode);
       return api.adminTotpSetupVerify({ code: code.trim() });
     },
-    onSuccess: async () => { setError(""); setDone(true); setSecret(""); setCode(""); await qc.invalidateQueries({ queryKey: ["pa-totp-status"] }); },
+    onSuccess: async (res) => { setError(""); setDone(true); setSecret(""); setCode(""); setRecoveryCodes(res.recoveryCodes ?? []); await qc.invalidateQueries({ queryKey: ["pa-totp-status"] }); },
     onError: (caught) => setError(actionErrorMessage(caught)),
   });
   const disable = useMutation({
-    mutationFn: () => api.adminTotpDisable({}),
-    onSuccess: async () => { setError(""); setSecret(""); setCode(""); setDone(false); await qc.invalidateQueries({ queryKey: ["pa-totp-status"] }); },
+    mutationFn: () => api.adminTotpDisable({
+      password: disablePassword || undefined,
+      code: /^\d{6}$/.test(disableCode.trim()) ? disableCode.trim() : undefined,
+    }),
+    onSuccess: async () => { setError(""); setSecret(""); setCode(""); setDone(false); setShowDisable(false); setDisablePassword(""); setDisableCode(""); setRecoveryCodes([]); await qc.invalidateQueries({ queryKey: ["pa-totp-status"] }); },
     onError: (caught) => setError(actionErrorMessage(caught)),
   });
   if (status.isLoading) return <div className="loading-block" aria-label={t.loading} />;
@@ -16883,11 +16917,31 @@ function PATotpSelfSetup({ lang, compact }: { lang: Lang; compact?: boolean }) {
   return <div style={compact ? undefined : { display: "grid", gap: 10 }}>
     {error && <p className="status error">{error}</p>}
     {done && <p className="status auth-success">{t.doneMsg}</p>}
+    {recoveryCodes.length > 0 && (
+      <div style={{ display: "grid", gap: 6 }}>
+        <strong>{t.recoveryTitle}</strong>
+        <p className="pa-muted" style={{ margin: 0 }}><small>{t.recoveryHint}</small></p>
+        <code className="mono" style={{ padding: "10px 12px", borderRadius: 8, background: "var(--bg)", border: "1px solid var(--border)", whiteSpace: "pre-wrap", userSelect: "all" }}>{recoveryCodes.join("\n")}</code>
+      </div>
+    )}
     {verified ? (
-      <div className="pa-rule-row">
-        <div><strong>{t.on}</strong></div>
-        <span className="spacer" />
-        <button type="button" className="danger-button" disabled={disable.isPending} onClick={() => disable.mutate()}>{disable.isPending ? t.disabling : t.disable}</button>
+      <div style={{ display: "grid", gap: 10 }}>
+        <div className="pa-rule-row">
+          <div><strong>{t.on}</strong>{(status.data?.recoveryCodesRemaining ?? 0) > 0 && <div className="pa-muted"><small>{t.recoveryLeft(status.data?.recoveryCodesRemaining ?? 0)}</small></div>}</div>
+          <span className="spacer" />
+          {!showDisable && <button type="button" className="danger-button" onClick={() => { setShowDisable(true); setError(""); }}>{t.disable}</button>}
+        </div>
+        {showDisable && (
+          <div style={{ display: "grid", gap: 10 }}>
+            <p className="pa-muted" style={{ margin: 0 }}><small>{t.stepUpHint}</small></p>
+            <label className="pa-field"><span><strong>{t.passwordLabel}</strong></span><input type="password" autoComplete="current-password" value={disablePassword} onChange={(e) => setDisablePassword(e.target.value)} style={{ maxWidth: 240 }} /></label>
+            <label className="pa-field"><span><strong>{t.verifyLabel}</strong></span><input inputMode="numeric" value={disableCode} maxLength={6} onChange={(e) => setDisableCode(e.target.value.replace(/\D/g, "").slice(0, 6))} style={{ maxWidth: 160 }} /></label>
+            <div className="pa-filters">
+              <button type="button" className="danger-button" disabled={disable.isPending || (!disablePassword && disableCode.length !== 6)} onClick={() => disable.mutate()}>{disable.isPending ? t.disabling : t.confirmDisable}</button>
+              <button type="button" className="secondary-button" onClick={() => { setShowDisable(false); setDisablePassword(""); setDisableCode(""); setError(""); }}>{t.cancel}</button>
+            </div>
+          </div>
+        )}
       </div>
     ) : secret ? (
       <div style={{ display: "grid", gap: 10 }}>

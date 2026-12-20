@@ -530,6 +530,13 @@ function LoginScreen({ onAuthenticated }: { onAuthenticated: (user: AuthUser) =>
       if (crewMode) {
         // Tier 2 crew sign-in: company code + personal PIN, no email.
         const result = await api.crewLogin({ companyCode: companyCode.trim(), pin });
+        if (result.totpRequired) {
+          // F-10: the shared TOTP gate covers crew sign-in too; like
+          // password sign-in above, Office defers the 2FA step to the
+          // phone app rather than treating the pending proof as a session.
+          setTotpNotice(true);
+          return;
+        }
         if (isCookieLoginResult(result)) setActiveSessionToken(result.sessionToken);
         else persistLegacySessionToken(result.sessionToken);
         onAuthenticated(result.user as AuthUser);
