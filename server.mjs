@@ -585,7 +585,14 @@ function parseCookies(header) {
 
 function clientIp(req) {
   const forwarded = req.headers["x-forwarded-for"];
-  if (typeof forwarded === "string" && forwarded.length) return forwarded.split(",")[0].trim();
+  // Behind Render's proxy the LAST entry is the one the proxy appended
+  // (the real client IP); earlier entries are client-supplied and
+  // spoofable — taking the first defeated every per-IP rate limit
+  // (2026-12-19 audit).
+  if (typeof forwarded === "string" && forwarded.length) {
+    const parts = forwarded.split(",").map((part) => part.trim()).filter(Boolean);
+    if (parts.length) return parts[parts.length - 1];
+  }
   return req.socket?.remoteAddress ?? "";
 }
 
@@ -655,9 +662,22 @@ function jsonResponse(res, status, body, setCookies) {
   res.end(payload);
 }
 
+// Bounded body read (2026-12-19 audit): the largest legitimate payload
+// is a restoreBackup upload (200M base64 chars); anything past the cap
+// is rejected instead of buffering unbounded memory.
+const MAX_BODY_BYTES = 210_000_000;
 async function readBody(req, { raw = false } = {}) {
   const chunks = [];
-  for await (const chunk of req) chunks.push(chunk);
+  let total = 0;
+  for await (const chunk of req) {
+    total += chunk.length;
+    if (total > MAX_BODY_BYTES) {
+      const error = new Error("Request body too large.");
+      error.status = 413;
+      throw error;
+    }
+    chunks.push(chunk);
+  }
   const buffer = Buffer.concat(chunks);
   return raw ? buffer.toString("utf8") : buffer;
 }
@@ -932,7 +952,8 @@ async function documentLinkMeta(linkRow) {
   let company = "";
   try {
     const r = await libsql.execute({
-      sql: `SELECT company_name FROM settings WHERE id = 1 LIMIT 1`,
+      sql: `SELECT company_name FROM settings WHERE company_id = ? LIMIT 1`,
+      args: [Number(linkRow.company_id) || 0],
     });
     company = String(r.rows[0]?.company_name ?? "").trim();
   } catch {
@@ -1104,7 +1125,7 @@ const server = createServer(async (req, res) => {
       try {
         const code = shortDocMatch[1];
         const rows = await libsql.execute({
-          sql: `SELECT document_kind, document_id FROM document_links WHERE short_code = ? AND revoked_at IS NULL AND expires_at > ? LIMIT 1`,
+          sql: `SELECT document_kind, document_id, company_id FROM document_links WHERE short_code = ? AND revoked_at IS NULL AND expires_at > ? LIMIT 1`,
           args: [code, Date.now()],
         });
         if (rows.rows.length) {
@@ -1167,7 +1188,7 @@ const server = createServer(async (req, res) => {
       try {
         const code = shortPortalMatch[1];
         const rows = await libsql.execute({
-          sql: `SELECT id FROM portal_tokens WHERE short_code = ? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?) LIMIT 1`,
+          sql: `SELECT id, company_id FROM portal_tokens WHERE short_code = ? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?) LIMIT 1`,
           args: [code, Date.now()],
         });
         if (rows.rows.length) {
@@ -1179,7 +1200,8 @@ const server = createServer(async (req, res) => {
           let company = "";
           try {
             const r = await libsql.execute({
-              sql: `SELECT company_name FROM settings WHERE id = 1 LIMIT 1`,
+              sql: `SELECT company_name FROM settings WHERE company_id = ? LIMIT 1`,
+              args: [Number(rows.rows[0].company_id) || 0],
             });
             company = String(r.rows[0]?.company_name ?? "").trim();
           } catch { /* keep generic */ }

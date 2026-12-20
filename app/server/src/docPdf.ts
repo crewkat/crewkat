@@ -126,7 +126,15 @@ export async function buildDocumentLinkPdf(
   lang: "en" | "es",
 ): Promise<{ bytes: Uint8Array; filename: string }> {
   const db = ctx.db<typeof schema>();
-  const settings = (await db.select().from(schema.settings).where(eq(schema.settings.id, 1)).limit(1))[0];
+  // Settings belong to the document's company — never a hardcoded row
+  // (2026-12-19 audit: every tenant's client PDF carried company 1's
+  // identity and payment instructions).
+  const docRow = payload.kind === "invoice"
+    ? (await db.select({ companyId: schema.invoices.companyId }).from(schema.invoices).where(eq(schema.invoices.id, payload.documentId)).limit(1))[0]
+    : (await db.select({ companyId: schema.quotes.companyId }).from(schema.quotes).where(eq(schema.quotes.id, payload.documentId)).limit(1))[0];
+  const settings = docRow
+    ? (await db.select().from(schema.settings).where(eq(schema.settings.companyId, docRow.companyId)).limit(1))[0]
+    : undefined;
 
   // The PDF builder loads the logo via fetch(url); pass it as a data: URL so
   // no HTTP round-trip to self is needed. bun's fetch supports data: URLs.
@@ -269,8 +277,7 @@ export async function buildChangeOrderPdfForDocument(
   const job = (await db.select().from(schema.jobs).where(eq(schema.jobs.id, doc.jobId)).limit(1))[0];
   if (!job) throw new Error("Job not found.");
   const settings =
-    (await db.select().from(schema.settings).where(eq(schema.settings.companyId, job.companyId)).limit(1))[0] ??
-    (await db.select().from(schema.settings).where(eq(schema.settings.id, 1)).limit(1))[0];
+    (await db.select().from(schema.settings).where(eq(schema.settings.companyId, job.companyId)).limit(1))[0];
   const docs = await jobDocumentsOrdered(db, job.id);
   const math = changeOrderChain(job, docs).get(doc.id);
   if (!math) throw new Error("Change order not found.");

@@ -144,7 +144,7 @@ export interface PushSendResult { sent: number; removed: number; skipped: boolea
 export async function sendPushToUser(db: any, userId: number, message: PushMessage): Promise<PushSendResult> {
   // Abuse controls: blocked or over-cap users never send.
   try {
-    const check = await recordSendAttempt(db, userId, "push");
+    const check = await recordSendAttempt(db, userId, "push", { autoBlock: false });
     if (!check.allowed) {
       console.log(`[push] user=${userId} skipped: blocked or over send cap`);
       return { sent: 0, removed: 0, skipped: true };

@@ -177,6 +177,9 @@ const setup0 = await A.getPaymentsSetup.handler(ctx, {});
 check("payments setup reports not_connected without a Connect account", setup0.status === "not_connected" && setup0.chargesEnabled === false, JSON.stringify(setup0));
 
 // --- 5. Connect webhook: card payment records + idempotency ----------------------
+// The company's connected account (2026-12-19 audit: webhook events are
+// only attributed when event.account matches this).
+await db.update(schema.settings).set({ stripeConnectAccountId: "acct_test" }).where(eq(schema.settings.companyId, 1));
 const [inv1] = await db.insert(schema.invoices).values({ companyId: 1, invoiceNumber: "INV-W2-1", clientName: "Paying Pam", lineItemsJson: "[]", total: "500.00", status: "sent", issueDate: "2026-10-20" }).returning({ id: schema.invoices.id });
 await db.insert(schema.invoicePaymentAttempts).values({ companyId: 1, invoiceId: inv1!.id, stripeSessionId: "cs_test_1", amount: "500.00", status: "pending" });
 const cardEvent = JSON.stringify({ id: "evt_card_1", type: "checkout.session.completed", account: "acct_test", data: { object: { id: "cs_test_1", payment_intent: "pi_1", amount_total: 50000, payment_status: "paid", payment_method_types: ["card"], metadata: { type: "invoice_payment", invoice_id: String(inv1!.id), company_id: "1" } } } });
@@ -210,6 +213,8 @@ check("ACH settle records the payment with the ACH method", payments2.length ===
 // Subscription handler never sees invoice payments (two-account split):
 const subWh = await A.handleStripeWebhook.handler(ctx, { payload: cardEvent, signature: "t=1,v1=x" }).catch(() => null);
 check("subscription webhook does not record invoice payments", (await db.select().from(schema.payments).where(eq(schema.payments.invoiceId, inv1!.id))).length === 1 && subWh === null || subWh?.processed === false, JSON.stringify(subWh));
+
+await db.update(schema.settings).set({ stripeConnectAccountId: null }).where(eq(schema.settings.companyId, 1));
 
 // --- 6. Proposal analytics + hot proposal ---------------------------------------
 const jobId = (await db.insert(schema.jobs).values({ companyId: 1, clientName: "Hot Harry", clientEmail: "harry@example.com", jobAddress: "9 Pine St", jobType: "Bathroom remodel", jobDate: "2026-10-19", createdAt: now, updatedAt: now }).returning({ id: schema.jobs.id }))[0]!.id;

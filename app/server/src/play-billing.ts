@@ -15,9 +15,23 @@ import { defineAction, z, type Ctx } from "@hatch/space-sdk";
 import { eq, and } from "drizzle-orm";
 import * as schema from "./schema";
 import { privileged } from "@space/privileged";
-import { workspaceIdentity } from "./actions";
+import { platformDb, workspaceIdentity } from "./actions";
 
 type Db = ReturnType<Ctx["db"]>;
+
+// A purchase token belongs to ONE Crewkat account (2026-12-19 audit):
+// without this, the same token could grant premium to unlimited
+// accounts (shared/leaked token, or one buyer minting premium alts).
+async function assertPlayTokenOwnedBy(ctx: Ctx, db: Db, userId: number, purchaseToken: string) {
+  const recorded = (await db.select({ userId: schema.playBillingPurchases.userId }).from(schema.playBillingPurchases).where(eq(schema.playBillingPurchases.purchaseToken, purchaseToken)).limit(1))[0];
+  if (recorded && recorded.userId !== userId) throw new Error("This Google Play purchase is already linked to another Crewkat account.");
+  // authUsers is workspace-scoped through ctx.db — the linked-account
+  // lookup must run unscoped or another company's link is invisible.
+  const pdb = platformDb(ctx);
+  const linked = (await pdb.select({ id: schema.authUsers.id }).from(schema.authUsers).where(eq(schema.authUsers.playPurchaseToken, purchaseToken)).limit(1))[0]
+    ?? (await pdb.select({ id: schema.authUsers.id }).from(schema.authUsers).where(eq(schema.authUsers.playLifetimePurchaseToken, purchaseToken)).limit(1))[0];
+  if (linked && linked.id !== userId) throw new Error("This Google Play purchase is already linked to another Crewkat account.");
+}
 
 async function grantPlayPremium(db: Db, userId: number, verification: { orderId: string | null; expiryTimeMillis: string | null }, purchaseToken: string, sku: string) {
   const now = new Date();
@@ -98,6 +112,7 @@ export const playBillingActions = {
       const result = await ctx.executePrivileged(privileged.verifyPlayPurchase, { purchaseToken: args.purchaseToken, sku: args.sku });
       if (!result.configured) throw new Error("Google Play Billing is not connected yet. The owner needs to finish the Play Console setup first.");
       if (!result.verified || !result.active) throw new Error(result.error || "This Google Play purchase could not be verified.");
+      await assertPlayTokenOwnedBy(ctx, db, identity.workspaceUserId, args.purchaseToken);
       await grantPlayPremium(db, identity.workspaceUserId, result, args.purchaseToken, args.sku);
       const user = (await db.select({ subscriptionCurrentPeriodEnd: schema.authUsers.subscriptionCurrentPeriodEnd }).from(schema.authUsers).where(eq(schema.authUsers.id, identity.workspaceUserId)).limit(1))[0];
       ctx.invalidateQueries();
@@ -121,6 +136,7 @@ export const playBillingActions = {
       const result = await ctx.executePrivileged(privileged.verifyPlayLifetimePurchase, { purchaseToken: args.purchaseToken, sku: args.sku });
       if (!result.configured) throw new Error("Google Play Billing is not connected yet. The owner needs to finish the Play Console setup first.");
       if (!result.verified || !result.active) throw new Error(result.error || "This Google Play purchase could not be verified.");
+      await assertPlayTokenOwnedBy(ctx, db, identity.workspaceUserId, args.purchaseToken);
       await grantPlayLifetimePremium(db, identity.workspaceUserId, result, args.purchaseToken, args.sku);
       ctx.invalidateQueries();
       return { ok: true, tier: "premium" };

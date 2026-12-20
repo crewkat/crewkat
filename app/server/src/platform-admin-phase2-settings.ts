@@ -14,6 +14,8 @@ import { createHash, createHmac, randomBytes } from "node:crypto";
 import * as schema from "./schema";
 import {
   authUserShape,
+  clearAuthCodeAttempts,
+  recordAuthCodeAttempt,
   getPlatformSetting,
   issueSession,
   logAdminAction,
@@ -447,7 +449,14 @@ export const platformAdminPhase2SettingsActions = {
       if (user.deactivatedAt) throw new Error("This login has been deactivated by your company's admin. Contact them if this is a mistake.");
       const totp = (await db.select().from(schema.adminTotpSecrets).where(eq(schema.adminTotpSecrets.userId, user.id)).limit(1))[0];
       if (!totp?.verified) throw new Error("Two-factor authentication is not set up for this account.");
+      // Guess limit (2026-12-19 audit): 10 attempts per 5-minute pending
+      // window, recorded before checking so parallel guesses count too.
+      if (!(await recordAuthCodeAttempt(db, "auth-code:totp", user.id, new Date(Date.now() - 5 * 60_000)))) {
+        await db.update(schema.authSessions).set({ revokedAt: new Date() }).where(eq(schema.authSessions.id, pending.id));
+        throw new Error("That code is not valid. Check your authenticator app and try again.");
+      }
       if (!verifyTotpCode(totp.secret, args.code)) throw new Error("That code is not valid. Check your authenticator app and try again.");
+      await clearAuthCodeAttempts(db, "auth-code:totp", user.id);
       // Burn the pending proof, then issue the real session.
       await db.update(schema.authSessions).set({ revokedAt: new Date() }).where(eq(schema.authSessions.id, pending.id));
       const session = await issueSession(ctx, user.id);

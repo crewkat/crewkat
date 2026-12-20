@@ -119,7 +119,7 @@ export interface SendCheck {
  * account is blocked or the daily cap is reached. Auto-blocks the account
  * when the hourly count exceeds 3x the daily cap.
  */
-export async function recordSendAttempt(db: Db, userId: number, channel: "sms" | "push"): Promise<SendCheck> {
+export async function recordSendAttempt(db: Db, userId: number, channel: "sms" | "push", opts: { autoBlock?: boolean } = {}): Promise<SendCheck> {
   if (await isSenderBlocked(db, userId)) {
     return { allowed: false, reason: "Sending is blocked on this account." };
   }
@@ -133,6 +133,11 @@ export async function recordSendAttempt(db: Db, userId: number, channel: "sms" |
     bumpUsage(db, userId, channel, "hour", hourStart),
   ]);
   if (hourCount > 3 * cap) {
+    // Push attempts are charged to the RECIPIENT (sendPushToUser), so an
+    // auto-block there would let anyone get a victim blocked by flooding
+    // them with messages (2026-12-19 audit) — cap the pushes, but only
+    // auto-block on sender-charged channels (SMS).
+    if (opts.autoBlock === false) return { allowed: false, reason: `Daily ${channel} limit reached (${cap}/day).` };
     await db.insert(schema.blockedSenders)
       .values({ userId, reason: `Auto-blocked: ${hourCount} ${channel} sends in one hour (daily cap ${cap}).`, blockedBy: null, blockedAt: now })
       .onConflictDoNothing();

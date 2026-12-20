@@ -206,7 +206,13 @@ const notifsList2 = await (BaseActions.listNotifications as any).handler(ctx, {}
 check("markNotificationsRead clears unread", notifsList2.unreadCount === 0, String(notifsList2.unreadCount));
 
 // --- 8. Push plumbing --------------------------------------------------------------
-const sub = { endpoint: "https://fcm.test/push/abc123", p256dh: "p256dh-key", auth: "auth-secret" };
+// Real push-service endpoint + well-formed keys (2026-12-19 audit:
+// savePushSubscription rejects arbitrary hosts / junk keys as SSRF).
+const sub = {
+  endpoint: "https://fcm.googleapis.com/fcm/send/abc123",
+  p256dh: Buffer.concat([Buffer.from([0x04]), Buffer.alloc(64, 7)]).toString("base64url"),
+  auth: Buffer.alloc(16, 9).toString("base64url"),
+};
 await (BaseActions.savePushSubscription as any).handler(ctx, sub);
 await (BaseActions.savePushSubscription as any).handler(ctx, sub);
 const subs = await db.select().from(schema.pushSubscriptions);
