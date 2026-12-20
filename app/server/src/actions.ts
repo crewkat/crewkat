@@ -1128,9 +1128,12 @@ const fmtMoneyNum = (value: string | number): string => moneyNum(value).toFixed(
 // types, and notes are attacker-influenceable (lead forms, imported
 // CSVs), so neutralize a dangerous leading character with a ' prefix
 // (the spreadsheet renders the literal text, formula never runs).
+// Refinement: a leading -/+ on a PLAIN number ("-50.00", an exported
+// negative amount) is a number, not a formula — it is left alone so
+// legitimate negative totals still sum in the spreadsheet.
 export function csvCell(value: string | number): string {
   let s = String(value);
-  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+  if (/^[=@\t\r]/.test(s) || (/^[-+]/.test(s) && !/^[-+]?[\d.,]+$/.test(s))) s = `'${s}`;
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 export function toCsv(headers: string[], rows: Array<Array<string | number>>): string {
@@ -1909,7 +1912,7 @@ function wrapScopedQuery(target: any, scope: unknown, state = { applied: false }
   });
 }
 
-function workspaceDb(rawDb: any, companyId: number): any {
+export function workspaceDb(rawDb: any, companyId: number): any {
   return new Proxy(rawDb, {
     get(target, property) {
       if (property === "select") return (...selectionArgs: unknown[]) => {

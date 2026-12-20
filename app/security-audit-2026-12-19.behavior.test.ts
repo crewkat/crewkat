@@ -28,7 +28,10 @@ import { createClient } from "@libsql/client";
 import { drizzle } from "drizzle-orm/libsql";
 import { migrate } from "drizzle-orm/libsql/migrator";
 import { eq } from "drizzle-orm";
-import { BaseActions, googleAuth, s3EndpointProblem } from "./server/src/actions.ts";
+import { BaseActions, csvCell, googleAuth, hasAllowedUrlScheme, recordEmailSendAttempt, renderCampaignEmail, s3EndpointProblem, sanitizeCampaignHtml, workspaceDb } from "./server/src/actions.ts";
+import { recordSendAttempt } from "./server/src/platform-admin.ts";
+import { qbPathAllowed } from "./server/src/privileged.ts";
+import { decryptQbToken, encryptQbToken } from "./server/src/quickbooks.ts";
 import { totpCode } from "./server/src/platform-admin-phase2-settings.ts";
 import * as schema from "./server/src/schema.ts";
 import { PDFDocument } from "pdf-lib";
@@ -836,7 +839,7 @@ const signup600 = await actions.signUp.handler(publicCtx(), { name: "KDF Kate", 
 const kdfRow = (await db.select().from(schema.authUsers).where(eq(schema.authUsers.email, "kdf@test.com")).limit(1))[0]!;
 check("F-38: new password hashes are written at 600,000 iterations", signup600.ok === true && kdfRow.passwordIterations === 600_000, String(kdfRow.passwordIterations));
 const journalWs5 = JSON.parse(await readFile(join(import.meta.dir, "drizzle/meta/_journal.json"), "utf8"));
-check("F-39: newest migration is 0107_settings_company_unique", journalWs5.entries[journalWs5.entries.length - 1].tag === "0107_settings_company_unique", journalWs5.entries[journalWs5.entries.length - 1].tag);
+check("F-41: newest migration is 0107_settings_company_unique", journalWs5.entries[journalWs5.entries.length - 1].tag === "0107_settings_company_unique", journalWs5.entries[journalWs5.entries.length - 1].tag);
 
 // --- WS6 (infrastructure): F-06 / F-07 / F-08 / F-29 / F-33 / F-36 ----------
 
@@ -923,6 +926,138 @@ check("F-36: XFF is honored only from proxy-range/listed peers", serverSrc.inclu
 check("F-28: CSP ships report-only on the app shell (blob CSP already enforcing)", serverSrc.includes("content-security-policy-report-only"));
 check("F-07: server.mjs enforces a global blob-store cap with threshold alerts", serverSrc.includes("BLOB_STORE_CAP_BYTES") && serverSrc.includes("[crewkat][storage] ALERT"));
 check("F-32: [push] logs are gated behind CREWKAT_PUSH_DEBUG", (await readFile(join(import.meta.dir, "server/src/push.ts"), "utf8")).includes("CREWKAT_PUSH_DEBUG"));
+
+// --- WS7 (misc/data): F-21 / F-24 / F-27 / F-30 / F-31 / F-40 / F-41 --------
+// F-30: CSV formula injection — dangerous leading characters are
+// neutralized with a ' prefix; plain negative numbers stay numeric.
+check("F-30: = formula cell is neutralized", csvCell("=2+5+cmd|' /C calc'!A0") === "'=2+5+cmd|' /C calc'!A0", csvCell("=2+5+cmd|' /C calc'!A0"));
+check("F-30: + formula cell is neutralized", csvCell("+2+2") === "'+2+2", csvCell("+2+2"));
+check("F-30: - formula cell is neutralized", csvCell("-2+2") === "'-2+2", csvCell("-2+2"));
+check("F-30: @ formula cell is neutralized", csvCell("@SUM(1+1)") === "'@SUM(1+1)", csvCell("@SUM(1+1)"));
+check("F-30: tab-led cell is neutralized", csvCell("\t=2+2").startsWith("'"), csvCell("\t=2+2"));
+check("F-30: plain negative amount stays numeric", csvCell("-50.00") === "-50.00", csvCell("-50.00"));
+check("F-30: ordinary text is untouched", csvCell("Smith, John") === '"Smith, John"', csvCell("Smith, John"));
+
+// F-31: campaign custom HTML is sanitized; URL schemes are validated.
+const dirtyHtml = `<div onclick="steal()"><script>alert(1)</script><p style="color:red">Hello</p><form action="https://evil.example"><input type="text"></form><iframe src="https://evil.example"></iframe><a href="javascript:alert(1)">bad</a> <a href="https://example.com/ok">good</a></div>`;
+const cleanHtml = sanitizeCampaignHtml(dirtyHtml);
+check("F-31: script element stripped from customHtml", !cleanHtml.includes("<script") && !cleanHtml.includes("alert(1)"), cleanHtml);
+check("F-31: form and iframe stripped from customHtml", !cleanHtml.includes("<form") && !cleanHtml.includes("<iframe"), cleanHtml);
+check("F-31: event handler attribute stripped from customHtml", !cleanHtml.includes("onclick"), cleanHtml);
+check("F-31: javascript: href stripped from customHtml", !cleanHtml.includes("javascript:"), cleanHtml);
+check("F-31: benign markup and https link survive sanitizing", cleanHtml.includes("<p") && cleanHtml.includes("Hello") && cleanHtml.includes('href="https://example.com/ok"'), cleanHtml);
+const jsCta = renderCampaignEmail({ companyName: "Co", phone: "", serviceArea: "", accentColor: "#1f5a4a", headline: "Hi", bodyText: "Body", ctaLabel: "Click", ctaUrl: "javascript:alert(1)", imageUrl: null, customHtml: "", unsubscribeUrl: "https://example.com/u" });
+check("F-31: javascript: CTA never reaches the rendered href", !jsCta.html.includes("javascript:") && !jsCta.html.includes("Click"), jsCta.html.slice(0, 200));
+const okCta = renderCampaignEmail({ companyName: "Co", phone: "", serviceArea: "", accentColor: "#1f5a4a", headline: "Hi", bodyText: "Body", ctaLabel: "Click", ctaUrl: "https://example.com/go", imageUrl: null, customHtml: "", unsubscribeUrl: "https://example.com/u" });
+check("F-31: https CTA still renders", okCta.html.includes('href="https://example.com/go"'), okCta.html.slice(0, 200));
+check("F-31: scheme validator rejects javascript:/data:", !hasAllowedUrlScheme("javascript:alert(1)", ["https:", "http:"]) && !hasAllowedUrlScheme("data:text/html;base64,x", ["https:", "http:"]));
+check("F-31: scheme validator allows https and scheme-less hosts", hasAllowedUrlScheme("https://example.com", ["https:", "http:"]) && hasAllowedUrlScheme("example.com/reviews", ["https:", "http:"]));
+check("F-31: tel: allowed for CTA but not for web fields", hasAllowedUrlScheme("tel:+18135550100", ["https:", "http:", "tel:", "mailto:"]) && !hasAllowedUrlScheme("tel:+18135550100", ["https:", "http:"]));
+let settingsSchemaRejected = false;
+try {
+  (actions.updateSettings.request as any).parse({ ...settingsArgs, reviewUrl: "javascript:alert(1)" });
+} catch { settingsSchemaRejected = true; }
+check("F-31: updateSettings save schema rejects a javascript: reviewUrl", settingsSchemaRejected);
+let settingsSchemaAccepted = true;
+try {
+  (actions.updateSettings.request as any).parse({ ...settingsArgs, reviewUrl: "https://g.page/r/example/review", website: "stallions.example.com" });
+} catch { settingsSchemaAccepted = false; }
+check("F-31: updateSettings save schema accepts https and scheme-less URLs", settingsSchemaAccepted);
+let campaignSchemaRejected = false;
+try {
+  (actions.saveCampaign.request as any).parse({ id: null, name: "T", type: "promotion", ctaUrl: "data:text/html;base64,PHNjcmlwdD4=", recipientMode: "all" });
+} catch { campaignSchemaRejected = true; }
+check("F-31: saveCampaign schema rejects a data: CTA URL", campaignSchemaRejected);
+
+// F-40: the workspace insert proxy can never be redirected by a
+// payload companyId, in either insert branch; saveFollowUp validates
+// its linked IDs against the caller's company.
+const scopedDb3 = workspaceDb(db, 3);
+const trapRow = (await scopedDb3.insert(schema.clients).values({ companyId: 999, name: "Trap Client", email: "", phone: "", address: "", createdAt: now, updatedAt: now }).returning({ id: schema.clients.id, companyId: schema.clients.companyId }))[0]!;
+check("F-40: single insert with foreign companyId lands on the caller's company", trapRow.companyId === 3, `companyId=${trapRow.companyId}`);
+const trapRows = await scopedDb3.insert(schema.clients).values([
+  { companyId: 999, name: "Trap A", email: "", phone: "", address: "", createdAt: now, updatedAt: now },
+  { companyId: 2, name: "Trap B", email: "", phone: "", address: "", createdAt: now, updatedAt: now },
+]).returning({ id: schema.clients.id, companyId: schema.clients.companyId });
+check("F-40: array insert with foreign companyIds lands on the caller's company", trapRows.length === 2 && trapRows.every((r: any) => r.companyId === 3), JSON.stringify(trapRows.map((r: any) => r.companyId)));
+const foreignJob = (await db.insert(schema.jobs).values({ companyId: 2, clientName: "Foreign Job", jobAddress: "9 Far Ave", jobType: "Other", jobDate: "2026-12-20", createdAt: now, updatedAt: now }).returning({ id: schema.jobs.id }))[0]!;
+await throwsAsync("F-40: saveFollowUp with another company's job id rejects", () => actions.saveFollowUp.handler(ctxFor(owner1), { title: "Trap follow-up", jobId: foreignJob.id }), /linked job could not be found/);
+await throwsAsync("F-40: saveFollowUp with another company's user as assignee rejects", () => actions.saveFollowUp.handler(ctxFor(owner1), { title: "Trap follow-up", assigneeUserId: owner2.id }), /linked assignee could not be found/);
+const ownJob = (await db.insert(schema.jobs).values({ companyId: 1, clientName: "Own Job", jobAddress: "1 Main St", jobType: "Bath", jobDate: "2026-12-20", createdAt: now, updatedAt: now }).returning({ id: schema.jobs.id }))[0]!;
+const fuOk = await actions.saveFollowUp.handler(ctxFor(owner1), { title: "Legit follow-up", jobId: ownJob.id, assigneeUserId: owner1.id });
+check("F-40: saveFollowUp with own-company IDs still saves", typeof fuOk.id === "number" && fuOk.id > 0, JSON.stringify(fuOk));
+
+// F-41: duplicate settings rows are impossible; first-save upserts.
+// (A fresh company id: earlier sections may have deleted company 3's
+// data, so this check owns its fixture end to end.)
+await db.insert(schema.settings).values({ companyId: 7, companyName: "Seven Co", updatedAt: now });
+let duplicateSettingsRejected = false;
+try {
+  await db.insert(schema.settings).values({ companyId: 7, companyName: "Duplicate Co", updatedAt: now });
+} catch { duplicateSettingsRejected = true; }
+check("F-41: a second settings row for one company is rejected by the unique index", duplicateSettingsRejected);
+await actions.updateSettings.handler(ctxFor(owner3), { ...settingsArgs, companyName: "Company Three Renamed" });
+const settings3After = await db.select().from(schema.settings).where(eq(schema.settings.companyId, 3));
+check("F-41: repeated updateSettings upserts the single row", settings3After.length === 1 && settings3After[0]!.companyName === "Company Three Renamed", `rows=${settings3After.length} name=${settings3After[0]?.companyName}`);
+const settingsIndexes = (await client.execute("SELECT name, sql FROM sqlite_master WHERE type='index' AND tbl_name='settings'")).rows.map((r) => String((r as any).sql ?? ""));
+check("F-41: settings_company_id_unique index exists", settingsIndexes.some((s) => s.includes("settings_company_id_unique") || (s.toUpperCase().includes("UNIQUE") && s.includes("company_id"))), settingsIndexes.join(" | "));
+
+// F-24: QuickBooks tokens encrypt at rest; callback is rate-limited;
+// qbApiRequest paths are allowlisted.
+const qbCipher = encryptQbToken("qb-access-token-123");
+check("F-24: QB token is stored encrypted (enc:v1: prefix, no plaintext)", qbCipher.startsWith("enc:v1:") && !qbCipher.includes("qb-access-token-123"), qbCipher.slice(0, 24));
+check("F-24: QB token round-trips through decrypt", decryptQbToken(qbCipher) === "qb-access-token-123");
+check("F-24: legacy plaintext QB token still reads (pre-encryption rows)", decryptQbToken("legacy-plain-token") === "legacy-plain-token");
+check("F-24: tampered QB ciphertext decrypts to empty (forces reconnect)", decryptQbToken(`${qbCipher.slice(0, -4)}AAAA`) === "");
+check("F-24: qbApiRequest allowlist accepts the sync engine's paths", qbPathAllowed("/customer") && qbPathAllowed("/invoice/123") && qbPathAllowed("/companyinfo/4620816365431350") && qbPathAllowed("/query?query=select%20*%20from%20Customer%20startposition%201%20maxresults%20200"));
+check("F-24: qbApiRequest allowlist rejects traversal and foreign paths", !qbPathAllowed("/../admin") && !qbPathAllowed("/customer/../../admin") && !qbPathAllowed("/batch") && !qbPathAllowed("https://evil.example/") && !qbPathAllowed("/customer\\..\\admin"));
+const qbCbCtx = () => publicCtx(undefined, { clientIp: "198.51.100.99" });
+for (let i = 0; i < 30; i++) {
+  await actions.handleQuickBooksCallback.handler(qbCbCtx(), { code: "x", realmId: "1", state: "nonexistent-state" }).catch(() => null);
+}
+await throwsAsync("F-24: QuickBooks callback is rate-limited per IP", () => actions.handleQuickBooksCallback.handler(qbCbCtx(), { code: "x", realmId: "1", state: "nonexistent-state" }), /Too many QuickBooks connection attempts/);
+
+// F-21: email is a capped channel end to end.
+const capUser = await mkUser("Cap User", "cap@test.com", 5);
+await db.insert(schema.sendCaps).values({ userId: capUser.id, maxSmsPerDay: 50, maxPushPerDay: 100, maxEmailPerDay: 2, updatedAt: now });
+const capTry1 = await recordSendAttempt(db, capUser.id, "email");
+const capTry2 = await recordSendAttempt(db, capUser.id, "email");
+const capTry3 = await recordSendAttempt(db, capUser.id, "email");
+check("F-21: per-user email cap allows up to the cap and refuses beyond it", capTry1.allowed && capTry2.allowed && !capTry3.allowed, JSON.stringify([capTry1.allowed, capTry2.allowed, capTry3.allowed]));
+// Earlier sections already charged auth-code emails to the global
+// budget, so set the cap relative to the count already recorded:
+// exactly one more send fits, the next is refused.
+const priorGlobalHits = (await db.select({ id: schema.rateLimitEvents.id }).from(schema.rateLimitEvents).where(eq(schema.rateLimitEvents.scope, "email:global"))).length;
+await db.insert(schema.platformSettings).values({ key: "email_global_daily_cap", value: String(priorGlobalHits + 1), updatedAt: now });
+const budgetUser = await mkUser("Budget User", "budget@test.com", 6);
+const budgetTry1 = await recordEmailSendAttempt(db, budgetUser.id, 6);
+const budgetTry2 = await recordEmailSendAttempt(db, budgetUser.id, 6);
+check("F-21: global daily email budget refuses once exhausted", budgetTry1.allowed && !budgetTry2.allowed, JSON.stringify([budgetTry1.allowed, budgetTry2.allowed]));
+await db.delete(schema.platformSettings).where(eq(schema.platformSettings.key, "email_global_daily_cap"));
+// Public reset path: the per-IP limiter refuses after 20 requests/hour
+// from one IP (each individual request still answers with the uniform
+// { ok: true } shape until the limiter trips).
+const resetCtx = () => publicCtx(undefined, { clientIp: "198.51.100.123" });
+for (let i = 0; i < 20; i++) await actions.requestPasswordReset.handler(resetCtx(), { email: "ghost@test.com" });
+await throwsAsync("F-21: password reset path is rate-limited per IP", () => actions.requestPasswordReset.handler(resetCtx(), { email: "ghost@test.com" }), /Too many email requests/);
+// "Email me a copy": one send per address per link (linkF01 was signed
+// in section 10). First send succeeds, the repeat to the same address
+// is refused, a different address still gets its one copy.
+const copyCtx = () => publicCtx(async () => ({ delivery: "sent" }), { clientIp: "198.51.100.55" });
+const copy1 = await actions.emailDocumentLinkSignedCopy.handler(copyCtx(), { token: linkF01.token, email: "first@test.com", lang: "en" });
+check("F-21: first signed-copy email to an address sends", copy1.ok === true);
+await throwsAsync("F-21: second signed-copy email to the SAME address is refused", () => actions.emailDocumentLinkSignedCopy.handler(copyCtx(), { token: linkF01.token, email: "First@Test.com", lang: "en" }), /already emailed to that address/);
+const copy2 = await actions.emailDocumentLinkSignedCopy.handler(copyCtx(), { token: linkF01.token, email: "second@test.com", lang: "en" });
+check("F-21: a different address can still receive its one copy", copy2.ok === true);
+
+// F-27: server dist is uncommitted by design and server.mjs guards the
+// boot; the Office dist freshness gate exists.
+check("F-27: server.mjs refuses to boot without a built server bundle", serverSrc.includes("app/server/dist is missing") && serverSrc.includes("build:server"));
+check("F-27: server.mjs warns when the bundle is older than the source", serverSrc.includes("OLDER than app/server/src"));
+const gitignoreSrc = await readFile(join(import.meta.dir, "../.gitignore"), "utf8");
+check("F-27: app/server/dist is gitignored", gitignoreSrc.includes("app/server/dist/"));
+const officeCheckSrc = await readFile(join(import.meta.dir, "../scripts/check-office-dist.mjs"), "utf8");
+check("F-27: Office dist freshness gate exists and byte-compares", officeCheckSrc.includes("check-office-dist") && officeCheckSrc.includes("content differs") && officeCheckSrc.includes("HATCH_SPACES_BUILD_DRIVER"));
 
 console.log(failures === 0 ? "\nALL CHECKS PASSED" : `\n${failures} CHECK(S) FAILED`);
 process.exit(failures === 0 ? 0 : 1);
