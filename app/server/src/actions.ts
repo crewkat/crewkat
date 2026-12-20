@@ -1210,9 +1210,16 @@ async function restoreBackup(ctx: Ctx, backup: BackupPayload) {
   for (const table of BACKUP_TABLES) if (!Array.isArray(backup.tables[table])) throw new Error("This backup is incomplete.");
 
   const allowedColumns = new Map<string, Set<string>>();
+  const presentTables: string[] = [];
   for (const table of BACKUP_TABLES) {
     const columns = await db.all(sql.raw(`PRAGMA table_info("${table}")`)) as Array<{ name: string }>;
     allowedColumns.set(table, new Set(columns.map((column) => column.name)));
+    // A backup table that no longer exists in the live schema (e.g.
+    // marketplace_requests, dropped by migration 0066) contributes no
+    // rows and is skipped — the same treatment createCompanyBackup
+    // gives it. Without this, restore failed outright on current DBs.
+    if (columns.length > 0) presentTables.push(table);
+    if (!presentTables.includes(table)) continue;
     for (const row of backup.tables[table] ?? []) {
       if (!row || typeof row !== "object" || Array.isArray(row)) throw new Error("This backup contains an invalid record.");
       for (const [column, value] of Object.entries(row)) {
@@ -1243,8 +1250,8 @@ async function restoreBackup(ctx: Ctx, backup: BackupPayload) {
   await db.run(sql.raw("PRAGMA foreign_keys = OFF"));
   await db.run(sql.raw("BEGIN IMMEDIATE"));
   try {
-    for (const table of [...BACKUP_TABLES].reverse()) await db.run(sql.raw(`DELETE FROM "${table}"`));
-    for (const table of BACKUP_TABLES) {
+    for (const table of [...presentTables].reverse()) await db.run(sql.raw(`DELETE FROM "${table}"`));
+    for (const table of presentTables) {
       for (const row of backup.tables[table] ?? []) {
         const entries = Object.entries(row);
         if (!entries.length) continue;
