@@ -63,7 +63,7 @@ const entries: Array<{ idx: number; when: number; tag: string }> = journal.entri
 const last = entries[entries.length - 1]!;
 const maxBefore = Math.max(...entries.slice(0, -1).map((e) => e.when));
 check("newest migration when is strictly greater than every earlier entry", last.when > maxBefore, `last=${last.when} maxBefore=${maxBefore}`);
-check("newest migration tag is 0104_play_lifetime", last.tag === "0104_play_lifetime", last.tag);
+check("newest migration tag is 0105_photo_shared_with_client", last.tag === "0105_photo_shared_with_client", last.tag);
 check("newest migration idx is 103", last.idx === 103, String(last.idx));
 
 // --- 2. Scratch DB + migrations --------------------------------------------------

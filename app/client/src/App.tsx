@@ -13179,6 +13179,11 @@ function PhotoCard({
       api.togglePhotoSocial({ id: photo.id, excludeFromSocial }),
     onSuccess: () => client.invalidateQueries({ queryKey: ["job", jobId] }),
   });
+  const clientShare = useMutation({
+    mutationFn: (sharedWithClient: boolean) =>
+      api.togglePhotoClientShare({ id: photo.id, sharedWithClient }),
+    onSuccess: () => client.invalidateQueries({ queryKey: ["job", jobId] }),
+  });
   const update = useMutation({
     mutationFn: (v: { caption: string; stage: Stage; galleryPick: boolean }) =>
       api.updatePhoto({ id: photo.id, ...v }),
@@ -13261,6 +13266,14 @@ function PhotoCard({
             onChange={(e) => social.mutate(e.target.checked)}
           />
           <span>{lang === "es" ? "No usar en redes" : "Not for social"}</span>
+        </label>
+        <label>
+          <input
+            type="checkbox"
+            checked={photo.sharedWithClient}
+            onChange={(e) => clientShare.mutate(e.target.checked)}
+          />
+          <span>{lang === "es" ? "Compartir con el cliente" : "Share with client"}</span>
         </label>
         <button onClick={onAnnotate}>{t.annotations}</button>
       </div>

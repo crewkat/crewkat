@@ -74,6 +74,11 @@ export const photos = sqliteTable("photos", {
   galleryPick: integer("gallery_pick", { mode: "boolean" }).notNull().default(false),
   annotatedFromId: integer("annotated_from_id"),
   excludeFromSocial: integer("exclude_from_social", { mode: "boolean" }).notNull().default(false),
+  // 0105 (F-11): dedicated client-portal visibility, mirroring
+  // jobFiles.sharedWithClient. Column default true preserves the portal
+  // behavior of photos that existed before the flag; addPhoto opts new
+  // uploads OUT (writes false) until the contractor shares them.
+  sharedWithClient: integer("shared_with_client", { mode: "boolean" }).notNull().default(true),
   capturedAt: integer("captured_at", { mode: "timestamp_ms" }),
   createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
 });
