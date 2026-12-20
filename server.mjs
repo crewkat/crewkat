@@ -34,9 +34,9 @@
 //                        consumed by the privileged handlers (email, billing).
 
 import { createServer } from "node:http";
-import { randomUUID } from "node:crypto";
+import { createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { join, resolve, sep } from "node:path";
-import { mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { createClient } from "@libsql/client";
 import { drizzle } from "drizzle-orm/libsql";
 import { migrate } from "drizzle-orm/libsql/migrator";
@@ -75,6 +75,88 @@ function safeBlobPath(key) {
 
 const metaPathFor = (filePath) => `${filePath}.meta.json`;
 
+// ---------------------------------------------------------------------------
+// Blob URL signing (security audit 2026-12-19, F-05): a non-marketplace
+// blob URL is a short-lived signed capability, not a permanent public
+// link. getUrl() appends ?exp=&sig= (HMAC-SHA256 over key + expiry);
+// serveBlob refuses unsigned, tampered, or expired URLs, so revoking a
+// portal/document link now effectively revokes the blob URLs it handed
+// out once they age out. Marketplace listing photos are public by
+// design and stay unsigned. Payloads regenerate URLs on every fetch, so
+// the 30-day TTL never strands a live screen. The signing key comes
+// from BLOB_SIGNING_SECRET / SESSION_IP_SALT when set, otherwise a
+// random key generated once and persisted on the data disk (deleting
+// that file rotates the key and invalidates outstanding URLs).
+// ---------------------------------------------------------------------------
+const BLOB_URL_TTL_SECONDS = 30 * 24 * 3600;
+let blobSigningKey = (process.env.BLOB_SIGNING_SECRET || "").trim() || (process.env.SESSION_IP_SALT || "").trim();
+if (!blobSigningKey) {
+  const keyPath = join(DATA_DIR, ".blob-signing-key");
+  try {
+    blobSigningKey = (await readFile(keyPath, "utf8")).trim();
+  } catch {
+    blobSigningKey = "";
+  }
+  if (!blobSigningKey) {
+    blobSigningKey = randomBytes(32).toString("hex");
+    await mkdir(DATA_DIR, { recursive: true });
+    await writeFile(keyPath, blobSigningKey, { mode: 0o600 });
+    try { await chmod(keyPath, 0o600); } catch { /* best effort */ }
+    console.log(`[crewkat] generated a blob URL signing key at ${keyPath}`);
+  }
+}
+
+function isPublicBlobKey(key) {
+  return typeof key === "string" && key.startsWith("marketplace/");
+}
+
+function signBlobUrl(key, exp) {
+  return createHmac("sha256", blobSigningKey).update(`${key}\n${exp}`).digest("base64url");
+}
+
+function verifyBlobSignature(key, expRaw, sigRaw) {
+  if (!expRaw || !sigRaw) return false;
+  const exp = Number(expRaw);
+  if (!Number.isInteger(exp) || exp < Math.floor(Date.now() / 1000)) return false;
+  const expected = Buffer.from(signBlobUrl(key, exp));
+  const given = Buffer.from(String(sigRaw));
+  return expected.length === given.length && timingSafeEqual(expected, given);
+}
+
+function signedBlobUrl(base, key) {
+  if (isPublicBlobKey(key)) return base;
+  const exp = Math.floor(Date.now() / 1000) + BLOB_URL_TTL_SECONDS;
+  return `${base}?exp=${exp}&sig=${signBlobUrl(key, exp)}`;
+}
+
+// Types that may be served from blob storage under their own name
+// (mirrors SAFE_SERVE_CONTENT_TYPES in app/server/src/blobTypes.ts).
+// Anything else stored — text/html, image/svg+xml, unknown types from
+// legacy rows or restored backups — is served as
+// application/octet-stream so it can never render as a page or script
+// on this origin (F-03).
+const SAFE_BLOB_SERVE_TYPES = new Set([
+  "image/jpeg", "image/png", "image/webp", "image/gif",
+  "application/pdf",
+  "audio/webm", "video/webm", "audio/mp4", "audio/x-m4a", "video/mp4", "video/quicktime",
+  "audio/mpeg", "audio/ogg", "video/ogg", "audio/wav", "audio/x-wav",
+]);
+
+function safeBlobContentType(stored) {
+  const normalized = String(stored || "").split(";")[0].trim().toLowerCase();
+  return SAFE_BLOB_SERVE_TYPES.has(normalized) ? normalized : "application/octet-stream";
+}
+
+function blobResponseHeaders(key, contentType, size) {
+  return {
+    "content-type": contentType,
+    "content-length": size,
+    "cache-control": isPublicBlobKey(key) ? "public, max-age=3600" : "private, max-age=3600",
+    "x-content-type-options": "nosniff",
+    "content-security-policy": "default-src 'none'; sandbox",
+  };
+}
+
 const blobs = {
   async put(key, data, options = {}) {
     const filePath = safeBlobPath(key);
@@ -102,8 +184,8 @@ const blobs = {
       .split("/")
       .map((segment) => encodeURIComponent(segment))
       .join("/");
-    if (PUBLIC_URL) return `${PUBLIC_URL}/blobs/${encoded}`;
-    return `/blobs/${encoded}`;
+    if (PUBLIC_URL) return signedBlobUrl(`${PUBLIC_URL}/blobs/${encoded}`, key);
+    return signedBlobUrl(`/blobs/${encoded}`, key);
   },
 
   async get(key) {
@@ -864,10 +946,30 @@ async function serveStatic(res, urlPath) {
   return sendFile(res, join(MARKETING_DIST, "404.html"), undefined, 404);
 }
 
-async function serveBlob(res, urlPath) {
+function blobKeyFromPath(urlPath) {
+  const encodedKey = urlPath.slice("/blobs/".length);
+  return encodedKey
+    .split("/")
+    .map((segment) => {
+      try {
+        return decodeURIComponent(segment);
+      } catch {
+        return segment;
+      }
+    })
+    .join("/");
+}
+
+async function serveBlob(res, urlPath, searchParams) {
   const encodedKey = urlPath.slice("/blobs/".length);
   if (!encodedKey) {
     res.writeHead(400);
+    res.end();
+    return;
+  }
+  const key = blobKeyFromPath(urlPath);
+  if (!isPublicBlobKey(key) && !verifyBlobSignature(key, searchParams?.get("exp"), searchParams?.get("sig"))) {
+    res.writeHead(403, { "x-content-type-options": "nosniff" });
     res.end();
     return;
   }
@@ -887,19 +989,14 @@ async function serveBlob(res, urlPath) {
     res.end();
     return;
   }
-  let contentType = mimeFor(filePath);
+  let storedType = mimeFor(filePath);
   try {
     const meta = JSON.parse(await readFile(metaPathFor(filePath), "utf8"));
-    if (meta?.contentType) contentType = meta.contentType;
+    if (meta?.contentType) storedType = meta.contentType;
   } catch {
     // fall back to extension-based type
   }
-  res.writeHead(200, {
-    "content-type": contentType,
-    "content-length": bytes.length,
-    "cache-control": "public, max-age=3600",
-    "x-content-type-options": "nosniff",
-  });
+  res.writeHead(200, blobResponseHeaders(key, safeBlobContentType(storedType), bytes.length));
   res.end(bytes);
 }
 
@@ -1425,6 +1522,12 @@ const server = createServer(async (req, res) => {
     if ((req.method === "GET" || req.method === "HEAD") && path.startsWith("/blobs/")) {
       if (req.method === "HEAD") {
         const encodedKey = path.slice("/blobs/".length);
+        const key = blobKeyFromPath(path);
+        if (!isPublicBlobKey(key) && !verifyBlobSignature(key, url.searchParams.get("exp"), url.searchParams.get("sig"))) {
+          res.writeHead(403, { "x-content-type-options": "nosniff" });
+          res.end();
+          return;
+        }
         try {
           const metadata = await blobs.head(encodedKey);
           if (!metadata) {
@@ -1432,11 +1535,7 @@ const server = createServer(async (req, res) => {
             res.end();
             return;
           }
-          res.writeHead(200, {
-            "content-type": metadata.contentType,
-            "content-length": metadata.size,
-            "x-content-type-options": "nosniff",
-          });
+          res.writeHead(200, blobResponseHeaders(key, safeBlobContentType(metadata.contentType), metadata.size));
           res.end();
         } catch {
           res.writeHead(400);
@@ -1444,7 +1543,7 @@ const server = createServer(async (req, res) => {
         }
         return;
       }
-      await serveBlob(res, path);
+      await serveBlob(res, path, url.searchParams);
       return;
     }
 
