@@ -36,7 +36,7 @@ await migrate(db, { migrationsFolder: "./drizzle" });
 // --- 2. Migration check ------------------------------------------------------
 const journal = await import("./drizzle/meta/_journal.json");
 const last = journal.entries[journal.entries.length - 1];
-check("newest migration tag is 0105_photo_shared_with_client", last.tag === "0105_photo_shared_with_client", last.tag);
+check("newest migration tag is 0106_totp_replay_and_recovery", last.tag === "0106_totp_replay_and_recovery", last.tag);
 
 // Verify tables exist by inserting.
 const now = new Date();

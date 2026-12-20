@@ -36,7 +36,7 @@ const A = BaseActions as any;
 const journal = JSON.parse(await readFile(join("drizzle", "meta", "_journal.json"), "utf8"));
 const entries: Array<{ idx: number; when: number; tag: string }> = journal.entries;
 const last = entries[entries.length - 1]!;
-check("newest migration tag is 0105_photo_shared_with_client", last.tag === "0105_photo_shared_with_client", last.tag);
+check("newest migration tag is 0106_totp_replay_and_recovery", last.tag === "0106_totp_replay_and_recovery", last.tag);
 check("newest migration idx is 104", last.idx === 104, String(last.idx));
 check("0105 when is 1791739700000", last.when === 1791739700000, String(last.when));
 check("newest journal when exceeds every earlier entry", last.when > Math.max(...entries.slice(0, -1).map((e) => e.when)), `last=${last.when}`);

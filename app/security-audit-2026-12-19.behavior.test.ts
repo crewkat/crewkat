@@ -581,7 +581,7 @@ const uploadedF11 = await actions.addPhoto.handler(ctxFor(owner2), { jobId: jobF
 const uploadedRowF11 = (await db.select().from(schema.photos).where(eq(schema.photos.id, uploadedF11.id)).limit(1))[0]!;
 check("F-11: new photo uploads default to NOT shared with the client", uploadedRowF11.sharedWithClient === false);
 const journalF11 = JSON.parse(await readFile(join(import.meta.dir, "drizzle/meta/_journal.json"), "utf8"));
-check("F-11: newest migration is 0105_photo_shared_with_client", journalF11.entries[journalF11.entries.length - 1].tag === "0105_photo_shared_with_client", journalF11.entries[journalF11.entries.length - 1].tag);
+check("F-11: migration 0105_photo_shared_with_client is in the journal", journalF11.entries.some((e: any) => e.tag === "0105_photo_shared_with_client"));
 const sqlF11 = await readFile(join(import.meta.dir, "drizzle/0105_photo_shared_with_client.sql"), "utf8");
 check("F-11: migration adds photos.shared_with_client defaulting shared (existing rows keep portal behavior)", sqlF11.includes("shared_with_client") && sqlF11.includes("DEFAULT 1"));
 

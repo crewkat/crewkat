@@ -212,15 +212,18 @@ check("require toggle on", reqOn.ok === true && reqOn.required === true);
 const reqRow = (await db.select().from(schema.platformSettings).where(eq(schema.platformSettings.key, "admin_2fa_required")).limit(1))[0];
 check("require toggle persisted", reqRow?.value === "1");
 
-// Disable: self.
-await actions.adminTotpDisable.handler(ctxFor(supportRow), {});
+// Disable: self. F-39: disabling now requires a step-up (the caller's
+// password or a current TOTP code) — a bare call is refused.
+await throwsAsync("disable without a step-up is refused (F-39)", () => actions.adminTotpDisable.handler(ctxFor(supportRow), {}), /password or a current authenticator code/);
+await throwsAsync("disable with a wrong password is refused (F-39)", () => actions.adminTotpDisable.handler(ctxFor(supportRow), { password: "wrongpassword1" }), /password or a current authenticator code/);
+await actions.adminTotpDisable.handler(ctxFor(supportRow), { password: "password1234" });
 const st3 = await actions.adminTotpStatus.handler(ctxFor(supportRow), {});
 check("self disable clears enrollment", st3.enrolled === false && st3.verified === false);
 // Disable: admin for another user; non-admin cannot disable others.
 const start2 = await actions.adminTotpSetupStart.handler(ctxFor(supportRow), {});
 await actions.adminTotpSetupVerify.handler(ctxFor(supportRow), { code: totpCode(start2.secret) });
 await throwsAsync("support cannot disable another user's 2FA", () => actions.adminTotpDisable.handler(ctxFor(supportRow), { userId: adminRow.id }));
-await actions.adminTotpDisable.handler(ctxFor(adminRow), { userId: supportRow.id });
+await actions.adminTotpDisable.handler(ctxFor(adminRow), { userId: supportRow.id, password: "password1234" });
 const st4 = await actions.adminTotpStatus.handler(ctxFor(supportRow), {});
 check("admin disable clears another user's enrollment", st4.enrolled === false);
 
