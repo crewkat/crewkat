@@ -439,6 +439,102 @@ try {
   serverProc.kill();
 }
 
+// --- 10. Payments integrity (deep-audit F-04/F-16/F-18/F-19/F-23) -----------------
+const baseStripeEvent = {
+  userId: null, customerId: null, subscriptionId: null, subscriptionStatus: null,
+  currentPeriodEnd: null, cancelAtPeriodEnd: false, checkoutType: null, plan: null,
+  listingId: null, companyId: null, packSize: null, stripeSessionId: null,
+  invoiceId: null, paymentIntentId: null, amountTotalCents: null,
+  paymentMethodType: null, paymentStatus: null, connectAccountId: null, priceId: null,
+  expectedAmountCents: null, discountCents: null, amountRefundedCents: null,
+  chargeId: null, disputeStatus: null,
+};
+let evtSeq = 0;
+const stripeEvent = (over: Record<string, unknown>) => ({ ...baseStripeEvent, eventId: `evt_pay_${++evtSeq}`, ...over });
+const subWebhookCtx = (event: Record<string, unknown>) => publicCtx(async () => event);
+const userRow = async (id: number) => (await db.select().from(schema.authUsers).where(eq(schema.authUsers.id, id)).limit(1))[0]!;
+
+// (a) Non-subscription failure/abandon events never strip Premium.
+const premUser = await mkUser("Premium Pat", "pat@test.com", 1, { tier: "premium", subscriptionStatus: "active", stripeCustomerId: "cus_pat", stripeSubscriptionId: "sub_pat" });
+await actions.handleStripeWebhook.handler(subWebhookCtx(stripeEvent({ eventType: "checkout.session.expired", userId: premUser.id, customerId: "cus_pat" })), { payload: "x", signature: "y" });
+let patRow = await userRow(premUser.id);
+check("F-04: checkout.session.expired leaves a premium user's tier alone", patRow.tier === "premium" && patRow.subscriptionStatus === "active", `${patRow.tier}/${patRow.subscriptionStatus}`);
+await actions.handleStripeWebhook.handler(subWebhookCtx(stripeEvent({ eventType: "payment_intent.payment_failed", userId: premUser.id, customerId: "cus_pat", paymentIntentId: "pi_fail" })), { payload: "x", signature: "y" });
+patRow = await userRow(premUser.id);
+check("F-04: payment_intent.payment_failed leaves a premium user's tier alone", patRow.tier === "premium" && patRow.subscriptionStatus === "active", `${patRow.tier}/${patRow.subscriptionStatus}`);
+
+// (b) subscription.deleted only downgrades the CURRENT subscription —
+// and never a founding (lifetime) member.
+const founderUser = await mkUser("Founder Fran", "fran@test.com", 1, { tier: "premium", subscriptionStatus: "founding_member", stripeCustomerId: "cus_fran", stripeSubscriptionId: "sub_fran_current" });
+await actions.handleStripeWebhook.handler(subWebhookCtx(stripeEvent({ eventType: "customer.subscription.deleted", userId: founderUser.id, customerId: "cus_fran", subscriptionId: "sub_unrelated_old", subscriptionStatus: "canceled" })), { payload: "x", signature: "y" });
+const franRow = await userRow(founderUser.id);
+check("F-04: founding member keeps founding status after subscription.deleted for an unrelated subscription", franRow.tier === "premium" && franRow.subscriptionStatus === "founding_member", `${franRow.tier}/${franRow.subscriptionStatus}`);
+await actions.handleStripeWebhook.handler(subWebhookCtx(stripeEvent({ eventType: "customer.subscription.deleted", userId: premUser.id, customerId: "cus_pat", subscriptionId: "sub_some_old_one", subscriptionStatus: "canceled" })), { payload: "x", signature: "y" });
+patRow = await userRow(premUser.id);
+check("F-04: premium user survives subscription.deleted for an unrelated subscription", patRow.tier === "premium" && patRow.subscriptionStatus === "active", `${patRow.tier}/${patRow.subscriptionStatus}`);
+await actions.handleStripeWebhook.handler(subWebhookCtx(stripeEvent({ eventType: "customer.subscription.deleted", userId: premUser.id, customerId: "cus_pat", subscriptionId: "sub_pat", subscriptionStatus: "canceled" })), { payload: "x", signature: "y" });
+patRow = await userRow(premUser.id);
+check("F-04: subscription.deleted for the current subscription still downgrades", patRow.tier === "free", patRow.tier);
+
+// (c) checkout.session.completed with payment_status "unpaid" grants
+// nothing — no bump, no credits, no founding lifetime.
+const bumpListing = (await db.insert(schema.marketplaceListings).values({
+  companyId: 1, title: "Unpaid bump", category: "plumbing", serviceArea: "Tampa", companyName: "Company One",
+}).returning())[0]!;
+await actions.handleStripeWebhook.handler(subWebhookCtx(stripeEvent({ eventType: "checkout.session.completed", checkoutType: "listing_bump", listingId: bumpListing.id, companyId: 1, stripeSessionId: "cs_unpaid_bump", paymentStatus: "unpaid", amountTotalCents: 500 })), { payload: "x", signature: "y" });
+const bumpAfter = (await db.select().from(schema.marketplaceListings).where(eq(schema.marketplaceListings.id, bumpListing.id)).limit(1))[0]!;
+const bumpRows = await db.select().from(schema.listingBumpPurchases).where(eq(schema.listingBumpPurchases.listingId, bumpListing.id));
+check("F-16: unpaid checkout grants no listing bump", bumpAfter.featuredUntil === null && bumpRows.length === 0);
+await actions.handleStripeWebhook.handler(subWebhookCtx(stripeEvent({ eventType: "checkout.session.completed", checkoutType: "credit_pack", packSize: 5, companyId: 2, stripeSessionId: "cs_unpaid_pack", paymentStatus: "unpaid", amountTotalCents: 900 })), { payload: "x", signature: "y" });
+const creditsAfterUnpaid = (await db.select().from(schema.marketplaceCredits).where(eq(schema.marketplaceCredits.companyId, 2)).limit(1))[0];
+check("F-16: unpaid checkout grants no credit pack", !creditsAfterUnpaid || creditsAfterUnpaid.balance === 0, JSON.stringify(creditsAfterUnpaid));
+const hopefulUser = await mkUser("Hopeful Hank", "hank@test.com", 2);
+await actions.handleStripeWebhook.handler(subWebhookCtx(stripeEvent({ eventType: "checkout.session.completed", plan: "founding_member", userId: hopefulUser.id, customerId: "cus_hank", paymentStatus: "unpaid", amountTotalCents: 14900, expectedAmountCents: 14900 })), { payload: "x", signature: "y" });
+let hankRow = await userRow(hopefulUser.id);
+check("F-16: unpaid checkout grants no founding lifetime", hankRow.tier === "free" && hankRow.subscriptionStatus !== "founding_member", `${hankRow.tier}/${hankRow.subscriptionStatus}`);
+// Symmetrically, the async settle event DOES grant (paid + right amount).
+await actions.handleStripeWebhook.handler(subWebhookCtx(stripeEvent({ eventType: "checkout.session.async_payment_succeeded", plan: "founding_member", userId: hopefulUser.id, customerId: "cus_hank", paymentStatus: "paid", amountTotalCents: 14900, expectedAmountCents: 14900 })), { payload: "x", signature: "y" });
+hankRow = await userRow(hopefulUser.id);
+check("F-16: async_payment_succeeded grants founding lifetime once the money lands", hankRow.tier === "premium" && hankRow.subscriptionStatus === "founding_member", `${hankRow.tier}/${hankRow.subscriptionStatus}`);
+// Wrong amount (even paid) grants nothing.
+const wrongAmtUser = await mkUser("Wrong Amount Wendy", "wendy@test.com", 2);
+await actions.handleStripeWebhook.handler(subWebhookCtx(stripeEvent({ eventType: "checkout.session.completed", plan: "founding_member", userId: wrongAmtUser.id, customerId: "cus_wendy", paymentStatus: "paid", amountTotalCents: 100, expectedAmountCents: 14900 })), { payload: "x", signature: "y" });
+const wendyRow = await userRow(wrongAmtUser.id);
+check("F-16: paid checkout with the wrong amount grants no founding lifetime", wendyRow.tier === "free" && wendyRow.subscriptionStatus !== "founding_member", `${wendyRow.tier}/${wendyRow.subscriptionStatus}`);
+
+// (e) Concurrent duplicate delivery of the same event processes once.
+const dupEvent = stripeEvent({ eventType: "checkout.session.completed", checkoutType: "credit_pack", packSize: 5, companyId: 3, stripeSessionId: "cs_dup_concurrent", paymentStatus: "paid", amountTotalCents: 900 });
+const [dupR1, dupR2] = await Promise.all([
+  actions.handleStripeWebhook.handler(subWebhookCtx(dupEvent), { payload: "x", signature: "y" }),
+  actions.handleStripeWebhook.handler(subWebhookCtx(dupEvent), { payload: "x", signature: "y" }),
+]);
+check("F-23: concurrent duplicate webhook delivery processes exactly once", [dupR1, dupR2].filter((r: any) => r.processed).length === 1 && [dupR1, dupR2].filter((r: any) => r.duplicate).length === 1, JSON.stringify([dupR1, dupR2]));
+const dupBal = (await db.select().from(schema.marketplaceCredits).where(eq(schema.marketplaceCredits.companyId, 3)).limit(1))[0];
+check("F-23: concurrent duplicate credits the balance once (+5)", dupBal?.balance === 5, `balance=${dupBal?.balance}`);
+
+// (f) A full refund of the founding charge reverses the entitlement.
+await actions.handleStripeWebhook.handler(subWebhookCtx(stripeEvent({ eventType: "charge.refunded", customerId: "cus_fran", chargeId: "ch_fran", paymentIntentId: "pi_fran", amountTotalCents: 14900, amountRefundedCents: 14900 })), { payload: "x", signature: "y" });
+const franAfterRefund = await userRow(founderUser.id);
+check("F-19: full refund of a founding purchase reverses the entitlement", franAfterRefund.tier === "free" && franAfterRefund.subscriptionStatus === "refunded", `${franAfterRefund.tier}/${franAfterRefund.subscriptionStatus}`);
+
+// (d) Play lifetime grant refuses the 101st founding grant — the
+// purchase stays recorded and the cap hit is surfaced, not granted.
+const fmSeed = Array.from({ length: 100 }, (_, i) => ({
+  companyId: 1, name: `Seed Founder ${i + 1}`, email: `seedfounder${i + 1}@test.com`,
+  passwordHash: "x", passwordSalt: "y", emailVerifiedAt: now, createdAt: now, updatedAt: now,
+  tier: "premium" as const, subscriptionStatus: "founding_member",
+}));
+await db.insert(schema.authUsers).values(fmSeed);
+const lateUser = await mkUser("Late Larry", "larry@test.com", 1);
+await throwsAsync("F-18: Play lifetime purchase past the founding cap is refused", () =>
+  actions.verifyPlayLifetimePurchase.handler(playCtx(lateUser), { purchaseToken: "lifetime-token-101", sku: "crewkat_premium_lifetime" }), /100 founding/);
+const larryRow = await userRow(lateUser.id);
+check("F-18: cap-hit Play buyer is NOT granted founding premium", larryRow.tier === "free" && larryRow.subscriptionStatus !== "founding_member", `${larryRow.tier}/${larryRow.subscriptionStatus}`);
+const larryPurchase = (await db.select().from(schema.playBillingPurchases).where(eq(schema.playBillingPurchases.purchaseToken, "lifetime-token-101")).limit(1))[0];
+check("F-18: cap-hit Play purchase stays recorded for refund/manual handling", !!larryPurchase && larryPurchase.userId === lateUser.id);
+const capEvents = await db.select().from(schema.subscriptionEvents).where(eq(schema.subscriptionEvents.userId, lateUser.id));
+check("F-18: cap hit is surfaced as a founding_cap_reached event", capEvents.some((e) => e.eventType === "founding_cap_reached"), JSON.stringify(capEvents.map((e) => e.eventType)));
+
 // Structural: server.mjs OG/company lookups and XFF handling.
 const serverMjs = await readFile(join(import.meta.dir, "..", "server.mjs"), "utf8");
 check("server.mjs has no settings id=1 lookup", !serverMjs.includes("FROM settings WHERE id = 1"));
