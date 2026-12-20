@@ -38,7 +38,7 @@ import {
   shiftDateKey,
   todayKey,
 } from "./wave1";
-import { getQbConnection, runQuickBooksSync } from "./quickbooks";
+import { encryptQbToken, getQbConnection, runQuickBooksSync } from "./quickbooks";
 import {
   buildWorkSummaryContent,
   buildWorkSummaryNarrative,
@@ -861,6 +861,24 @@ async function checkGoogleSignInRateLimit(ctx: Ctx): Promise<void> {
     throw new Error("Too many sign-in attempts from this network. Try again in 15 minutes.");
   }
   await db.insert(schema.rateLimitEvents).values({ scope: "google-signin:ip", key: ip, occurredAt: new Date() });
+}
+
+// F-24: QuickBooks OAuth callback rate limit — the callback is a
+// public action whose only credential was the single-use state token;
+// cap attempts per source IP so state guessing / callback hammering
+// stays bounded. Legit connects are one or two attempts per human.
+const QB_CALLBACK_IP_LIMIT_PER_HOUR = 30;
+async function checkQbCallbackRateLimit(ctx: Ctx): Promise<void> {
+  const db = ctx.db<typeof schema>();
+  const now = Date.now();
+  const ip = ((ctx as { clientIp?: string }).clientIp ?? "").trim() || "unknown";
+  const windowStart = new Date(now - 3_600_000);
+  const hits = await db.select({ id: schema.rateLimitEvents.id }).from(schema.rateLimitEvents)
+    .where(and(eq(schema.rateLimitEvents.scope, "qb-callback:ip"), eq(schema.rateLimitEvents.key, ip), gte(schema.rateLimitEvents.occurredAt, windowStart)));
+  if (hits.length >= QB_CALLBACK_IP_LIMIT_PER_HOUR) {
+    throw new Error("Too many QuickBooks connection attempts from this network. Try again later.");
+  }
+  await db.insert(schema.rateLimitEvents).values({ scope: "qb-callback:ip", key: ip, occurredAt: new Date() });
 }
 
 // ---- Google Sign-In (Identity Services ID tokens) ----
@@ -9374,6 +9392,10 @@ if(quote){const state=parseOptionSelection(quote.optionSelectionJson);const next
     request: z.object({ code: z.string().min(1).max(2000), realmId: z.string().min(1).max(40), state: z.string().min(8).max(80) }),
     response: z.object({ ok: z.literal(true) }),
     async handler(ctx, args) {
+      // F-24: the callback is public by design (OAuth redirect) and
+      // relied solely on the state token — rate-limit it per source IP
+      // like the other public surfaces (rate_limit_events pattern).
+      await checkQbCallbackRateLimit(ctx);
       const db = ctx.db<typeof schema>();
       const conn = (await db.select().from(schema.quickbooksConnections).where(eq(schema.quickbooksConnections.stateToken, args.state)).limit(1))[0];
       if (!conn) throw new Error("This connection link has expired. Start again from Settings.");
@@ -9382,8 +9404,9 @@ if(quote){const state=parseOptionSelection(quote.optionSelectionJson);const next
       if (!tokens.configured || !tokens.accessToken || !tokens.refreshToken) throw new Error("Intuit did not complete the connection.");
       await db.update(schema.quickbooksConnections).set({
         realmId: args.realmId,
-        accessToken: tokens.accessToken,
-        refreshToken: tokens.refreshToken,
+        // F-24: tokens are stored encrypted at rest (see quickbooks.ts).
+        accessToken: encryptQbToken(tokens.accessToken),
+        refreshToken: encryptQbToken(tokens.refreshToken),
         accessTokenExpiresAt: new Date(Date.now() + tokens.expiresInSeconds * 1000),
         status: "connected",
         stateToken: "",

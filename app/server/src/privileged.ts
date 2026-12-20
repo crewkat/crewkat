@@ -7,6 +7,23 @@ import { definePrivilegedContracts, definePrivilegedHandlers, z } from "@hatch/s
 const RESEND_EMAIL_ENDPOINT = "https://api.resend.com/emails";
 const DEFAULT_RESEND_FROM = "Crewkat <onboarding@resend.dev>";
 
+// F-24 (security audit 2026-12-19): qbApiRequest used to concatenate
+// args.path onto the Intuit base URL unvalidated — the privileged
+// contract would let any future caller reach arbitrary Intuit paths
+// with a company's QB token. Allowlist exactly the paths the sync
+// engine uses today (entity CRUD + query + companyinfo) and reject
+// "..", backslashes, and anything else outright.
+const QB_API_PATH_PATTERNS: RegExp[] = [
+  /^\/(customer|item|invoice|payment)$/,
+  /^\/(customer|item|invoice|payment)\/[A-Za-z0-9_-]+$/,
+  /^\/companyinfo\/[A-Za-z0-9_-]+$/,
+  /^\/query\?query=[A-Za-z0-9\-._~%!'()*+]+$/,
+];
+export function qbPathAllowed(path: string): boolean {
+  if (!path || path.includes("..") || path.includes("\\") || path.includes("#")) return false;
+  return QB_API_PATH_PATTERNS.some((pattern) => pattern.test(path));
+}
+
 export const privileged = definePrivilegedContracts({
   renderPdfPages: {
     request: z.object({ dataBase64: z.string().min(1).max(30_000_000) }),
@@ -271,7 +288,7 @@ export const privileged = definePrivilegedContracts({
     timeoutMs: 20_000,
   },
   qbApiRequest: {
-    request: z.object({ accessToken: z.string().min(1).max(4000), realmId: z.string().min(1).max(40), method: z.enum(["GET", "POST"]), path: z.string().min(1).max(1500), body: z.string().max(60000).default("") }),
+    request: z.object({ accessToken: z.string().min(1).max(4000), realmId: z.string().min(1).max(40), method: z.enum(["GET", "POST"]), path: z.string().min(1).max(1500).refine(qbPathAllowed, { message: "QuickBooks API path is not on the allowlist." }), body: z.string().max(60000).default("") }),
     response: z.object({ configured: z.boolean(), status: z.number().int(), body: z.string() }),
     capabilities: [],
     timeoutMs: 30_000,
@@ -1340,6 +1357,10 @@ export const privilegedHandlers = definePrivilegedHandlers(privileged, {
     return { configured: true, accessToken: result.access_token, refreshToken: typeof result.refresh_token === "string" ? result.refresh_token : args.refreshToken, expiresInSeconds: typeof result.expires_in === "number" ? result.expires_in : 3600 };
   },
   async qbApiRequest(args) {
+    // F-24: re-checked in the handler itself (defense in depth — the
+    // fetch below must never run for an off-allowlist path even if a
+    // caller bypasses contract validation).
+    if (!qbPathAllowed(args.path)) throw new Error("QuickBooks API path is not on the allowlist.");
     const configured = !!(process.env.QB_CLIENT_ID?.trim() && process.env.QB_CLIENT_SECRET?.trim());
     if (!configured) return { configured: false, status: 0, body: "" };
     const base = process.env.QB_ENVIRONMENT?.trim() === "production" ? "https://quickbooks.api.intuit.com" : "https://sandbox-quickbooks.api.intuit.com";

@@ -28,6 +28,65 @@ import { and, eq } from "drizzle-orm";
 import type { Ctx } from "@hatch/space-sdk";
 import { privileged } from "@space/privileged";
 import * as schema from "./schema";
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+// ---------------------------------------------------------------------------
+// F-24 (security audit 2026-12-19): QuickBooks tokens were stored as
+// plain DB columns — anyone with the DB file (or a backup) held live
+// Intuit credentials for every connected company. Tokens are now
+// AES-256-GCM encrypted at rest ("enc:v1:" prefix). The key derives
+// from the same secret chain as the blob-signing key in server.mjs
+// (dedicated env secret first, then BLOB_SIGNING_SECRET /
+// SESSION_IP_SALT, then the persisted key file on the data disk), so
+// no new operator secret is required; the final constant fallback only
+// covers bare dev/test processes with none of those present. Legacy
+// plaintext rows still decrypt (they carry no prefix) and are
+// re-encrypted on the next token write (connect or refresh).
+// ---------------------------------------------------------------------------
+
+const QB_TOKEN_PREFIX = "enc:v1:";
+let cachedQbTokenKey: Buffer | null = null;
+function qbTokenKey(): Buffer {
+  if (cachedQbTokenKey) return cachedQbTokenKey;
+  let secret = (process.env.QB_TOKEN_ENCRYPTION_SECRET || "").trim()
+    || (process.env.BLOB_SIGNING_SECRET || "").trim()
+    || (process.env.SESSION_IP_SALT || "").trim();
+  if (!secret) {
+    try {
+      const dataDir = (process.env.DATA_DIR || "").trim() || "/data";
+      secret = readFileSync(join(dataDir, ".blob-signing-key"), "utf8").trim();
+    } catch { secret = ""; }
+  }
+  if (!secret) secret = "crewkat-dev-qb-token-fallback";
+  cachedQbTokenKey = createHash("sha256").update(`crewkat:qb-token-encryption:v1:${secret}`, "utf8").digest();
+  return cachedQbTokenKey;
+}
+
+export function encryptQbToken(plain: string): string {
+  if (!plain) return "";
+  if (plain.startsWith(QB_TOKEN_PREFIX)) return plain;
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", qbTokenKey(), iv);
+  const ciphertext = Buffer.concat([cipher.update(plain, "utf8"), cipher.final()]);
+  return `${QB_TOKEN_PREFIX}${iv.toString("base64")}:${cipher.getAuthTag().toString("base64")}:${ciphertext.toString("base64")}`;
+}
+
+export function decryptQbToken(stored: string): string {
+  if (!stored || !stored.startsWith(QB_TOKEN_PREFIX)) return stored;
+  try {
+    const [ivB64, tagB64, ctB64] = stored.slice(QB_TOKEN_PREFIX.length).split(":");
+    const decipher = createDecipheriv("aes-256-gcm", qbTokenKey(), Buffer.from(ivB64!, "base64"));
+    decipher.setAuthTag(Buffer.from(tagB64!, "base64"));
+    return Buffer.concat([decipher.update(Buffer.from(ctB64!, "base64")), decipher.final()]).toString("utf8");
+  } catch {
+    // Undecryptable (key rotated / row corrupt): return empty so the
+    // sync fails with "connection expired — reconnect" instead of
+    // sending garbage to Intuit.
+    return "";
+  }
+}
 
 type Db = ReturnType<Ctx["db"]>;
 type Connection = typeof schema.quickbooksConnections.$inferSelect;
@@ -100,7 +159,11 @@ async function upsertRecord(db: Db, companyId: number, entityType: SyncRecord["e
 }
 
 export async function getQbConnection(db: Db, companyId: number): Promise<Connection | undefined> {
-  return (await db.select().from(schema.quickbooksConnections).where(eq(schema.quickbooksConnections.companyId, companyId)).limit(1))[0];
+  const row = (await db.select().from(schema.quickbooksConnections).where(eq(schema.quickbooksConnections.companyId, companyId)).limit(1))[0];
+  if (!row) return undefined;
+  // F-24: callers always see plaintext tokens; encryption lives only
+  // in the stored columns (writes go through encryptQbToken).
+  return { ...row, accessToken: decryptQbToken(row.accessToken), refreshToken: decryptQbToken(row.refreshToken) };
 }
 
 async function ensureFreshToken(ctx: Ctx, db: Db, conn: Connection): Promise<Connection> {
@@ -109,7 +172,7 @@ async function ensureFreshToken(ctx: Ctx, db: Db, conn: Connection): Promise<Con
   const refreshed = await ctx.executePrivileged(privileged.qbRefreshToken, { refreshToken: conn.refreshToken });
   if (!refreshed.configured || !refreshed.accessToken) throw new Error("The QuickBooks connection has expired. Reconnect in Settings.");
   const next: Connection = { ...conn, accessToken: refreshed.accessToken, refreshToken: refreshed.refreshToken ?? conn.refreshToken, accessTokenExpiresAt: new Date(Date.now() + refreshed.expiresInSeconds * 1000) };
-  await db.update(schema.quickbooksConnections).set({ accessToken: next.accessToken, refreshToken: next.refreshToken, accessTokenExpiresAt: next.accessTokenExpiresAt, updatedAt: new Date() }).where(eq(schema.quickbooksConnections.id, conn.id));
+  await db.update(schema.quickbooksConnections).set({ accessToken: encryptQbToken(next.accessToken), refreshToken: encryptQbToken(next.refreshToken), accessTokenExpiresAt: next.accessTokenExpiresAt, updatedAt: new Date() }).where(eq(schema.quickbooksConnections.id, conn.id));
   return next;
 }
 
