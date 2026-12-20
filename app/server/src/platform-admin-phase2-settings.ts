@@ -23,6 +23,7 @@ import {
   requirePlatformAdmin,
 } from "./actions";
 import { requireTeamRole } from "./platform-admin";
+import { validateUploadBytes } from "./blobTypes";
 
 type Db = ReturnType<Ctx["db"]>;
 
@@ -206,6 +207,7 @@ export const platformAdminPhase2SettingsActions = {
       if (bytes.length > 10 * 1024 * 1024) throw new Error("The logo must be 10MB or smaller.");
       const safe = args.filename.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 60) || "logo";
       const key = `branding/platform-${randomBytes(8).toString("hex")}-${safe}`;
+      validateUploadBytes(bytes, args.contentType, ["image/jpeg", "image/png"]);
       await ctx.blobs.put(key, bytes, { contentType: args.contentType });
       const oldKey = await getPlatformSetting(db, "platform_logo_blob_key", "");
       await upsertPlatformSetting(db, "platform_logo_blob_key", key);
