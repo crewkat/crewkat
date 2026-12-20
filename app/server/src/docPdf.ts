@@ -4,6 +4,7 @@
 // Content-Type: application/pdf and Content-Disposition: inline.
 import { and, eq } from "drizzle-orm";
 import type { Ctx } from "@hatch/space-sdk";
+import { jsPDF } from "jspdf";
 import {
   buildChangeOrderPdf,
   buildInvoicePdf,
@@ -334,4 +335,171 @@ export async function buildChangeOrderPdfForDocument(
   }
   const filename = lang === "es" ? `orden-de-cambio-${math.number}.pdf` : `change-order-${math.number}.pdf`;
   return { bytes, filename };
+}
+
+// ---------------------------------------------------------------------------
+// Generated (text-only) contract PDF — F-01 (security audit 2026-12-19).
+// A contract with no uploaded original has no pages to composite stamps
+// onto; before the fix the signer's browser built this record page with
+// jsPDF and uploaded it as the canonical signed contract. The server now
+// builds the same record page itself from the document row's stored
+// state (title / body / amount / the client signature blob recorded at
+// signing), so the canonical signed copy is always server-made. The
+// layout mirrors the retired client-side stub so the filed document
+// looks the way it always did. The caller must have recorded the client
+// signature (clientSignatureBlobKey / clientSignerName / clientSignedAt)
+// on the row before calling — same contract as
+// buildChangeOrderPdfForDocument.
+// ---------------------------------------------------------------------------
+export async function buildGeneratedContractPdfForDocument(
+  ctx: Ctx,
+  documentId: number,
+  lang: "en" | "es",
+): Promise<{ bytes: Uint8Array; filename: string }> {
+  const db = ctx.db<typeof schema>();
+  const doc = (await db.select().from(schema.documents).where(eq(schema.documents.id, documentId)).limit(1))[0];
+  if (!doc || doc.kind !== "contract" || doc.originalBlobKey) throw new Error("Document not found.");
+  const job = (await db.select().from(schema.jobs).where(eq(schema.jobs.id, doc.jobId)).limit(1))[0];
+  if (!job) throw new Error("Job not found.");
+  const settings =
+    (await db.select().from(schema.settings).where(eq(schema.settings.companyId, job.companyId)).limit(1))[0];
+  const es = lang === "es";
+  const imageDataUrl = async (key: string | null): Promise<string | null> => {
+    if (!key) return null;
+    try {
+      const bytes = await ctx.blobs.get(key);
+      if (!bytes || bytes.length === 0) return null;
+      const head = await ctx.blobs.head(key).catch(() => null);
+      return `data:${head?.contentType || "image/png"};base64,${Buffer.from(bytes).toString("base64")}`;
+    } catch {
+      return null;
+    }
+  };
+  const companyName = settings?.companyName ?? "";
+  const pdf = new jsPDF({ unit: "pt", format: "letter" });
+  const w = pdf.internal.pageSize.getWidth();
+  const h = pdf.internal.pageSize.getHeight();
+  const margin = 42;
+  pdf.setFillColor(23, 26, 28);
+  pdf.rect(0, 0, w, 56, "F");
+  const logo = settings?.logoBlobKey ? await imageDataUrl(settings.logoBlobKey) : null;
+  if (logo) {
+    try {
+      pdf.addImage(logo, logo.startsWith("data:image/png") ? "PNG" : "JPEG", margin, 12, 40, 25, undefined, "FAST");
+    } catch {
+      /* text branding stays */
+    }
+  }
+  pdf.setFont("helvetica", "bold");
+  pdf.setFontSize(9);
+  pdf.setTextColor(255, 255, 255);
+  pdf.text(companyName, w - margin, 22, { align: "right" });
+  pdf.setFont("helvetica", "normal");
+  pdf.setFontSize(7);
+  pdf.setTextColor(214, 218, 217);
+  const bits = [settings?.phone ?? "", settings?.licenseNumber ?? "", settings?.website ?? ""].filter(Boolean);
+  if (bits.length) pdf.text(bits.join("  ·  "), w - margin, 33, { align: "right" });
+  let y = 82;
+  const ensure = (need: number) => {
+    if (y + need <= h - 48) return;
+    pdf.addPage();
+    y = 64;
+  };
+  pdf.setFont("helvetica", "bold");
+  pdf.setFontSize(17);
+  pdf.setTextColor(24, 32, 30);
+  const titleLines = pdf.splitTextToSize(doc.title, w - margin * 2) as string[];
+  ensure(titleLines.length * 20 + 6);
+  pdf.text(titleLines, margin, y);
+  y += titleLines.length * 20 + 6;
+  pdf.setFont("helvetica", "normal");
+  pdf.setFontSize(9);
+  pdf.setTextColor(70, 78, 76);
+  if (job.clientName) {
+    ensure(13);
+    pdf.text(job.clientName, margin, y);
+    y += 13;
+  }
+  const sub = [job.jobType, job.jobAddress].filter((s) => s && s.trim()).join("  ·  ");
+  if (sub) {
+    const subLines = (pdf.splitTextToSize(sub, w - margin * 2) as string[]).slice(0, 2);
+    ensure(subLines.length * 11 + 8);
+    pdf.text(subLines, margin, y);
+    y += subLines.length * 11 + 8;
+  }
+  if (doc.description) {
+    pdf.setFont("helvetica", "bold");
+    pdf.setFontSize(10);
+    pdf.setTextColor(24, 32, 30);
+    const descLines = pdf.splitTextToSize(doc.description, w - margin * 2) as string[];
+    ensure(descLines.length * 13 + 6);
+    pdf.text(descLines, margin, y);
+    y += descLines.length * 13 + 6;
+  }
+  if (doc.bodyText) {
+    pdf.setFont("helvetica", "normal");
+    pdf.setFontSize(9);
+    pdf.setTextColor(24, 32, 30);
+    const bodyLines = pdf.splitTextToSize(doc.bodyText, w - margin * 2) as string[];
+    // Long bodies flow onto further pages instead of running off the
+    // sheet (the retired client stub lost the overflow).
+    const perPage = Math.max(1, Math.floor((h - 48 - y) / 12));
+    for (let i = 0; i < bodyLines.length; i += perPage) {
+      const chunk = bodyLines.slice(i, i + perPage);
+      pdf.text(chunk, margin, y);
+      y += chunk.length * 12 + 10;
+      if (i + perPage < bodyLines.length) {
+        pdf.addPage();
+        y = 64;
+      }
+    }
+  }
+  const amountNum = Number(doc.amount);
+  if (doc.amount && Number.isFinite(amountNum) && amountNum > 0) {
+    ensure(30);
+    pdf.setFillColor(23, 26, 28);
+    pdf.rect(margin, y - 12, 210, 22, "F");
+    pdf.setFont("helvetica", "bold");
+    pdf.setFontSize(12);
+    pdf.setTextColor(255, 255, 255);
+    const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(amountNum);
+    pdf.text(`${es ? "Monto" : "Amount"}: ${usd}`, margin + 8, y + 3);
+    y += 30;
+  }
+  ensure(120);
+  pdf.setFont("helvetica", "bold");
+  pdf.setFontSize(11);
+  pdf.setTextColor(24, 32, 30);
+  pdf.text(es ? "Firma del cliente" : "Client signature", margin, y);
+  y += 14;
+  const clientSig = await imageDataUrl(doc.clientSignatureBlobKey);
+  if (clientSig) {
+    try {
+      pdf.addImage(clientSig, "PNG", margin, y, 150, 46, undefined, "FAST");
+    } catch {
+      /* typed name below still records the signature */
+    }
+  }
+  y += 52;
+  pdf.setDrawColor(120, 128, 125);
+  pdf.setLineWidth(0.75);
+  pdf.line(margin, y, margin + 190, y);
+  y += 14;
+  pdf.setFont("helvetica", "normal");
+  pdf.setFontSize(10);
+  pdf.setTextColor(24, 32, 30);
+  pdf.text(doc.clientSignerName ?? "", margin, y);
+  y += 14;
+  pdf.setFontSize(8);
+  pdf.setTextColor(70, 78, 76);
+  if (doc.clientSignedAt) {
+    pdf.text(doc.clientSignedAt.toLocaleString(es ? "es-US" : "en-US"), margin, y);
+  }
+  const blob = pdf.output("blob");
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  if (bytes.length < 100 || String.fromCharCode(...bytes.slice(0, 5)) !== "%PDF-") {
+    throw new Error("The document PDF could not be generated.");
+  }
+  const safeTitle = doc.title.replace(/[^A-Za-z0-9._-]+/g, "_").replace(/^_+|_+$/g, "") || "document";
+  return { bytes, filename: `${safeTitle}-signed.pdf` };
 }

@@ -28,6 +28,8 @@ import { migrate } from "drizzle-orm/libsql/migrator";
 import { eq } from "drizzle-orm";
 import { BaseActions, googleAuth } from "./server/src/actions.ts";
 import * as schema from "./server/src/schema.ts";
+import { PDFDocument } from "pdf-lib";
+import { unzlibSync } from "fflate";
 
 let failures = 0;
 function check(name: string, cond: boolean, detail = "") {
@@ -263,6 +265,87 @@ check("concurrent signups both succeed", signupA.ok && signupB.ok);
 const concA = (await db.select().from(schema.authUsers).where(eq(schema.authUsers.email, "conca@test.com")).limit(1))[0]!;
 const concB = (await db.select().from(schema.authUsers).where(eq(schema.authUsers.email, "concb@test.com")).limit(1))[0]!;
 check("concurrent signups land in distinct companies", concA.companyId !== concB.companyId, `${concA.companyId} vs ${concB.companyId}`);
+
+// --- 10. Document signing integrity (F-01 + F-34) --------------------------------
+// F-01: a link holder submits a TAMPERED PDF (rewritten total) alongside a
+// valid signature. The filed/served signed copy must be the SERVER's
+// composite of the stored original — never the submitted bytes — and the
+// stored SHA-256 must be of the server-composited bytes.
+// F-34: contractor-role fill-field VALUES must not ride the public
+// document-link payload, while client-role values remain.
+function pdfText(bytes: Uint8Array): string {
+  // Same extraction as fill-fields.behavior.test.ts: pdf-lib Flate-compresses
+  // content streams, so inflate every stream before pulling Tj operands.
+  const raw = Buffer.from(bytes).toString("latin1");
+  let out = raw;
+  const streamRe = /stream\r?\n/g;
+  let sm: RegExpExecArray | null;
+  while ((sm = streamRe.exec(raw)) !== null) {
+    const start = sm.index + sm[0].length;
+    const end = raw.indexOf("endstream", start);
+    if (end < 0) break;
+    try {
+      out += Buffer.from(unzlibSync(Buffer.from(raw.slice(start, end), "latin1"))).toString("latin1");
+    } catch { /* not a flate stream */ }
+  }
+  const parts: string[] = [];
+  const re = /\((?:\\.|[^\\()])*\)/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(out)) !== null) parts.push(m[0].slice(1, -1));
+  // pdf-lib draws text as hex strings (<4F72…> Tj) rather than (literal) Tj.
+  const hexRe = /<([0-9A-Fa-f]{2}(?:\s*[0-9A-Fa-f]{2})*)>\s*Tj/g;
+  while ((m = hexRe.exec(out)) !== null) {
+    const hex = m[1]!.replace(/\s+/g, "");
+    let s = "";
+    for (let i = 0; i + 1 < hex.length; i += 2) s += String.fromCharCode(parseInt(hex.slice(i, i + 2), 16));
+    parts.push(s);
+  }
+  return parts.join(" ").replace(/\s+/g, " ");
+}
+const pngB64 = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==", "base64").toString("base64");
+const mkPdf = async (text: string) => {
+  const pdf = await PDFDocument.create();
+  pdf.addPage([612, 792]).drawText(text, { x: 48, y: 720, size: 14 });
+  return Buffer.from(await pdf.save());
+};
+const jobF01 = (await db.insert(schema.jobs).values({ companyId: 1, clientName: "Sign Client", clientEmail: "signer@test.com", jobAddress: "1 Signing Way", jobType: "Remodel", jobDate: "2026-12-19", createdAt: now, updatedAt: now }).returning({ id: schema.jobs.id }))[0]!;
+const originalPdf = await mkPdf("Original contract total $5000");
+const savedF01 = await actions.saveDocument.handler(ctxFor(owner1), {
+  jobId: jobF01.id, kind: "contract", title: "Signing contract", bodyText: "",
+  originalFilename: "contract.pdf", originalDataBase64: originalPdf.toString("base64"),
+  description: "", amount: "5000", signerName: "Owner One", signatureDataBase64: pngB64, signedAt: now.toISOString(),
+});
+const fillFieldsF01 = [
+  { id: "f-client", kind: "text", role: "client", label: "Client initials note", required: true, page: 1, xPct: 0.1, yPct: 0.2, wPct: 0.5, hPct: 0.05 },
+  { id: "f-secret", kind: "text", role: "contractor", label: "Internal margin note", required: false, page: 1, xPct: 0.1, yPct: 0.3, wPct: 0.5, hPct: 0.05 },
+];
+await db.update(schema.documents).set({ fillFieldsJson: JSON.stringify(fillFieldsF01), fillValuesJson: JSON.stringify({ "f-secret": "INTERNAL-9999" }) }).where(eq(schema.documents.id, savedF01.id));
+const linkF01 = await actions.createDocumentLink.handler(ctxFor(owner1), { kind: "contract", id: savedF01.id });
+const payloadBefore = await actions.resolveDocumentLink.handler(publicCtx(), { token: linkF01.token, userAgent: "test" });
+check("F-34: contractor-role fill value absent from link payload", !("f-secret" in (payloadBefore.fillValues ?? {})), JSON.stringify(payloadBefore.fillValues));
+check("F-34: contractor-role fill field absent from link payload", !(payloadBefore.fillFields ?? []).some((f: any) => f.id === "f-secret"));
+const tamperedPdf = await mkPdf("Tampered total $1");
+await actions.submitDocumentSignature.handler(publicCtx(), {
+  token: linkF01.token, signerName: "Sign Client", signatureDataBase64: pngB64,
+  signedPdfDataBase64: tamperedPdf.toString("base64"),
+  fillValues: { "f-client": "Client Answer", "f-secret": "HACKED" },
+  userAgent: "test", consented: true,
+});
+const docF01 = (await db.select().from(schema.documents).where(eq(schema.documents.id, savedF01.id)).limit(1))[0]!;
+const filedBytes = docF01.clientSignedPdfBlobKey ? blobStore.get(docF01.clientSignedPdfBlobKey) : undefined;
+check("F-01: signing recorded with a server-filed PDF", !!docF01.clientSignedAt && !!filedBytes);
+check("F-01: submitted tampered bytes did NOT become the signed copy", !!filedBytes && !filedBytes.equals(tamperedPdf));
+check("F-01: filed PDF is the server composite of the original", !!filedBytes && pdfText(filedBytes).includes("Original contract total $5000") && !pdfText(filedBytes).includes("Tampered"), filedBytes ? pdfText(filedBytes).slice(0, 160) : "no bytes");
+check("F-01: filed PDF carries the client fill value + contractor prefill", !!filedBytes && pdfText(filedBytes).includes("Client Answer") && pdfText(filedBytes).includes("INTERNAL-9999"), filedBytes ? pdfText(filedBytes).slice(0, 200) : "no bytes");
+check("F-01: filed PDF keeps the original page count (no appended page)", !!filedBytes && (await PDFDocument.load(filedBytes)).getPageCount() === 1);
+const servedF01 = await actions.getDocumentLinkSignedPdf.handler(publicCtx(), { token: linkF01.token, lang: "en" });
+check("F-01: served signed copy is the server composite", !!filedBytes && Buffer.from(servedF01.pdfBase64, "base64").equals(filedBytes));
+const digestF01 = await crypto.subtle.digest("SHA-256", filedBytes!);
+const hashF01 = Array.from(new Uint8Array(digestF01)).map((v) => v.toString(16).padStart(2, "0")).join("");
+check("F-01: stored SHA-256 is of the server-composited bytes", docF01.clientSignatureHash === hashF01, `${docF01.clientSignatureHash} vs ${hashF01}`);
+const payloadAfter = await actions.resolveDocumentLink.handler(publicCtx(), { token: linkF01.token, userAgent: "test" });
+check("F-34: client-role fill value present in payload after signing", payloadAfter.fillValues?.["f-client"] === "Client Answer", JSON.stringify(payloadAfter.fillValues));
+check("F-34: contractor-role fill value still absent after signing", !("f-secret" in (payloadAfter.fillValues ?? {})), JSON.stringify(payloadAfter.fillValues));
 
 // Structural: server.mjs OG/company lookups and XFF handling.
 const serverMjs = await readFile(join(import.meta.dir, "..", "server.mjs"), "utf8");

@@ -10,7 +10,7 @@ import { promisify } from "node:util";
 import { OAuth2Client } from "google-auth-library";
 import * as schema from "./schema";
 import { currentWeekStart, etDateString, lastWeekStart, weekDates } from "./craneWeek";
-import { buildChangeOrderPdfForDocument, buildDocumentLinkPdf, type DocumentLinkPdfPayload } from "./docPdf";
+import { buildChangeOrderPdfForDocument, buildDocumentLinkPdf, buildGeneratedContractPdfForDocument, type DocumentLinkPdfPayload } from "./docPdf";
 import {
   changeOrderChain,
   changeOrderDisplayTitle,
@@ -3923,7 +3923,8 @@ async function buildDocumentPayload(ctx: Ctx, link: DocumentLinkLike) {
       }
     }
   }
-  return { ...base, signable: true, alreadySigned: !!doc.clientSignedAt, title: doc.title, clientName: job?.clientName ?? "", jobAddress: job?.jobAddress ?? "", jobType: job?.jobType ?? "", bodyText: doc.bodyText, description: doc.description, amount: doc.amount, contractorSignerName: doc.signerName, dateLabel: "Signed", dateValue: doc.signedAt.toISOString().slice(0, 10), depositType: "none" as const, depositValue: "0", hasOriginalPdf: !!doc.originalBlobKey, originalFilename: doc.originalFilename, updatedAtMs: (doc.clientSignedAt ?? doc.createdAt).getTime(), pdfVersion: payloadPdfVersion, changeOrder, signatureFields: (() => { const all = parseSignatureFields(doc.signatureFieldsJson); const pub: SignatureFields = {}; if (all.clientSignature) pub.clientSignature = all.clientSignature; if (all.clientDate) pub.clientDate = all.clientDate; return pub; })(), fillFields: parseFillFields(doc.fillFieldsJson).filter((f) => f.role === "client"), fillValues: parseFillValues(doc.fillValuesJson), clientSignerName: doc.clientSignerName, clientSignedAt: doc.clientSignedAt?.toISOString() ?? null };
+  return { ...base, signable: true, alreadySigned: !!doc.clientSignedAt, title: doc.title, clientName: job?.clientName ?? "", jobAddress: job?.jobAddress ?? "", jobType: job?.jobType ?? "", bodyText: doc.bodyText, description: doc.description, amount: doc.amount, contractorSignerName: doc.signerName, dateLabel: "Signed", dateValue: doc.signedAt.toISOString().slice(0, 10), depositType: "none" as const, depositValue: "0", hasOriginalPdf: !!doc.originalBlobKey, originalFilename: doc.originalFilename, updatedAtMs: (doc.clientSignedAt ?? doc.createdAt).getTime(), pdfVersion: payloadPdfVersion, changeOrder, signatureFields: (() => { const all = parseSignatureFields(doc.signatureFieldsJson); const pub: SignatureFields = {}; if (all.clientSignature) pub.clientSignature = all.clientSignature; if (all.clientDate) pub.clientDate = all.clientDate; return pub; })(), fillFields: parseFillFields(doc.fillFieldsJson).filter((f) => f.role === "client"), fillValues: (() => { // F-34 (security audit 2026-12-19): values follow the same rule as the field definitions — only CLIENT-role field values leave the server; contractor-role values (internal figures/notes) stay server-side, where the canonical-PDF composite still reads them from the row.
+      const allValues = parseFillValues(doc.fillValuesJson); const pubValues: FillValues = {}; for (const f of parseFillFields(doc.fillFieldsJson)) { if (f.role === "client" && Object.prototype.hasOwnProperty.call(allValues, f.id)) pubValues[f.id] = allValues[f.id]!; } return pubValues; })(), clientSignerName: doc.clientSignerName, clientSignedAt: doc.clientSignedAt?.toISOString() ?? null };
 }
 
 // Build 0.6: bound the memory cost of server-side PDF rendering. jsPDF is
@@ -7825,7 +7826,7 @@ if(quote){const state=parseOptionSelection(quote.optionSelectionJson);const next
     }
     return { ok: true as const, kind };
   } }),
-  submitDocumentSignature: defineAction({ request: z.object({ token: z.string().min(8).max(200), signerName: z.string().trim().min(1).max(160), signatureDataBase64: z.string().min(1).max(5_000_000), signedPdfDataBase64: z.string().min(1).max(30_000_000), userAgent: z.string().max(500).default(""), fillValues: fillValuesSchema.optional(), consented: z.literal(true) }), response: z.object({ ok: z.literal(true), signedAt: z.string() }), async handler(ctx,args): Promise<{ok:true;signedAt:string}> {
+  submitDocumentSignature: defineAction({ request: z.object({ token: z.string().min(8).max(200), signerName: z.string().trim().min(1).max(160), signatureDataBase64: z.string().min(1).max(5_000_000), signedPdfDataBase64: z.string().max(30_000_000).optional(), userAgent: z.string().max(500).default(""), fillValues: fillValuesSchema.optional(), consented: z.literal(true) }), response: z.object({ ok: z.literal(true), signedAt: z.string() }), async handler(ctx,args): Promise<{ok:true;signedAt:string}> {
     // Signing flow v2 (2026-10-17): e-sign consent is part of the audit
     // record — the sign page's "I agree to sign this document
     // electronically" checkbox must be ticked, and the server refuses a
@@ -7836,12 +7837,17 @@ if(quote){const state=parseOptionSelection(quote.optionSelectionJson);const next
     if(link.documentKind!=="contract"&&link.documentKind!=="change_order")throw new Error("This document cannot be signed.");
     const doc=(await db.select().from(schema.documents).where(eq(schema.documents.id,link.documentId)).limit(1))[0];if(!doc||doc.kind!==link.documentKind)throw new Error("This document is no longer available.");
     if(doc.clientSignedAt)throw new Error("This document was already signed.");
-    const pdfBytes=Buffer.from(args.signedPdfDataBase64,"base64"); if(pdfBytes.length<100)throw new Error("The signed file looks invalid.");
+    // F-01 (security audit 2026-12-19, HIGH): the canonical signed PDF is
+    // composed SERVER-SIDE from the stored original + the submitted
+    // signature image + fill values — never from client-composited bytes.
+    // signedPdfDataBase64 is still accepted on the wire (older app builds
+    // send it) but is IGNORED entirely: it is not stored, not hashed, and
+    // never becomes clientSignedPdfBlobKey or the served/emailed copy.
+    const sigBytes=Buffer.from(args.signatureDataBase64,"base64"); if(sigBytes.length===0)throw new Error("Draw your signature to sign.");
     // Fill-in fields (0082): accept values for CLIENT-role fields only
     // (anything else in the submission is ignored), require every required
-    // client field to be answered, and draw the values into the stored
-    // signed PDF — the browser composites the signature stamps, while the
-    // fill values composite here so contractor prefills (which never leave
+    // client field to be answered, and draw the values into the server-
+    // composited signed PDF so contractor prefills (which never leave
     // the server) land in the same final file. Text documents carry no
     // placed fields; their values are still merged for the record.
     const fillFields=parseFillFields(doc.fillFieldsJson);
@@ -7850,13 +7856,54 @@ if(quote){const state=parseOptionSelection(quote.optionSelectionJson);const next
     if(args.fillValues){for(const f of clientFillFields){const v=args.fillValues[f.id];if(v!==undefined)acceptedFill[f.id]=v;}}
     for(const f of clientFillFields){if(!f.required)continue;const v=acceptedFill[f.id];const ok=f.kind==="checkbox"?v===true:typeof v==="string"&&v.trim().length>0;if(!ok)throw new Error("Please complete all required fields before signing.");}
     const mergedFill: FillValues={...parseFillValues(doc.fillValuesJson),...acceptedFill};
-    let finalPdfBytes: Buffer=pdfBytes;
-    if(fillFields.length&&doc.originalBlobKey){finalPdfBytes=Buffer.from(await compositeFillFields(pdfBytes,fillFields,mergedFill));}
-    const digest=await crypto.subtle.digest("SHA-256",finalPdfBytes); const hash=Array.from(new Uint8Array(digest)).map(v=>v.toString(16).padStart(2,"0")).join("");
-    const now=new Date(); const sigKey=`client-signatures/${doc.jobId}/${crypto.randomUUID()}.png`; const pdfKey=`client-signed-pdfs/${doc.jobId}/${crypto.randomUUID()}.pdf`;
-    await ctx.blobs.put(sigKey,Buffer.from(args.signatureDataBase64,"base64"),{contentType:"image/png"});
-    await ctx.blobs.put(pdfKey,finalPdfBytes,{contentType:"application/pdf"});
-    await db.update(schema.documents).set({clientSignerName:args.signerName,clientSignatureBlobKey:sigKey,clientSignedAt:now,clientSignedPdfBlobKey:pdfKey,clientSignatureHash:hash,clientSignedUserAgent:args.userAgent.slice(0,300),fillValuesJson:JSON.stringify(mergedFill)}).where(eq(schema.documents.id,doc.id));
+    const now=new Date(); const sigKey=`client-signatures/${doc.jobId}/${crypto.randomUUID()}.png`;
+    const locale=await documentDateLocale(ctx,doc.companyId);
+    const hashOf=async(bytes: Uint8Array): Promise<string>=>{const digest=await crypto.subtle.digest("SHA-256",bytes as BufferSource); return Array.from(new Uint8Array(digest)).map(v=>v.toString(16).padStart(2,"0")).join("");};
+    let finalPdfBytes: Buffer;
+    if(doc.originalBlobKey){
+      // Uploaded original: composite the stamps + fill values onto the
+      // STORED original (the same machinery that maintains the canonical
+      // PDF on every other write). Composed BEFORE the signing is
+      // recorded, so a composition failure leaves the document unsigned.
+      let composed: Uint8Array|null=null;
+      try{composed=await composeCanonicalDocumentPdf(ctx,doc,{clientImageBytes:new Uint8Array(sigBytes),clientSignedAt:now,fillValues:mergedFill,locale});}catch{composed=null;}
+      if(!composed)throw new Error("The signed file could not be built. Please try again.");
+      finalPdfBytes=Buffer.from(composed);
+      const pdfKey=`client-signed-pdfs/${doc.jobId}/${crypto.randomUUID()}.pdf`;
+      await ctx.blobs.put(sigKey,sigBytes,{contentType:"image/png"});
+      await ctx.blobs.put(pdfKey,finalPdfBytes,{contentType:"application/pdf"});
+      await db.update(schema.documents).set({clientSignerName:args.signerName,clientSignatureBlobKey:sigKey,clientSignedAt:now,clientSignedPdfBlobKey:pdfKey,clientSignatureHash:await hashOf(finalPdfBytes),clientSignedUserAgent:args.userAgent.slice(0,300),fillValuesJson:JSON.stringify(mergedFill)}).where(eq(schema.documents.id,doc.id));
+    } else {
+      // Generated document (no uploaded original): the server renders
+      // the canonical PDF from the row's own state — the formal change
+      // order (buildChangeOrderPdfForDocument) or the generated-contract
+      // record page (buildGeneratedContractPdfForDocument). Both builders
+      // read the recorded signature from the row, so record the signing
+      // first; if the render fails, roll the signing back rather than
+      // file a signed document with no canonical PDF.
+      await ctx.blobs.put(sigKey,sigBytes,{contentType:"image/png"});
+      await db.update(schema.documents).set({clientSignerName:args.signerName,clientSignatureBlobKey:sigKey,clientSignedAt:now,clientSignedUserAgent:args.userAgent.slice(0,300),fillValuesJson:JSON.stringify(mergedFill)}).where(eq(schema.documents.id,doc.id));
+      const signedDoc={...doc,clientSignerName:args.signerName,clientSignatureBlobKey:sigKey,clientSignedAt:now,fillValuesJson:JSON.stringify(mergedFill)};
+      let built: Uint8Array|null=null;
+      try{
+        if(doc.kind==="change_order"){
+          built=await refreshChangeOrderCanonicalPdf(ctx,signedDoc,locale==="es-US"?"es":"en");
+        } else {
+          const generated=await buildGeneratedContractPdfForDocument(ctx,doc.id,locale==="es-US"?"es":"en");
+          const pdfKey=`client-signed-pdfs/${doc.jobId}/${crypto.randomUUID()}.pdf`;
+          await ctx.blobs.put(pdfKey,Buffer.from(generated.bytes),{contentType:"application/pdf"});
+          await db.update(schema.documents).set({clientSignedPdfBlobKey:pdfKey}).where(eq(schema.documents.id,doc.id));
+          built=generated.bytes;
+        }
+      }catch{built=null;}
+      if(!built){
+        await db.update(schema.documents).set({clientSignerName:doc.clientSignerName,clientSignatureBlobKey:doc.clientSignatureBlobKey,clientSignedAt:doc.clientSignedAt,clientSignedPdfBlobKey:doc.clientSignedPdfBlobKey,clientSignatureHash:doc.clientSignatureHash,clientSignedUserAgent:doc.clientSignedUserAgent,fillValuesJson:doc.fillValuesJson}).where(eq(schema.documents.id,doc.id));
+        try{await ctx.blobs.delete(sigKey);}catch{/* best-effort */}
+        throw new Error("The signed file could not be built. Please try again.");
+      }
+      finalPdfBytes=Buffer.from(built);
+      await db.update(schema.documents).set({clientSignatureHash:await hashOf(finalPdfBytes)}).where(eq(schema.documents.id,doc.id));
+    }
     await db.insert(schema.documentLinkEvents).values({companyId:link.companyId,linkId:link.id,eventType:"sign",userAgent:args.userAgent.slice(0,300),occurredAt:now});
     // Wave 1 recipe (contract_welcome): a signed CONTRACT queues a
     // welcome-message task in the Office follow-up queue. Nothing is
