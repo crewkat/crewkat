@@ -226,7 +226,12 @@ await A.submitDocumentSignature.handler(ctx, {
   signedPdfDataBase64: Buffer.from(signedBytes).toString("base64"), userAgent: "test", consented: true,
 });
 const served = await A.getDocumentLinkPdf.handler(ctx, { token: link.token, lang: "en" });
-check("link serves the composited signed PDF", Buffer.from(served.pdfBase64, "base64").equals(Buffer.from(signedBytes)));
+// F-01 (security audit 2026-12-19): the link serves the SERVER's composite
+// (stored original + both stamps at their placed fields), not the bytes
+// the client submitted above.
+const signedRow = (await db.select().from(schema.documents).where(eq(schema.documents.id, savedDoc.id)))[0]!;
+check("link serves the server-composited signed PDF", !!signedRow.clientSignedPdfBlobKey && Buffer.from(served.pdfBase64, "base64").equals(blobStore.get(signedRow.clientSignedPdfBlobKey!)!));
+check("client stamp landed on the placed page (2)", await pageHasImage(Buffer.from(served.pdfBase64, "base64"), 1));
 check("served signed PDF is the original 2 pages (no appended stub)", (await PDFDocument.load(Buffer.from(served.pdfBase64, "base64"))).getPageCount() === 2);
 
 // Placement requires an uploaded PDF.
@@ -246,7 +251,7 @@ check("clearing fields empties the placement", Object.keys(relisted.documents.fi
 // --- 5. Source wiring -----------------------------------------------------------------------
 const appSrc = await readFile("client/src/App.tsx", "utf8");
 check("placement editor exists in the app", appSrc.includes("function SignaturePlacementEditor"));
-check("sign flow composites uploaded docs", appSrc.includes("buildUploadedDocSignedPdf") && appSrc.includes("compositeSignatureStamps(baseBytes, doc.signatureFields ?? {}"));
+check("sign flow submits the signature only — compositing is server-side (F-01)", !appSrc.includes("buildUploadedDocSignedPdf") && !appSrc.includes("signedPdfDataBase64"));
 check("editor saves through the action", appSrc.includes("api.saveDocumentSignatureFields"));
 
 console.log(failures === 0 ? "\nALL PASS" : `\n${failures} FAILURES`);

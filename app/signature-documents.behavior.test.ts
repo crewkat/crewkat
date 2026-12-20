@@ -90,7 +90,7 @@ check("document PDF fetches the contractor signature same-origin", appSrc.includ
 check("document PDF fetches the uploaded original same-origin", appSrc.includes("fetch(sameOriginBlobPath(document.originalUrl))"));
 check("attachment merge fetches same-origin", appSrc.includes("fetch(sameOriginBlobPath(a.url))"));
 check("client page renders real pages for uploaded contracts", appSrc.includes("isUploadedContract") && appSrc.includes("doc.hasOriginalPdf"));
-check("client signed PDF merges the original pages", appSrc.includes("mergePdfBytes(await res.arrayBuffer(), await stubBlob.arrayBuffer())"));
+check("client no longer builds the signed PDF — the server composites it (F-01)", !appSrc.includes("mergePdfBytes") && !appSrc.includes("signedPdfDataBase64"));
 check("generated-doc signature block regression: fallback text kept", appSrc.includes('(Signature image unavailable)') && appSrc.includes("page.addImage(sigData, sigFormat, 42, y + 10, 230, 70)"));
 
 // --- 3. Scratch DB + fixtures ---------------------------------------------------
@@ -193,9 +193,12 @@ check("client signed PDF stored server-side", !!afterRow.clientSignedPdfBlobKey 
 const payloadAfter = await A.resolveDocumentLink.handler(ctx, { token: link.token, userAgent: "test" });
 check("link reports alreadySigned after signing", payloadAfter.alreadySigned === true);
 const pdfAfter = await A.getDocumentLinkPdf.handler(ctx, { token: link.token, lang: "en" });
-check("link PDF after signing serves the signed bytes, not the original", Buffer.from(pdfAfter.pdfBase64, "base64").equals(Buffer.from(signedBytes)));
+// F-01 (security audit 2026-12-19): the served signed copy is the SERVER's
+// composite of the stored original (stamps drawn on, no appended page) —
+// never the bytes the client submitted.
+check("link PDF after signing serves the server-composited signed copy, not the submitted bytes", !!afterRow.clientSignedPdfBlobKey && Buffer.from(pdfAfter.pdfBase64, "base64").equals(blobStore.get(afterRow.clientSignedPdfBlobKey)!) && !Buffer.from(pdfAfter.pdfBase64, "base64").equals(Buffer.from(signedBytes)));
 const reloaded = await PDFDocument.load(Buffer.from(pdfAfter.pdfBase64, "base64"));
-check("signed PDF has the original 2 pages + signature page", reloaded.getPageCount() === 3, String(reloaded.getPageCount()));
+check("signed PDF is the original 2 pages with stamps composited (no appended page)", reloaded.getPageCount() === 2, String(reloaded.getPageCount()));
 check("signed PDF embeds an image XObject (the signature)", Buffer.from(pdfAfter.pdfBase64, "base64").toString("latin1").includes("/Subtype /Image"));
 
 // --- 6. Text-only contract stays web-only ------------------------------------------

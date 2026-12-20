@@ -218,7 +218,10 @@ await A.submitDocumentSignature.handler(ctx, {
 const servedA = await A.getDocumentLinkPdf.handler(ctx, { token: linkA.token, lang: "en" });
 const servedABytes = Buffer.from(servedA.pdfBase64, "base64");
 check("contractor-first flow: final still has the original page count", (await PDFDocument.load(servedABytes)).getPageCount() === 2);
-check("contractor-first flow: both stamps present in the final", (await pageImageCount(servedABytes, 1)) === 2 && pdfText(servedABytes).includes(todayLong) && pdfText(servedABytes).includes("October 20, 2026"));
+// F-01 (security audit 2026-12-19): the final is composed SERVER-side, so
+// the client stamp's date is the server's signing date (todayLong) — the
+// client-supplied "October 20, 2026" date text no longer reaches the file.
+check("contractor-first flow: both stamps present in the final", (await pageImageCount(servedABytes, 1)) === 2 && pdfText(servedABytes).includes(todayLong) && !pdfText(servedABytes).includes("October 20, 2026"));
 
 // --- 4b. Creation stores the canonical PDF (Danny 2026-10-17) ----------------------
 // Sign & save no longer leaves the signature to an appended record page:

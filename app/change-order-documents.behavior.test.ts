@@ -242,7 +242,12 @@ const ownerText = pdfText(Buffer.from(ownerUnsigned.pdfBase64, "base64"));
 check("owner copy of an unsigned CO is the formal document", ownerText.includes("Change Order #4") && ownerText.includes("-$200.00"), ownerText.slice(0, 160));
 check("owner CO4 chain reflects signed CO2+CO3 before it", ownerText.includes("$18,320.00") && ownerText.includes("$18,120.00"), "");
 const ownerSigned = await A.getDocumentPdf.handler(ctx, { documentId: co2 });
-check("owner copy of a signed CO is the signed canonical file", Buffer.from(ownerSigned.pdfBase64, "base64").equals(Buffer.from(formalB64, "base64")), "");
+// F-01 (security audit 2026-12-19): the canonical file is the SERVER-rendered
+// formal document, not the bytes the signing client submitted — the owner
+// copy is the stored canonical blob, and it differs from the submitted PDF.
+const co2RowSigned = (await db.select().from(schema.documents).where(eq(schema.documents.id, co2)))[0]!;
+check("owner copy of a signed CO is the signed canonical file", !!co2RowSigned.clientSignedPdfBlobKey && Buffer.from(ownerSigned.pdfBase64, "base64").equals(blobStore.get(co2RowSigned.clientSignedPdfBlobKey!)!), "");
+check("client-submitted PDF bytes were NOT filed as the canonical copy", !Buffer.from(ownerSigned.pdfBase64, "base64").equals(Buffer.from(formalB64, "base64")));
 
 // --- 7. Isolation ----------------------------------------------------------------------------
 const portalB = await A.createPortalLink.handler(ctx, { jobId: jobB, expiresInDays: 90 });
@@ -284,7 +289,7 @@ const pdfSrc = await readFile("client/src/financialPdf.ts", "utf8");
 check("PDF builder exports the formal CO renderer", pdfSrc.includes("export async function buildChangeOrderPdf") && pdfSrc.includes("changeOrderStrings"));
 check("server renders + serves the formal CO PDF", serverSrc.includes("buildChangeOrderPdfForDocument") && serverSrc.includes("getPortalChangeOrderPdf"));
 check("document page renders the formal CO paper", appSrc.includes("ChangeOrderPaper") && appSrc.includes("doc.changeOrder"));
-check("link signing builds the formal CO PDF", appSrc.includes("buildClientSignedChangeOrderPdf"));
+check("link signing submits the signature only — the server builds the formal CO PDF (F-01)", !appSrc.includes("buildClientSignedChangeOrderPdf") && !appSrc.includes("signedPdfDataBase64") && serverSrc.includes("refreshChangeOrderCanonicalPdf"));
 check("portal attention opens the document, no quick-sign details pad", !appSrc.includes('<details className="action-details portal-v2-co">') && appSrc.includes("setCoDocId(o.id)"));
 check("portal documents rows use the formal title + amount", appSrc.includes("doc.displayTitle || doc.title") && appSrc.includes("usd(money(doc.amount))"));
 check("job screen shows the revised contract total block", appSrc.includes("job-contract-summary") && appSrc.includes("contractSummary.revisedTotal"));
