@@ -4,6 +4,7 @@ import { gzipSync, Gunzip, strFromU8, strToU8, zipSync } from "fflate";
 import { execFile } from "node:child_process";
 import { createHash, createHmac, randomInt } from "node:crypto";
 import { mkdtemp, mkdir, readFile, readdir, rm, stat } from "node:fs/promises";
+import { isIP } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { promisify } from "node:util";
@@ -95,6 +96,14 @@ import { scanListingText } from "./moderation";
 import { MARKETPLACE_TERMS_VERSION } from "./marketplace-terms";
 import { TERMS_OF_SERVICE_VERSION } from "./terms-of-service";
 import { getVapidPublicKey, sendPushToCompany, sendPushToUser } from "./push";
+
+// F-32 (security audit 2026-12-19): [push] diagnostic logs in this file
+// are gated behind the same CREWKAT_PUSH_DEBUG=1 flag as push.ts (see
+// pushLog there). A local helper keeps the flag semantics identical
+// without widening the ./push import surface.
+function pushLog(message: string): void {
+  if ((process.env.CREWKAT_PUSH_DEBUG ?? "").trim() === "1") console.log(message);
+}
 import { compositeFillFields, compositeSignatureStamps, parseFillFields, parseFillValues, parseSignatureFields, serializeFillFields, serializeSignatureFields, type FillField, type FillValues, type SignatureFields, type SignatureStamp } from "../../client/src/signatureComposite";
 
 const stageSchema = z.enum(["before", "during", "after"]);
@@ -602,9 +611,40 @@ async function getDocumentLinkViews(ctx: Ctx, docs: { id: number; kind: "contrac
   }
   return views;
 }
+// F-08 (security audit 2026-12-19): document-link resolution had NO rate
+// limit, and the /d/:code unfurl route answers valid codes differently
+// from invalid ones — an enumeration oracle. Portal-style IP+token
+// limiter (same rate_limit_events pattern as checkPortalRateLimit),
+// with a larger IP budget because one legitimate document page view
+// resolves the token several times (resolve + PDF + page previews).
+const DOCLINK_RATE_LIMIT_IP_PER_MIN = 60;
+const DOCLINK_RATE_LIMIT_TOKEN_PER_MIN = 120;
+async function checkDocLinkRateLimit(ctx: Ctx, tokenHash: string): Promise<void> {
+  const db = ctx.db<typeof schema>();
+  const now = Date.now();
+  const ip = ((ctx as { clientIp?: string }).clientIp ?? "").trim() || "unknown";
+  // Prune rows older than 1 hour so the table stays bounded.
+  await db.delete(schema.rateLimitEvents).where(lt(schema.rateLimitEvents.occurredAt, new Date(now - 3_600_000)));
+  const windowStart = new Date(now - 60_000);
+  const [ipHits, tokenHits] = await Promise.all([
+    db.select({ id: schema.rateLimitEvents.id }).from(schema.rateLimitEvents).where(and(eq(schema.rateLimitEvents.scope, "doclink:ip"), eq(schema.rateLimitEvents.key, ip), gte(schema.rateLimitEvents.occurredAt, windowStart))),
+    db.select({ id: schema.rateLimitEvents.id }).from(schema.rateLimitEvents).where(and(eq(schema.rateLimitEvents.scope, "doclink:token"), eq(schema.rateLimitEvents.key, tokenHash), gte(schema.rateLimitEvents.occurredAt, windowStart))),
+  ]);
+  if (ipHits.length >= DOCLINK_RATE_LIMIT_IP_PER_MIN || tokenHits.length >= DOCLINK_RATE_LIMIT_TOKEN_PER_MIN) {
+    throw new Error("Too many requests. Try again shortly.");
+  }
+  await db.batch([
+    db.insert(schema.rateLimitEvents).values({ scope: "doclink:ip", key: ip, occurredAt: new Date() }),
+    db.insert(schema.rateLimitEvents).values({ scope: "doclink:token", key: tokenHash, occurredAt: new Date() }),
+  ]);
+}
+
 async function resolveDocumentLinkToken(ctx: Ctx, token: string) {
   const db = ctx.db<typeof schema>();
   const hash = await hashLinkToken(token);
+  // F-08: every document-link resolution (resolve, PDF, signature,
+  // payment, work summary) funnels through here — rate-limit it.
+  await checkDocLinkRateLimit(ctx, hash);
   // Build 0.5 (items 2+3): the token may be the full 64-char secret or the
   // short /d/:code alias — try the hash first, then the short code.
   const link = (await db.select().from(schema.documentLinks).where(eq(schema.documentLinks.tokenHash, hash)).limit(1))[0]
@@ -615,11 +655,17 @@ async function resolveDocumentLinkToken(ctx: Ctx, token: string) {
 }
 
 // Build 0.5 (items 2+3): short public alias for document links
-// (e.g. crewkat.com/d/a3f9k2x8q1). Unambiguous alphabet, 10 chars (~59 bits);
-// the alias is a bearer credential for one document, 30-day expiry.
+// (e.g. crewkat.com/d/a3f9k2x8q1). Unambiguous alphabet (31 symbols).
+// F-08 (security audit 2026-12-19): codes are 14 chars = 31^14 ≈ 69.4
+// bits of entropy (the earlier 10-char codes were 31^10 ≈ 49.5 bits —
+// a previous comment claiming ~59 bits was wrong). Codes issued before
+// this change keep resolving: lookup is by exact stored value, and the
+// /d/ + /p/ routes accept 8–24 chars. The alias is a bearer credential
+// for one document, 30-day expiry.
 const SHORT_CODE_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789";
-function randomShortCode(): string {
-  const bytes = crypto.getRandomValues(new Uint8Array(10));
+const SHORT_CODE_LENGTH = 14;
+function randomShortCode(length: number = SHORT_CODE_LENGTH): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(length));
   let out = "";
   for (const b of bytes) out += SHORT_CODE_ALPHABET[b % SHORT_CODE_ALPHABET.length];
   return out;
@@ -631,8 +677,9 @@ async function uniqueDocumentShortCode(ctx: Ctx): Promise<string> {
     const existing = (await db.select({ id: schema.documentLinks.id }).from(schema.documentLinks).where(eq(schema.documentLinks.shortCode, code)).limit(1))[0];
     if (!existing) return code;
   }
-  // Astronomically unlikely; fall back to a longer code.
-  return randomShortCode() + randomShortCode();
+  // Astronomically unlikely; fall back to a longer code (still inside
+  // the /d/ route's 8–24 char window).
+  return randomShortCode(20);
 }
 // Client Portal v2: unique short codes for portal_tokens.short_code
 // (e.g. crewkat.com/p/a3f9k2x8q1). Same alphabet + retry pattern as documents.
@@ -643,7 +690,7 @@ async function uniquePortalShortCode(ctx: Ctx): Promise<string> {
     const existing = (await db.select({ id: schema.portalTokens.id }).from(schema.portalTokens).where(eq(schema.portalTokens.shortCode, code)).limit(1))[0];
     if (!existing) return code;
   }
-  return randomShortCode() + randomShortCode();
+  return randomShortCode(20);
 }
 
 // ---- Client-portal share-link hardening (migration 0036) ----
@@ -673,6 +720,81 @@ async function checkPortalRateLimit(ctx: Ctx, tokenHash: string): Promise<void> 
   await db.batch([
     db.insert(schema.rateLimitEvents).values({ scope: "portal:ip", key: ip, occurredAt: new Date() }),
     db.insert(schema.rateLimitEvents).values({ scope: "portal:token", key: tokenHash, occurredAt: new Date() }),
+  ]);
+}
+
+// ---- F-07 (security audit 2026-12-19): per-company blob storage quota ----
+// There was NO aggregate storage quota anywhere: a portal-token holder
+// could write ~15 MB per portal message at 120 req/min/token and fill
+// the 2 GB disk that also holds the database. Writes on the main upload
+// paths now check the company's current blob footprint first. Usage is
+// measured from the blob store itself (job-scoped key prefixes for every
+// job the company owns, plus the settings logo), so it needs no schema
+// change and self-heals if rows and blobs drift. If the host's blob
+// client cannot enumerate (unit-test doubles), the check is skipped —
+// the production harness (server.mjs) implements list + head.
+function companyBlobCapBytes(): number {
+  const parsed = Number.parseInt(process.env.CREWKAT_COMPANY_BLOB_CAP_BYTES ?? "", 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 1_000_000_000; // 1 GB per company
+}
+const COMPANY_BLOB_JOB_PREFIXES = ["jobs", "job-messages", "documents", "signatures", "client-signatures", "client-signed-pdfs", "share-images", "slideshows", "job-files", "receipts", "scans", "voice"];
+async function companyBlobBytes(ctx: Ctx, companyId: number): Promise<number> {
+  const blobs = ctx.blobs as unknown as {
+    list?: (prefix?: string) => Promise<unknown[]>;
+    head?: (key: string) => Promise<{ size?: number } | null>;
+  };
+  if (typeof blobs.list !== "function") return 0;
+  const db = ctx.db<typeof schema>();
+  const jobRows = await db.select({ id: schema.jobs.id }).from(schema.jobs).where(eq(schema.jobs.companyId, companyId));
+  let total = 0;
+  const addEntry = async (entry: unknown) => {
+    if (typeof entry === "string") {
+      const meta = typeof blobs.head === "function" ? await blobs.head(entry) : null;
+      total += meta?.size ?? 0;
+    } else if (entry && typeof entry === "object") {
+      const meta = entry as { size?: number; sizeBytes?: number };
+      total += meta.size ?? meta.sizeBytes ?? 0;
+    }
+  };
+  for (const job of jobRows) {
+    for (const prefix of COMPANY_BLOB_JOB_PREFIXES) {
+      const entries = await blobs.list(`${prefix}/${job.id}/`);
+      for (const entry of entries) await addEntry(entry);
+    }
+  }
+  const settingsRow = (await db.select({ logoBlobKey: schema.settings.logoBlobKey }).from(schema.settings).where(eq(schema.settings.companyId, companyId)).limit(1))[0];
+  if (settingsRow?.logoBlobKey) await addEntry(settingsRow.logoBlobKey);
+  return total;
+}
+async function assertCompanyBlobQuota(ctx: Ctx, companyId: number, additionalBytes: number): Promise<void> {
+  if (additionalBytes <= 0) return;
+  const used = await companyBlobBytes(ctx, companyId);
+  if (used + additionalBytes > companyBlobCapBytes()) {
+    throw new Error("Storage limit reached for this account. Delete old photos or files, or contact Crewkat support to raise the limit.");
+  }
+}
+
+// Portal message writes get their own, tighter limiter on top of the
+// general portal limiter (F-07): the message endpoint is the one portal
+// action that writes blobs, so it is the disk-fill vector. 10/min/token
+// and 30/min/IP still allow a client to send a burst of photos, but cap
+// the write rate even if the general portal budget is untouched.
+const PORTAL_MESSAGE_RATE_LIMIT_PER_MIN = 10;
+async function checkPortalMessageRateLimit(ctx: Ctx, tokenHash: string): Promise<void> {
+  const db = ctx.db<typeof schema>();
+  const now = Date.now();
+  const ip = ((ctx as { clientIp?: string }).clientIp ?? "").trim() || "unknown";
+  const windowStart = new Date(now - 60_000);
+  const [ipHits, tokenHits] = await Promise.all([
+    db.select({ id: schema.rateLimitEvents.id }).from(schema.rateLimitEvents).where(and(eq(schema.rateLimitEvents.scope, "portal-msg:ip"), eq(schema.rateLimitEvents.key, ip), gte(schema.rateLimitEvents.occurredAt, windowStart))),
+    db.select({ id: schema.rateLimitEvents.id }).from(schema.rateLimitEvents).where(and(eq(schema.rateLimitEvents.scope, "portal-msg:token"), eq(schema.rateLimitEvents.key, tokenHash), gte(schema.rateLimitEvents.occurredAt, windowStart))),
+  ]);
+  if (ipHits.length >= PORTAL_RATE_LIMIT_IP_PER_MIN || tokenHits.length >= PORTAL_MESSAGE_RATE_LIMIT_PER_MIN) {
+    throw new Error("Too many messages. Try again shortly.");
+  }
+  await db.batch([
+    db.insert(schema.rateLimitEvents).values({ scope: "portal-msg:ip", key: ip, occurredAt: new Date() }),
+    db.insert(schema.rateLimitEvents).values({ scope: "portal-msg:token", key: tokenHash, occurredAt: new Date() }),
   ]);
 }
 
@@ -765,7 +887,8 @@ async function requirePortalAccess(ctx: Ctx, token: string, opts: { logView: boo
   // Client Portal v2: the token may be the full 64-char secret or the short
   // /p/:code alias — try the short code when the format matches, else the
   // hash. (Mirrors resolveDocumentLinkToken.) Length discriminates: full
-  // tokens are 64 chars, short codes are 10 (20 on retry fallback).
+  // tokens are 64 chars, short codes are 14 (20 on retry fallback;
+  // pre-F-08 codes are 10 and still resolve).
   let access: PortalTokenRow | undefined;
   if (/^[A-Za-z0-9]{8,24}$/.test(token) && token.length < 32) {
     await checkPortalRateLimit(ctx, `portal-short:${token}`);
@@ -2289,6 +2412,12 @@ interface BackupS3Config {
   secretAccessKey: string;
   region: string;
   prefix: string;
+  /** F-29 (security audit 2026-12-19): why the endpoint was rejected
+   * (non-https scheme, IP-literal/link-local host, unparseable), or null
+   * when the endpoint is acceptable. A rejected endpoint disables S3
+   * offsite exactly like a missing var — the full platform backup must
+   * never be PUT to a cleartext or internal address. */
+  endpointProblem: string | null;
   /** True only when endpoint, bucket, and both keys are all set. */
   configured: boolean;
   /** True when some but not all of the required vars are set. */
@@ -2303,6 +2432,29 @@ interface BackupConfig {
   diskCapMB: number;
   fullSizeAlertMB: number;
   s3: BackupS3Config;
+}
+
+// F-29 (security audit 2026-12-19): BACKUP_S3_ENDPOINT is operator-typed
+// (the Dec 19 "Invalid URL" incident proved it error-prone) and the code
+// PUTs the FULL database + all blobs to it. Require https:// and a DNS
+// host name: an http:// typo would ship the backup in cleartext, and an
+// IP-literal / link-local host points the upload at internal addresses.
+// Returns a human-readable problem, or null when the endpoint is fine
+// (an empty endpoint is "unconfigured", not invalid).
+export function s3EndpointProblem(endpoint: string): string | null {
+  if (!endpoint) return null;
+  let url: URL;
+  try {
+    url = new URL(endpoint);
+  } catch {
+    return "BACKUP_S3_ENDPOINT is not a valid URL (expected e.g. https://<account-id>.r2.cloudflarestorage.com).";
+  }
+  if (url.protocol !== "https:") return "BACKUP_S3_ENDPOINT must use https:// — the backup contains the full database and is never sent in cleartext.";
+  const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  if (!host) return "BACKUP_S3_ENDPOINT has no host.";
+  if (host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local")) return "BACKUP_S3_ENDPOINT host must be a public storage host name, not a local one.";
+  if (isIP(host) !== 0) return "BACKUP_S3_ENDPOINT host must be a DNS name, not an IP address (IP-literal and link-local endpoints are rejected).";
+  return null;
 }
 
 function backupConfig(): BackupConfig {
@@ -2325,6 +2477,7 @@ function backupConfig(): BackupConfig {
   const s3Missing = s3Required.filter(([, value]) => !value).map(([name]) => name);
   let s3Prefix = (process.env.BACKUP_S3_PREFIX || "backups/").trim();
   if (s3Prefix && !s3Prefix.endsWith("/")) s3Prefix += "/";
+  const s3EndpointProblemText = s3EndpointProblem(s3Endpoint);
   const s3: BackupS3Config = {
     endpoint: s3Endpoint,
     bucket: s3Bucket,
@@ -2332,8 +2485,9 @@ function backupConfig(): BackupConfig {
     secretAccessKey: s3SecretAccessKey,
     region: (process.env.BACKUP_S3_REGION || "auto").trim() || "auto",
     prefix: s3Prefix,
-    configured: s3Missing.length === 0,
-    partial: s3Missing.length > 0 && s3Missing.length < s3Required.length,
+    endpointProblem: s3EndpointProblemText,
+    configured: s3Missing.length === 0 && !s3EndpointProblemText,
+    partial: (s3Missing.length > 0 && s3Missing.length < s3Required.length) || !!s3EndpointProblemText,
     missing: s3Missing,
   };
   return {
@@ -2566,7 +2720,9 @@ export async function performBackup(ctx: Ctx, kind: BackupKind, notes = ""): Pro
     let s3Key: string | null = null;
     let s3Bytes = 0;
     let s3Error: string | null = null;
-    if (cfg.s3.partial) {
+    if (cfg.s3.endpointProblem) {
+      pruneNotes.push(`S3 offsite endpoint rejected (F-29): ${cfg.s3.endpointProblem} Upload skipped.`);
+    } else if (cfg.s3.partial) {
       pruneNotes.push(`S3 offsite partially configured (missing env: ${cfg.s3.missing.join(", ")}); upload skipped.`);
     } else if (cfg.s3.configured) {
       const target = tarPath
@@ -2627,7 +2783,7 @@ export async function performBackup(ctx: Ctx, kind: BackupKind, notes = ""): Pro
       lastS3ConfigAlertAt = Date.now();
       await sendBackupAlert(ctx, cfg,
         "[Crewkat backup] S3 offsite is partially configured",
-        `Backup Phase 2 (S3 offsite) is partially configured, so no S3 upload was attempted.\n\nMissing env vars: ${cfg.s3.missing.join(", ")}\n\nSet BACKUP_S3_ENDPOINT, BACKUP_S3_BUCKET, BACKUP_S3_ACCESS_KEY_ID and BACKUP_S3_SECRET_ACCESS_KEY in the Render env to enable S3 offsite, or clear all BACKUP_S3_* vars to disable it.`);
+        `Backup Phase 2 (S3 offsite) is partially configured, so no S3 upload was attempted.\n\nMissing env vars: ${cfg.s3.missing.join(", ") || "(none)"}${cfg.s3.endpointProblem ? `\nEndpoint problem: ${cfg.s3.endpointProblem}` : ""}\n\nSet BACKUP_S3_ENDPOINT, BACKUP_S3_BUCKET, BACKUP_S3_ACCESS_KEY_ID and BACKUP_S3_SECRET_ACCESS_KEY in the Render env to enable S3 offsite, or clear all BACKUP_S3_* vars to disable it.`);
     }
     if (s3Error) {
       await sendBackupAlert(ctx, cfg,
@@ -6350,7 +6506,7 @@ setJobClient: defineAction({ request: z.object({ jobId: z.number().int().positiv
   // data-model change, not a parity fix.
   linkDocumentToJob: defineAction({ request: z.object({ documentId: z.number().int().positive(), jobId: z.number().int().positive() }), response: z.object({ ok: z.literal(true) }), async handler(ctx, args): Promise<{ ok: true }> { const db = ctx.db<typeof schema>(); const job = (await db.select({ id: schema.jobs.id, companyId: schema.jobs.companyId }).from(schema.jobs).where(eq(schema.jobs.id, args.jobId)).limit(1))[0]; if (!job) throw new Error("Job not found."); const doc = (await db.select({ id: schema.documents.id, companyId: schema.documents.companyId }).from(schema.documents).where(eq(schema.documents.id, args.documentId)).limit(1))[0]; if (!doc) throw new Error("Document not found."); if (doc.companyId !== job.companyId) throw new Error("Document and job belong to different companies."); await db.update(schema.documents).set({ jobId: args.jobId }).where(eq(schema.documents.id, args.documentId)); ctx.invalidateQueries(); return { ok: true }; }}),
 
-  addPhoto: defineAction({ request: z.object({ jobId: z.number().int().positive(), stage: stageSchema, caption: z.string().trim().max(500).default(""), filename: z.string().min(1).max(240), contentType: z.enum(["image/jpeg", "image/png", "image/webp", "image/gif"]), capturedAt: z.string().datetime(), dataBase64: z.string().min(1).max(30_000_000), annotatedFromId: z.number().int().positive().nullable().default(null) }), response: z.object({ id: z.number() }), async handler(ctx, args) { const db = ctx.db<typeof schema>(); const key = `jobs/${args.jobId}/${crypto.randomUUID()}`; const photoBytes = Buffer.from(args.dataBase64, "base64"); validateUploadBytes(photoBytes, args.contentType, IMAGE_CONTENT_TYPES); await ctx.blobs.put(key, photoBytes, { contentType: args.contentType }); const rows = await db.insert(schema.photos).values({ jobId: args.jobId, stage: args.stage, caption: args.caption, blobKey: key, filename: args.filename, contentType: args.contentType, capturedAt: new Date(args.capturedAt), annotatedFromId: args.annotatedFromId, sharedWithClient: false }).returning({ id: schema.photos.id }); const made = rows[0]; if (!made) { await ctx.blobs.delete(key); throw new Error("The photo could not be saved."); } await db.update(schema.jobs).set({ updatedAt: new Date() }).where(eq(schema.jobs.id, args.jobId)); ctx.invalidateQueries(); return { id: made.id }; }}),
+  addPhoto: defineAction({ request: z.object({ jobId: z.number().int().positive(), stage: stageSchema, caption: z.string().trim().max(500).default(""), filename: z.string().min(1).max(240), contentType: z.enum(["image/jpeg", "image/png", "image/webp", "image/gif"]), capturedAt: z.string().datetime(), dataBase64: z.string().min(1).max(30_000_000), annotatedFromId: z.number().int().positive().nullable().default(null) }), response: z.object({ id: z.number() }), async handler(ctx, args) { const db = ctx.db<typeof schema>(); const key = `jobs/${args.jobId}/${crypto.randomUUID()}`; const photoBytes = Buffer.from(args.dataBase64, "base64"); validateUploadBytes(photoBytes, args.contentType, IMAGE_CONTENT_TYPES); const photoJob = (await db.select({ companyId: schema.jobs.companyId }).from(schema.jobs).where(eq(schema.jobs.id, args.jobId)).limit(1))[0]; if (photoJob) await assertCompanyBlobQuota(ctx, photoJob.companyId, photoBytes.length); await ctx.blobs.put(key, photoBytes, { contentType: args.contentType }); const rows = await db.insert(schema.photos).values({ jobId: args.jobId, stage: args.stage, caption: args.caption, blobKey: key, filename: args.filename, contentType: args.contentType, capturedAt: new Date(args.capturedAt), annotatedFromId: args.annotatedFromId, sharedWithClient: false }).returning({ id: schema.photos.id }); const made = rows[0]; if (!made) { await ctx.blobs.delete(key); throw new Error("The photo could not be saved."); } await db.update(schema.jobs).set({ updatedAt: new Date() }).where(eq(schema.jobs.id, args.jobId)); ctx.invalidateQueries(); return { id: made.id }; }}),
 
   updatePhoto: defineAction({ request: z.object({ id: z.number().int().positive(), caption: z.string().trim().max(500), stage: stageSchema, galleryPick: z.boolean() }), response: z.object({ ok: z.literal(true) }), async handler(ctx, args): Promise<{ ok: true }> { await ctx.db<typeof schema>().update(schema.photos).set({ caption: args.caption, stage: args.stage, galleryPick: args.galleryPick }).where(eq(schema.photos.id, args.id)); ctx.invalidateQueries(); return { ok: true }; }}),
   togglePhotoSocial: defineAction({ request: z.object({ id: z.number().int().positive(), excludeFromSocial: z.boolean() }), response: z.object({ ok: z.literal(true) }), async handler(ctx, args): Promise<{ ok: true }> { await ctx.db<typeof schema>().update(schema.photos).set({ excludeFromSocial: args.excludeFromSocial }).where(eq(schema.photos.id, args.id)); ctx.invalidateQueries(); return { ok: true }; }}),
@@ -6359,7 +6515,7 @@ setJobClient: defineAction({ request: z.object({ jobId: z.number().int().positiv
   togglePhotoClientShare: defineAction({ request: z.object({ id: z.number().int().positive(), sharedWithClient: z.boolean() }), response: z.object({ ok: z.literal(true) }), async handler(ctx, args): Promise<{ ok: true }> { await ctx.db<typeof schema>().update(schema.photos).set({ sharedWithClient: args.sharedWithClient }).where(eq(schema.photos.id, args.id)); ctx.invalidateQueries(); return { ok: true }; }}),
   deletePhoto: defineAction({ request: z.object({ id: z.number().int().positive(), jobId: z.number().int().positive() }), response: z.object({ ok: z.literal(true) }), async handler(ctx, args): Promise<{ ok: true }> { const db = ctx.db<typeof schema>(); const rows = await db.select({ blobKey: schema.photos.blobKey }).from(schema.photos).where(and(eq(schema.photos.id, args.id), eq(schema.photos.jobId, args.jobId))).limit(1); const row = rows[0]; if (row) { await db.delete(schema.photos).where(eq(schema.photos.id, args.id)); await db.delete(schema.photoPairs).where(or(eq(schema.photoPairs.beforePhotoId, args.id), eq(schema.photoPairs.afterPhotoId, args.id))); await ctx.blobs.delete(row.blobKey); } ctx.invalidateQueries(); return { ok: true }; }}),
 
-  saveDocument: defineAction({ request: z.object({ jobId: z.number().int().positive(), kind: z.enum(["contract", "change_order"]), title: z.string().trim().min(1).max(200), bodyText: z.string().max(100_000).default(""), originalFilename: z.string().max(240).default(""), originalDataBase64: z.string().max(30_000_000).default(""), description: z.string().max(3000).default(""), amount: z.string().max(80).default(""), signerName: z.string().trim().max(160).default(""), signatureDataBase64: z.string().max(5_000_000).default(""), signedAt: z.string().datetime().optional(), draft: z.boolean().optional() }), response: z.object({ id: z.number() }), async handler(ctx, args) { const db = ctx.db<typeof schema>(); const isDraft = args.draft === true; if (!isDraft && (!args.signerName || !args.signatureDataBase64)) throw new Error("A signature is required to sign and save."); let originalBlobKey: string | null = null; if (args.originalDataBase64) { const originalBytes = Buffer.from(args.originalDataBase64, "base64"); assertBlobFamily(originalBytes, "application/pdf"); originalBlobKey = `documents/${args.jobId}/${crypto.randomUUID()}.pdf`; await ctx.blobs.put(originalBlobKey, originalBytes, { contentType: "application/pdf" }); } let signatureBlobKey = ""; if (!isDraft) { const signatureBytes = Buffer.from(args.signatureDataBase64, "base64"); assertBlobFamily(signatureBytes, "image/png"); signatureBlobKey = `signatures/${args.jobId}/${crypto.randomUUID()}.png`; await ctx.blobs.put(signatureBlobKey, signatureBytes, { contentType: "image/png" }); } const rows = await db.insert(schema.documents).values({ jobId: args.jobId, kind: args.kind, status: isDraft ? "draft" : "signed", title: args.title, bodyText: args.bodyText, originalBlobKey, originalFilename: args.originalFilename, description: args.description, amount: normalizeMoney(args.amount), signerName: isDraft ? "" : args.signerName, signatureBlobKey, signedAt: args.signedAt ? new Date(args.signedAt) : new Date(), createdAt: new Date() }).returning({ id: schema.documents.id }); const made = rows[0]; if (!made) throw new Error("Could not save document."); if (originalBlobKey && !isDraft) { const created = (await db.select().from(schema.documents).where(eq(schema.documents.id, made.id)).limit(1))[0]; if (created) await refreshDocumentCanonicalPdf(ctx, created, { locale: await documentDateLocale(ctx, created.companyId) }); } ctx.invalidateQueries(); return { id: made.id }; }}),
+  saveDocument: defineAction({ request: z.object({ jobId: z.number().int().positive(), kind: z.enum(["contract", "change_order"]), title: z.string().trim().min(1).max(200), bodyText: z.string().max(100_000).default(""), originalFilename: z.string().max(240).default(""), originalDataBase64: z.string().max(30_000_000).default(""), description: z.string().max(3000).default(""), amount: z.string().max(80).default(""), signerName: z.string().trim().max(160).default(""), signatureDataBase64: z.string().max(5_000_000).default(""), signedAt: z.string().datetime().optional(), draft: z.boolean().optional() }), response: z.object({ id: z.number() }), async handler(ctx, args) { const db = ctx.db<typeof schema>(); const isDraft = args.draft === true; if (!isDraft && (!args.signerName || !args.signatureDataBase64)) throw new Error("A signature is required to sign and save."); let originalBlobKey: string | null = null; if (args.originalDataBase64) { const originalBytes = Buffer.from(args.originalDataBase64, "base64"); assertBlobFamily(originalBytes, "application/pdf"); const docJob = (await db.select({ companyId: schema.jobs.companyId }).from(schema.jobs).where(eq(schema.jobs.id, args.jobId)).limit(1))[0]; if (docJob) await assertCompanyBlobQuota(ctx, docJob.companyId, originalBytes.length); originalBlobKey = `documents/${args.jobId}/${crypto.randomUUID()}.pdf`; await ctx.blobs.put(originalBlobKey, originalBytes, { contentType: "application/pdf" }); } let signatureBlobKey = ""; if (!isDraft) { const signatureBytes = Buffer.from(args.signatureDataBase64, "base64"); assertBlobFamily(signatureBytes, "image/png"); signatureBlobKey = `signatures/${args.jobId}/${crypto.randomUUID()}.png`; await ctx.blobs.put(signatureBlobKey, signatureBytes, { contentType: "image/png" }); } const rows = await db.insert(schema.documents).values({ jobId: args.jobId, kind: args.kind, status: isDraft ? "draft" : "signed", title: args.title, bodyText: args.bodyText, originalBlobKey, originalFilename: args.originalFilename, description: args.description, amount: normalizeMoney(args.amount), signerName: isDraft ? "" : args.signerName, signatureBlobKey, signedAt: args.signedAt ? new Date(args.signedAt) : new Date(), createdAt: new Date() }).returning({ id: schema.documents.id }); const made = rows[0]; if (!made) throw new Error("Could not save document."); if (originalBlobKey && !isDraft) { const created = (await db.select().from(schema.documents).where(eq(schema.documents.id, made.id)).limit(1))[0]; if (created) await refreshDocumentCanonicalPdf(ctx, created, { locale: await documentDateLocale(ctx, created.companyId) }); } ctx.invalidateQueries(); return { id: made.id }; }}),
   // Signature placement (0078): the contractor places the signature/date
   // fields on an uploaded-PDF document (DocuSign-style). Stored as JSON on
   // the document; the client sign flow composites the captured signature
@@ -7391,6 +7547,7 @@ if(quote){const state=parseOptionSelection(quote.optionSelectionJson);const next
 
       const key = `scans/${args.jobId ?? "general"}/${crypto.randomUUID()}.pdf`;
       const scanBytes = Buffer.from(args.dataBase64, "base64"); assertBlobFamily(scanBytes, "application/pdf");
+      await assertCompanyBlobQuota(ctx, workspaceIdentity(ctx).workspaceCompanyId, scanBytes.length); // F-07
       await ctx.blobs.put(key, scanBytes, { contentType: "application/pdf" });
       try {
         const rows = await db.insert(schema.scannedDocuments).values({ jobId: args.jobId, expenseId, title: args.title, kind: args.kind, blobKey: key, filename: args.filename, createdAt: new Date() }).returning({ id: schema.scannedDocuments.id });
@@ -7431,7 +7588,7 @@ if(quote){const state=parseOptionSelection(quote.optionSelectionJson);const next
       return { ok: true };
     },
   }),
-  saveSlideshowVideo: defineAction({request:z.object({jobId:z.number().int().positive(),caption:z.string().trim().max(2000),branded:z.boolean(),filename:z.string().min(1).max(240),contentType:z.string().max(100),dataBase64:z.string().min(1).max(80_000_000),photoIds:z.array(z.number().int().positive()).min(1).max(100)}),response:z.object({id:z.number()}),async handler(ctx,args){const db=ctx.db<typeof schema>();const {job}=await requireJobCompany(ctx,db,args.jobId);const photoRows=await db.select().from(schema.photos);const requested=photoRows.filter(p=>args.photoIds.includes(p.id)&&p.jobId===job.id);if(requested.length!==args.photoIds.length||requested.some(p=>p.excludeFromSocial))throw new Error("A photo marked Not for social cannot be exported.");const key=`slideshows/${job.id}/${crypto.randomUUID()}`;const videoBytes=Buffer.from(args.dataBase64,"base64");const videoType=validateUploadBytes(videoBytes,args.contentType,VIDEO_CONTENT_TYPES).contentType;await ctx.blobs.put(key,videoBytes,{contentType:videoType});const rows=await ctx.db<typeof schema>().insert(schema.slideshowVideos).values({jobId:job.id,caption:args.caption,branded:args.branded,blobKey:key,filename:args.filename,contentType:videoType,createdAt:new Date()}).returning({id:schema.slideshowVideos.id});const made=rows[0];if(!made)throw new Error("Could not save video.");ctx.invalidateQueries();return{id:made.id};}}),
+  saveSlideshowVideo: defineAction({request:z.object({jobId:z.number().int().positive(),caption:z.string().trim().max(2000),branded:z.boolean(),filename:z.string().min(1).max(240),contentType:z.string().max(100),dataBase64:z.string().min(1).max(80_000_000),photoIds:z.array(z.number().int().positive()).min(1).max(100)}),response:z.object({id:z.number()}),async handler(ctx,args){const db=ctx.db<typeof schema>();const {job}=await requireJobCompany(ctx,db,args.jobId);const photoRows=await db.select().from(schema.photos);const requested=photoRows.filter(p=>args.photoIds.includes(p.id)&&p.jobId===job.id);if(requested.length!==args.photoIds.length||requested.some(p=>p.excludeFromSocial))throw new Error("A photo marked Not for social cannot be exported.");const key=`slideshows/${job.id}/${crypto.randomUUID()}`;const videoBytes=Buffer.from(args.dataBase64,"base64");const videoType=validateUploadBytes(videoBytes,args.contentType,VIDEO_CONTENT_TYPES).contentType;await assertCompanyBlobQuota(ctx,job.companyId,videoBytes.length);await ctx.blobs.put(key,videoBytes,{contentType:videoType});const rows=await ctx.db<typeof schema>().insert(schema.slideshowVideos).values({jobId:job.id,caption:args.caption,branded:args.branded,blobKey:key,filename:args.filename,contentType:videoType,createdAt:new Date()}).returning({id:schema.slideshowVideos.id});const made=rows[0];if(!made)throw new Error("Could not save video.");ctx.invalidateQueries();return{id:made.id};}}),
   getTaxExport: defineAction({request:z.object({year:z.number().int().min(2000).max(2100)}),response:z.object({rows:z.array(z.object({month:z.string(),type:z.enum(["revenue","expense","materials"]),category:z.string(),date:z.string(),description:z.string(),amount:z.number()}))}),async handler(ctx,args){const db=ctx.db<typeof schema>();const [payments,invoices,expenses,receipts,jobs]=await Promise.all([db.select().from(schema.payments),db.select().from(schema.invoices),db.select().from(schema.businessExpenses),db.select().from(schema.receipts),db.select().from(schema.jobs)]);const prefix=String(args.year);const rows=[...payments.filter(p=>p.paymentDate.startsWith(prefix)).map(p=>{const inv=invoices.find(i=>i.id===p.invoiceId);return{month:p.paymentDate.slice(0,7),type:"revenue" as const,category:p.method||"payment",date:p.paymentDate,description:inv?`${inv.clientName} · ${inv.jobType}`:`Invoice #${p.invoiceId}`,amount:Number(p.amount.replace(/[^0-9.-]/g,"")||0)}}),...expenses.filter(e=>e.expenseDate.startsWith(prefix)).map(e=>({month:e.expenseDate.slice(0,7),type:"expense" as const,category:e.category,date:e.expenseDate,description:[e.vendor,e.note].filter(Boolean).join(" · "),amount:Number(e.amount.replace(/[^0-9.-]/g,"")||0)})),...receipts.filter(r=>r.purchaseDate.startsWith(prefix)).map(r=>({month:r.purchaseDate.slice(0,7),type:"materials" as const,category:"job materials",date:r.purchaseDate,description:`${r.vendor}${jobs.find(j=>j.id===r.jobId)?` · ${jobs.find(j=>j.id===r.jobId)?.clientName}`:""}`,amount:Number(r.amount.replace(/[^0-9.-]/g,"")||0)}))];return{rows:rows.sort((a,b)=>a.date.localeCompare(b.date))};}}),
 
 
@@ -7849,7 +8006,7 @@ if(quote){const state=parseOptionSelection(quote.optionSelectionJson);const next
   revokePortalLink: defineAction({ request:z.object({jobId:z.number().int().positive()}),response:z.object({ok:z.literal(true)}),async handler(ctx,args):Promise<{ok:true}>{await ctx.db<typeof schema>().update(schema.portalTokens).set({revokedAt:new Date()}).where(and(eq(schema.portalTokens.jobId,args.jobId),isNull(schema.portalTokens.revokedAt)));ctx.invalidateQueries();return{ok:true};} }),
   getPortalLinkInfo: defineAction({ request: z.object({ jobId: z.number().int().positive() }), response: z.object({ link: z.object({ hint: z.string(), shortCode: z.string().nullable(), expiresAt: z.string().nullable(), expired: z.boolean(), viewCount: z.number(), firstViewedAt: z.string().nullable(), lastViewedAt: z.string().nullable(), createdAt: z.string() }).nullable() }), async handler(ctx, args) { const db=ctx.db<typeof schema>(); const link=(await db.select().from(schema.portalTokens).where(and(eq(schema.portalTokens.jobId,args.jobId),isNull(schema.portalTokens.revokedAt))).orderBy(desc(schema.portalTokens.createdAt)).limit(1))[0]; if(!link) return{link:null}; let shortCode=link.shortCode; if(!shortCode){ shortCode=await uniquePortalShortCode(ctx); await db.update(schema.portalTokens).set({shortCode}).where(eq(schema.portalTokens.id,link.id)); } return{link:{hint:link.tokenHint,shortCode,expiresAt:link.expiresAt?.toISOString()??null,expired:link.expiresAt?link.expiresAt.getTime()<Date.now():false,viewCount:link.viewCount,firstViewedAt:link.firstViewedAt?.toISOString()??null,lastViewedAt:link.lastViewedAt?.toISOString()??null,createdAt:link.createdAt.toISOString()}}; } }),
   rotatePortalLink: defineAction({ request: z.object({ jobId: z.number().int().positive(), expiresInDays: z.union([z.literal(30), z.literal(90), z.literal(365), z.literal(0)]).default(90) }), response: z.object({ token: z.string(), shortCode: z.string(), route: z.string(), expiresAt: z.string().nullable() }), async handler(ctx, args): Promise<{token:string;shortCode:string;route:string;expiresAt:string|null}> { const db=ctx.db<typeof schema>(); const job=(await db.select().from(schema.jobs).where(eq(schema.jobs.id,args.jobId)).limit(1))[0]; if(!job) throw new Error("Job not found."); const token=`${crypto.randomUUID().replace(/-/g,"")}${crypto.randomUUID().replace(/-/g,"")}`; const hash=await hashPortalToken(token); const shortCode=await uniquePortalShortCode(ctx); const now=new Date(); const expiresAt=args.expiresInDays===0?null:new Date(now.getTime()+args.expiresInDays*86400000); await db.batch([db.update(schema.portalTokens).set({revokedAt:now}).where(and(eq(schema.portalTokens.jobId,args.jobId),isNull(schema.portalTokens.revokedAt))),db.insert(schema.portalTokens).values({jobId:args.jobId,tokenHash:hash,tokenHint:token.slice(-6),shortCode,expiresAt,createdAt:now})]); ctx.invalidateQueries(); return{token,shortCode,route:`p/${encodeURIComponent(shortCode)}`,expiresAt:expiresAt?.toISOString()??null}; } }),
-  getPortalData: defineAction({ request:z.object({token:z.string().min(8).max(200)}),response:z.object({job:z.object({id:z.number(),clientName:z.string(),jobType:z.string(),jobAddress:z.string()}),company:z.object({name:z.string(),phone:z.string(),email:z.string(),website:z.string(),address:z.string(),licenseNumber:z.string(),accentColor:z.string(),logoUrl:z.string().nullable()}),photos:z.array(z.object({id:z.number(),stage:stageSchema,caption:z.string(),url:z.string()})),photoPairs:z.array(z.object({id:z.number(),label:z.string(),before:z.object({url:z.string(),caption:z.string()}),after:z.object({url:z.string(),caption:z.string()})})),appointments:z.array(z.object({id:z.number(),startsAt:z.string(),notes:z.string()})),selections:z.array(portalSelectionSchema),changeOrders:z.array(z.object({id:z.number(),title:z.string(),description:z.string(),bodyText:z.string().default(""),amount:z.string(),originalUrl:z.string().nullable(),contractorSignerName:z.string().default(""),contractorSignatureUrl:z.string().nullable().default(null),contractorSignedAt:z.string().nullable().default(null),clientSignerName:z.string(),clientSignatureUrl:z.string().nullable().default(null),clientSignedAt:z.string().nullable(),coNumber:z.number().nullable().default(null),displayTitle:z.string().default(""),contractSumBefore:z.string().default(""),newContractSum:z.string().default(""),referenceContract:z.string().default(""),dateIso:z.string().default(""),href:z.string().nullable().default(null)})),estimates:z.array(z.object({id:z.number(),total:z.string(),sentAt:z.string(),accepted:z.boolean(),lineItems:z.array(z.object({description:z.string(),amount:z.string()})),options:z.array(quoteOptionRowSchema),selectedOptionKeys:z.array(z.string()),acceptedOptions:acceptedOptionsSchema.nullable(),optionsTotal:z.string(),totalWithOptions:z.string(),href:z.string().nullable()})),invoices:z.array(z.object({id:z.number(),invoiceNumber:z.string(),total:z.string(),status:z.string(),dueDate:z.string(),balanceDue:z.string(),cardPaymentsEnabled:z.boolean(),cardFeeCents:z.number(),href:z.string().nullable(),payments:z.array(z.object({id:z.number(),amount:z.string(),paymentDate:z.string(),method:z.string()}))})),jobDocuments:z.array(z.object({id:z.number(),kind:z.enum(["contract","change_order"]),title:z.string(),displayTitle:z.string().default(""),amount:z.string().default(""),coNumber:z.number().nullable().default(null),clientSignedAt:z.string().nullable(),href:z.string().nullable()})),files:z.array(z.object({id:z.number(),title:z.string(),filename:z.string(),url:z.string(),createdAt:z.string()})),payNowAvailable:z.boolean()}),async handler(ctx,args){const db=ctx.db<typeof schema>();const access=await requirePortalAccess(ctx,args.token,{logView:true});const job=(await db.select().from(schema.jobs).where(eq(schema.jobs.id,access.jobId)).limit(1))[0];if(!job)throw new Error("Job not found.");const portalSettings=(await db.select().from(schema.settings).where(eq(schema.settings.companyId,job.companyId)).limit(1))[0];const portalCompany={name:portalSettings?.companyName??"",phone:portalSettings?.phone??"",email:portalSettings?.email??"",website:portalSettings?.website??"",address:portalSettings?.address??"",licenseNumber:portalSettings?.licenseNumber??"",accentColor:portalSettings?.accentColor??"#1f5a4a",logoUrl:portalSettings?.logoBlobKey?await ctx.blobs.getUrl(portalSettings.logoBlobKey):null};const [photos,appointments,selections,documents,quotes,invoices,payments,photoPairRows,jobFileRows]=await Promise.all([db.select().from(schema.photos).where(eq(schema.photos.jobId,job.id)).orderBy(schema.photos.createdAt),db.select().from(schema.appointments).where(eq(schema.appointments.jobId,job.id)).orderBy(schema.appointments.startsAt),db.select().from(schema.selections).where(eq(schema.selections.jobId,job.id)).orderBy(schema.selections.id),db.select().from(schema.documents).where(eq(schema.documents.jobId,job.id)).orderBy(desc(schema.documents.createdAt)),db.select().from(schema.quotes).where(and(eq(schema.quotes.jobId,job.id),eq(schema.quotes.superseded,false))).orderBy(desc(schema.quotes.createdAt)),db.select().from(schema.invoices).where(eq(schema.invoices.jobId,job.id)).orderBy(desc(schema.invoices.createdAt)),db.select().from(schema.payments),db.select().from(schema.photoPairs).where(eq(schema.photoPairs.jobId,job.id)).orderBy(asc(schema.photoPairs.createdAt)),db.select().from(schema.jobFiles).where(eq(schema.jobFiles.jobId,job.id)).orderBy(desc(schema.jobFiles.createdAt),desc(schema.jobFiles.id))]);const portalLinkKinds=[...documents.map(d=>d.kind),"quote" as const,"invoice" as const];const portalLinkIds=[...documents.map(d=>d.id),...quotes.map(q=>q.id),...invoices.map(i=>i.id)];const hrefByKey=new Map<string,string>();if(portalLinkIds.length){const linkRows=await db.select().from(schema.documentLinks).where(and(inArray(schema.documentLinks.documentKind,[...new Set(portalLinkKinds)]),inArray(schema.documentLinks.documentId,portalLinkIds),isNull(schema.documentLinks.revokedAt))).orderBy(desc(schema.documentLinks.createdAt));const nowMs=Date.now();for(const r of linkRows){if(!r.shortCode||r.expiresAt.getTime()<=nowMs)continue;const key=`${r.documentKind}:${r.documentId}`;if(!hrefByKey.has(key))hrefByKey.set(key,`/d/${r.shortCode}`);}}const docHref=(kind:string,id:number)=>hrefByKey.get(`${kind}:${id}`)??null;const coOrdered=[...documents].sort((a,b)=>a.createdAt.getTime()-b.createdAt.getTime()||a.id-b.id);const coChain=changeOrderChain(job,coOrdered);const coRef=referenceContractTitle(coOrdered);const coDisplay=(d:typeof documents[number])=>{const m=coChain.get(d.id);return d.kind==="change_order"&&m?changeOrderDisplayTitle(d,m.number):d.title;};const today=new Date().toISOString();const paySettings=(await db.select().from(schema.settings).where(eq(schema.settings.companyId,job.companyId)).limit(1))[0];const payNowAvailable=!!paySettings?.stripeConnectAccountId&&!!paySettings.stripeChargesEnabled&&(await companyProActive(db,job.companyId));return{payNowAvailable,job:{id:job.id,clientName:job.clientName,jobType:job.jobType,jobAddress:job.jobAddress},company:portalCompany,photos:await Promise.all(photos.filter(p=>p.sharedWithClient&&!p.excludeFromSocial).map(async p=>({id:p.id,stage:p.stage,caption:p.caption,url:await ctx.blobs.getUrl(p.blobKey)}))),photoPairs:await (async()=>{const byId=new Map(photos.map(p=>[p.id,p]));const out:Array<{id:number;label:string;before:{url:string;caption:string};after:{url:string;caption:string}}> =[];for(const row of photoPairRows){const b=byId.get(row.beforePhotoId);const a=byId.get(row.afterPhotoId);if(!b||!a||b.excludeFromSocial||a.excludeFromSocial||!b.sharedWithClient||!a.sharedWithClient)continue;out.push({id:row.id,label:row.label,before:{url:await ctx.blobs.getUrl(b.blobKey),caption:b.caption},after:{url:await ctx.blobs.getUrl(a.blobKey),caption:a.caption}});}return out;})(),appointments:appointments.filter(a=>a.startsAt>=today).map(a=>({id:a.id,startsAt:a.startsAt,notes:a.notes})),selections:await Promise.all(selections.map(async s=>({id:s.id,jobId:s.jobId,category:s.category,item:s.item,vendor:s.vendor,photoUrl:s.photoBlobKey?await ctx.blobs.getUrl(s.photoBlobKey):null,approvalStatus:s.approvalStatus,leadTimeDays:s.leadTimeDays,createdAt:s.createdAt.toISOString()}))),changeOrders:await Promise.all(documents.filter(d=>d.kind==="change_order").map(async d=>{const m=coChain.get(d.id);return{id:d.id,title:d.title,description:d.description,bodyText:d.bodyText,amount:d.amount,originalUrl:d.originalBlobKey?await ctx.blobs.getUrl(d.originalBlobKey):null,contractorSignerName:d.signerName,contractorSignatureUrl:d.signatureBlobKey?await ctx.blobs.getUrl(d.signatureBlobKey):null,contractorSignedAt:d.signedAt?.toISOString()??null,clientSignerName:d.clientSignerName,clientSignatureUrl:d.clientSignatureBlobKey?await ctx.blobs.getUrl(d.clientSignatureBlobKey):null,clientSignedAt:d.clientSignedAt?.toISOString()??null,coNumber:m?.number??null,displayTitle:m?changeOrderDisplayTitle(d,m.number):d.title,contractSumBefore:m?.contractSumBefore??"",newContractSum:m?.newContractSum??"",referenceContract:coRef,dateIso:d.createdAt.toISOString().slice(0,10),href:docHref("change_order",d.id)};})),estimates:quotes.map(q=>{const payload=quoteOptionsPayload(q);return{id:q.id,total:q.total,sentAt:q.sentAt,accepted:q.accepted,lineItems:(JSON.parse(q.lineItemsJson) as Array<{description:string;amount:string;optional?:boolean}>).filter(i=>!i.optional).map(i=>({description:i.description,amount:i.amount})),options:payload.options,selectedOptionKeys:payload.selectedOptionKeys,acceptedOptions:payload.acceptedOptions,optionsTotal:payload.optionsTotal,totalWithOptions:payload.totalWithOptions,href:docHref("quote",q.id)};}),invoices:invoices.map(inv=>{const invPayments=payments.filter(p=>p.invoiceId===inv.id).sort((a,b)=>a.paymentDate<b.paymentDate?-1:a.paymentDate>b.paymentDate?1:a.id-b.id);const paid=invPayments.reduce((s,p)=>s+Number(String(p.amount).replace(/[^0-9.-]/g,"")||0),0);const total=Number(String(inv.total).replace(/[^0-9.-]/g,"")||0);return{id:inv.id,invoiceNumber:inv.invoiceNumber,total:inv.total,status:inv.status,dueDate:inv.dueDate,balanceDue:Math.max(0,total-paid).toFixed(2),cardPaymentsEnabled:inv.cardPaymentsEnabled,cardFeeCents:inv.cardFeeCents,href:docHref("invoice",inv.id),payments:invPayments.map(p=>({id:p.id,amount:p.amount,paymentDate:p.paymentDate,method:p.method}))};}),jobDocuments:documents.map(d=>({id:d.id,kind:d.kind,title:d.title,displayTitle:coDisplay(d),amount:d.amount,coNumber:coChain.get(d.id)?.number??null,clientSignedAt:d.clientSignedAt?.toISOString()??null,href:docHref(d.kind,d.id)})),files:await Promise.all(jobFileRows.filter(f=>f.sharedWithClient).map(async f=>({id:f.id,title:f.title,filename:f.filename,url:await ctx.blobs.getUrl(f.blobKey),createdAt:f.createdAt.toISOString()}))) };} }),
+  getPortalData: defineAction({ request:z.object({token:z.string().min(8).max(200)}),response:z.object({job:z.object({id:z.number(),clientName:z.string(),jobType:z.string(),jobAddress:z.string()}),company:z.object({name:z.string(),phone:z.string(),email:z.string(),website:z.string(),address:z.string(),licenseNumber:z.string(),accentColor:z.string(),logoUrl:z.string().nullable()}),photos:z.array(z.object({id:z.number(),stage:stageSchema,caption:z.string(),url:z.string()})),photoPairs:z.array(z.object({id:z.number(),label:z.string(),before:z.object({url:z.string(),caption:z.string()}),after:z.object({url:z.string(),caption:z.string()})})),appointments:z.array(z.object({id:z.number(),startsAt:z.string(),notes:z.string()})),selections:z.array(portalSelectionSchema),changeOrders:z.array(z.object({id:z.number(),title:z.string(),description:z.string(),bodyText:z.string().default(""),amount:z.string(),originalUrl:z.string().nullable(),contractorSignerName:z.string().default(""),contractorSignatureUrl:z.string().nullable().default(null),contractorSignedAt:z.string().nullable().default(null),clientSignerName:z.string(),clientSignatureUrl:z.string().nullable().default(null),clientSignedAt:z.string().nullable(),coNumber:z.number().nullable().default(null),displayTitle:z.string().default(""),contractSumBefore:z.string().default(""),newContractSum:z.string().default(""),referenceContract:z.string().default(""),dateIso:z.string().default(""),href:z.string().nullable().default(null)})),estimates:z.array(z.object({id:z.number(),total:z.string(),sentAt:z.string(),accepted:z.boolean(),lineItems:z.array(z.object({description:z.string(),amount:z.string()})),options:z.array(quoteOptionRowSchema),selectedOptionKeys:z.array(z.string()),acceptedOptions:acceptedOptionsSchema.nullable(),optionsTotal:z.string(),totalWithOptions:z.string(),href:z.string().nullable()})),invoices:z.array(z.object({id:z.number(),invoiceNumber:z.string(),total:z.string(),status:z.string(),dueDate:z.string(),balanceDue:z.string(),cardPaymentsEnabled:z.boolean(),cardFeeCents:z.number(),href:z.string().nullable(),payments:z.array(z.object({id:z.number(),amount:z.string(),paymentDate:z.string(),method:z.string()}))})),jobDocuments:z.array(z.object({id:z.number(),kind:z.enum(["contract","change_order"]),title:z.string(),displayTitle:z.string().default(""),amount:z.string().default(""),coNumber:z.number().nullable().default(null),clientSignedAt:z.string().nullable(),href:z.string().nullable()})),files:z.array(z.object({id:z.number(),title:z.string(),filename:z.string(),url:z.string(),createdAt:z.string()})),payNowAvailable:z.boolean()}),async handler(ctx,args){const db=ctx.db<typeof schema>();const access=await requirePortalAccess(ctx,args.token,{logView:true});const job=(await db.select().from(schema.jobs).where(eq(schema.jobs.id,access.jobId)).limit(1))[0];if(!job)throw new Error("Job not found.");const portalSettings=(await db.select().from(schema.settings).where(eq(schema.settings.companyId,job.companyId)).limit(1))[0];const portalCompany={name:portalSettings?.companyName??"",phone:portalSettings?.phone??"",email:portalSettings?.email??"",website:portalSettings?.website??"",address:portalSettings?.address??"",licenseNumber:portalSettings?.licenseNumber??"",accentColor:portalSettings?.accentColor??"#1f5a4a",logoUrl:portalSettings?.logoBlobKey?await ctx.blobs.getUrl(portalSettings.logoBlobKey):null};const [photos,appointments,selections,documents,quotes,invoices,photoPairRows,jobFileRows]=await Promise.all([db.select().from(schema.photos).where(eq(schema.photos.jobId,job.id)).orderBy(schema.photos.createdAt),db.select().from(schema.appointments).where(eq(schema.appointments.jobId,job.id)).orderBy(schema.appointments.startsAt),db.select().from(schema.selections).where(eq(schema.selections.jobId,job.id)).orderBy(schema.selections.id),db.select().from(schema.documents).where(eq(schema.documents.jobId,job.id)).orderBy(desc(schema.documents.createdAt)),db.select().from(schema.quotes).where(and(eq(schema.quotes.jobId,job.id),eq(schema.quotes.superseded,false))).orderBy(desc(schema.quotes.createdAt)),db.select().from(schema.invoices).where(eq(schema.invoices.jobId,job.id)).orderBy(desc(schema.invoices.createdAt)),db.select().from(schema.photoPairs).where(eq(schema.photoPairs.jobId,job.id)).orderBy(asc(schema.photoPairs.createdAt)),db.select().from(schema.jobFiles).where(eq(schema.jobFiles.jobId,job.id)).orderBy(desc(schema.jobFiles.createdAt),desc(schema.jobFiles.id))]);const payments=invoices.length?await db.select().from(schema.payments).where(inArray(schema.payments.invoiceId,invoices.map(i=>i.id))):[];const portalLinkKinds=[...documents.map(d=>d.kind),"quote" as const,"invoice" as const];const portalLinkIds=[...documents.map(d=>d.id),...quotes.map(q=>q.id),...invoices.map(i=>i.id)];const hrefByKey=new Map<string,string>();if(portalLinkIds.length){const linkRows=await db.select().from(schema.documentLinks).where(and(inArray(schema.documentLinks.documentKind,[...new Set(portalLinkKinds)]),inArray(schema.documentLinks.documentId,portalLinkIds),isNull(schema.documentLinks.revokedAt))).orderBy(desc(schema.documentLinks.createdAt));const nowMs=Date.now();for(const r of linkRows){if(!r.shortCode||r.expiresAt.getTime()<=nowMs)continue;const key=`${r.documentKind}:${r.documentId}`;if(!hrefByKey.has(key))hrefByKey.set(key,`/d/${r.shortCode}`);}}const docHref=(kind:string,id:number)=>hrefByKey.get(`${kind}:${id}`)??null;const coOrdered=[...documents].sort((a,b)=>a.createdAt.getTime()-b.createdAt.getTime()||a.id-b.id);const coChain=changeOrderChain(job,coOrdered);const coRef=referenceContractTitle(coOrdered);const coDisplay=(d:typeof documents[number])=>{const m=coChain.get(d.id);return d.kind==="change_order"&&m?changeOrderDisplayTitle(d,m.number):d.title;};const today=new Date().toISOString();const paySettings=(await db.select().from(schema.settings).where(eq(schema.settings.companyId,job.companyId)).limit(1))[0];const payNowAvailable=!!paySettings?.stripeConnectAccountId&&!!paySettings.stripeChargesEnabled&&(await companyProActive(db,job.companyId));return{payNowAvailable,job:{id:job.id,clientName:job.clientName,jobType:job.jobType,jobAddress:job.jobAddress},company:portalCompany,photos:await Promise.all(photos.filter(p=>p.sharedWithClient&&!p.excludeFromSocial).map(async p=>({id:p.id,stage:p.stage,caption:p.caption,url:await ctx.blobs.getUrl(p.blobKey)}))),photoPairs:await (async()=>{const byId=new Map(photos.map(p=>[p.id,p]));const out:Array<{id:number;label:string;before:{url:string;caption:string};after:{url:string;caption:string}}> =[];for(const row of photoPairRows){const b=byId.get(row.beforePhotoId);const a=byId.get(row.afterPhotoId);if(!b||!a||b.excludeFromSocial||a.excludeFromSocial||!b.sharedWithClient||!a.sharedWithClient)continue;out.push({id:row.id,label:row.label,before:{url:await ctx.blobs.getUrl(b.blobKey),caption:b.caption},after:{url:await ctx.blobs.getUrl(a.blobKey),caption:a.caption}});}return out;})(),appointments:appointments.filter(a=>a.startsAt>=today).map(a=>({id:a.id,startsAt:a.startsAt,notes:a.notes})),selections:await Promise.all(selections.map(async s=>({id:s.id,jobId:s.jobId,category:s.category,item:s.item,vendor:s.vendor,photoUrl:s.photoBlobKey?await ctx.blobs.getUrl(s.photoBlobKey):null,approvalStatus:s.approvalStatus,leadTimeDays:s.leadTimeDays,createdAt:s.createdAt.toISOString()}))),changeOrders:await Promise.all(documents.filter(d=>d.kind==="change_order").map(async d=>{const m=coChain.get(d.id);return{id:d.id,title:d.title,description:d.description,bodyText:d.bodyText,amount:d.amount,originalUrl:d.originalBlobKey?await ctx.blobs.getUrl(d.originalBlobKey):null,contractorSignerName:d.signerName,contractorSignatureUrl:d.signatureBlobKey?await ctx.blobs.getUrl(d.signatureBlobKey):null,contractorSignedAt:d.signedAt?.toISOString()??null,clientSignerName:d.clientSignerName,clientSignatureUrl:d.clientSignatureBlobKey?await ctx.blobs.getUrl(d.clientSignatureBlobKey):null,clientSignedAt:d.clientSignedAt?.toISOString()??null,coNumber:m?.number??null,displayTitle:m?changeOrderDisplayTitle(d,m.number):d.title,contractSumBefore:m?.contractSumBefore??"",newContractSum:m?.newContractSum??"",referenceContract:coRef,dateIso:d.createdAt.toISOString().slice(0,10),href:docHref("change_order",d.id)};})),estimates:quotes.map(q=>{const payload=quoteOptionsPayload(q);return{id:q.id,total:q.total,sentAt:q.sentAt,accepted:q.accepted,lineItems:(JSON.parse(q.lineItemsJson) as Array<{description:string;amount:string;optional?:boolean}>).filter(i=>!i.optional).map(i=>({description:i.description,amount:i.amount})),options:payload.options,selectedOptionKeys:payload.selectedOptionKeys,acceptedOptions:payload.acceptedOptions,optionsTotal:payload.optionsTotal,totalWithOptions:payload.totalWithOptions,href:docHref("quote",q.id)};}),invoices:invoices.map(inv=>{const invPayments=payments.filter(p=>p.invoiceId===inv.id).sort((a,b)=>a.paymentDate<b.paymentDate?-1:a.paymentDate>b.paymentDate?1:a.id-b.id);const paid=invPayments.reduce((s,p)=>s+Number(String(p.amount).replace(/[^0-9.-]/g,"")||0),0);const total=Number(String(inv.total).replace(/[^0-9.-]/g,"")||0);return{id:inv.id,invoiceNumber:inv.invoiceNumber,total:inv.total,status:inv.status,dueDate:inv.dueDate,balanceDue:Math.max(0,total-paid).toFixed(2),cardPaymentsEnabled:inv.cardPaymentsEnabled,cardFeeCents:inv.cardFeeCents,href:docHref("invoice",inv.id),payments:invPayments.map(p=>({id:p.id,amount:p.amount,paymentDate:p.paymentDate,method:p.method}))};}),jobDocuments:documents.map(d=>({id:d.id,kind:d.kind,title:d.title,displayTitle:coDisplay(d),amount:d.amount,coNumber:coChain.get(d.id)?.number??null,clientSignedAt:d.clientSignedAt?.toISOString()??null,href:docHref(d.kind,d.id)})),files:await Promise.all(jobFileRows.filter(f=>f.sharedWithClient).map(async f=>({id:f.id,title:f.title,filename:f.filename,url:await ctx.blobs.getUrl(f.blobKey),createdAt:f.createdAt.toISOString()}))) };} }),
   // Portal photo download (Danny 2026-10-20): the portal token is the only
   // credential. Serves ONLY a photo of the token's own job, and only one
   // the portal itself lists (excludeFromSocial photos, and photos the
@@ -8025,7 +8182,7 @@ if(quote){const state=parseOptionSelection(quote.optionSelectionJson);const next
   // Portal shared files (0083): view-only files on a job. Upload stores the
   // blob + a job_files row (shared by default); the portal serves shared
   // rows only. No signing machinery is involved — see getPortalData.
-  uploadJobFile: defineAction({ request: z.object({ jobId: z.number().int().positive(), title: z.string().trim().max(120).default(""), filename: z.string().trim().min(1).max(240), contentType: z.enum(["application/pdf", "image/jpeg", "image/png", "image/webp"]), dataBase64: z.string().min(1).max(24_000_000) }), response: z.object({ id: z.number() }), async handler(ctx, args) { const db = ctx.db<typeof schema>(); if (!["application/pdf", "image/jpeg", "image/png", "image/webp"].includes(args.contentType)) throw new Error("Only PDF, JPEG, PNG, or WebP files are supported."); const bytes = Buffer.from(args.dataBase64, "base64"); if (bytes.length > 15_000_000) throw new Error("File is too large (max 15 MB)."); if (bytes.length < 10) throw new Error("That file looks empty."); validateUploadBytes(bytes, args.contentType, JOB_FILE_CONTENT_TYPES); const job = (await db.select({ id: schema.jobs.id }).from(schema.jobs).where(eq(schema.jobs.id, args.jobId)).limit(1))[0]; if (!job) throw new Error("Job not found."); const safeName = args.filename.replace(/[^a-zA-Z0-9._-]/g, "-"); const key = `job-files/${args.jobId}/${crypto.randomUUID()}-${safeName}`; await ctx.blobs.put(key, bytes, { contentType: args.contentType }); const rows = await db.insert(schema.jobFiles).values({ jobId: args.jobId, title: args.title || args.filename, filename: args.filename, blobKey: key, contentType: args.contentType, sizeBytes: bytes.length, createdAt: new Date() }).returning({ id: schema.jobFiles.id }); const made = rows[0]; if (!made) { await ctx.blobs.delete(key); throw new Error("Could not save file."); } ctx.invalidateQueries(); return { id: made.id }; }}),
+  uploadJobFile: defineAction({ request: z.object({ jobId: z.number().int().positive(), title: z.string().trim().max(120).default(""), filename: z.string().trim().min(1).max(240), contentType: z.enum(["application/pdf", "image/jpeg", "image/png", "image/webp"]), dataBase64: z.string().min(1).max(24_000_000) }), response: z.object({ id: z.number() }), async handler(ctx, args) { const db = ctx.db<typeof schema>(); if (!["application/pdf", "image/jpeg", "image/png", "image/webp"].includes(args.contentType)) throw new Error("Only PDF, JPEG, PNG, or WebP files are supported."); const bytes = Buffer.from(args.dataBase64, "base64"); if (bytes.length > 15_000_000) throw new Error("File is too large (max 15 MB)."); if (bytes.length < 10) throw new Error("That file looks empty."); validateUploadBytes(bytes, args.contentType, JOB_FILE_CONTENT_TYPES); const job = (await db.select({ id: schema.jobs.id }).from(schema.jobs).where(eq(schema.jobs.id, args.jobId)).limit(1))[0]; if (!job) throw new Error("Job not found."); const safeName = args.filename.replace(/[^a-zA-Z0-9._-]/g, "-"); const key = `job-files/${args.jobId}/${crypto.randomUUID()}-${safeName}`; const fileJob = (await db.select({ companyId: schema.jobs.companyId }).from(schema.jobs).where(eq(schema.jobs.id, args.jobId)).limit(1))[0]; if (fileJob) await assertCompanyBlobQuota(ctx, fileJob.companyId, bytes.length); await ctx.blobs.put(key, bytes, { contentType: args.contentType }); const rows = await db.insert(schema.jobFiles).values({ jobId: args.jobId, title: args.title || args.filename, filename: args.filename, blobKey: key, contentType: args.contentType, sizeBytes: bytes.length, createdAt: new Date() }).returning({ id: schema.jobFiles.id }); const made = rows[0]; if (!made) { await ctx.blobs.delete(key); throw new Error("Could not save file."); } ctx.invalidateQueries(); return { id: made.id }; }}),
   setJobFileShared: defineAction({ request: z.object({ id: z.number().int().positive(), shared: z.boolean() }), response: z.object({ ok: z.literal(true) }), async handler(ctx, args): Promise<{ ok: true }> { await ctx.db<typeof schema>().update(schema.jobFiles).set({ sharedWithClient: args.shared }).where(eq(schema.jobFiles.id, args.id)); ctx.invalidateQueries(); return { ok: true }; }}),
   deleteJobFile: defineAction({ request: z.object({ id: z.number().int().positive() }), response: z.object({ ok: z.literal(true) }), async handler(ctx, args): Promise<{ ok: true }> { const db = ctx.db<typeof schema>(); const file = (await db.select().from(schema.jobFiles).where(eq(schema.jobFiles.id, args.id)).limit(1))[0]; if (!file) throw new Error("File not found."); await db.delete(schema.jobFiles).where(eq(schema.jobFiles.id, args.id)); try { await ctx.blobs.delete(file.blobKey); } catch { /* best-effort blob cleanup, like deleteDocument */ } ctx.invalidateQueries(); return { ok: true }; }}),
   resolveDocumentLink: defineAction({ request: z.object({ token: z.string().min(8).max(200), userAgent: z.string().max(500).default("") }), response: z.object({ kind: documentKindSchema, documentId: z.number(), signable: z.boolean(), alreadySigned: z.boolean(), company: z.object({ name: z.string(), phone: z.string(), email: z.string(), website: z.string(), address: z.string(), licenseNumber: z.string(), accentColor: z.string(), logoUrl: z.string().nullable() }), title: z.string(), clientName: z.string(), jobAddress: z.string(), jobType: z.string(), lineItems: z.array(z.object({ description: z.string(), amount: z.string(), name: z.string().optional(), quantity: z.number().optional(), discount: z.string().optional(), unit: z.string().optional(), id: z.string().optional(), optional: z.boolean().optional() })), subtotal: z.string(), total: z.string(), dateLabel: z.string(), dateValue: z.string(), footnote: z.string(), bodyText: z.string(), description: z.string(), amount: z.string(), contractorSignerName: z.string(), linkExpiresAt: z.string(), shortCode: z.string().nullable(),
@@ -10182,12 +10339,12 @@ const versionState=parseOptionSelection(version.optionSelectionJson);const nextS
           // to nobody.
           const notifyDb = platformDb(ctx);
           const prefs = await getNotifyPrefs(notifyDb, recipientCompanyId);
-          console.log(`[push] marketplace notify: recipientCompanyId=${recipientCompanyId} isOwner=${isOwner} notifyNewMessage=${prefs.notifyNewMessage}`);
+          pushLog(`[push] marketplace notify: recipientCompanyId=${recipientCompanyId} isOwner=${isOwner} notifyNewMessage=${prefs.notifyNewMessage}`);
           if (prefs.notifyNewMessage) {
             const pushResult = await sendPushToCompany(notifyDb, recipientCompanyId, { titleEn, titleEs, bodyEn: preview, bodyEs: preview, url: "/app/", listingId: listing.id }, identity.workspaceUserId);
-            console.log(`[push] marketplace notify: send completed sent=${pushResult.sent} removed=${pushResult.removed} skipped=${pushResult.skipped}`);
+            pushLog(`[push] marketplace notify: send completed sent=${pushResult.sent} removed=${pushResult.removed} skipped=${pushResult.skipped}`);
           }
-        } catch (error) { console.log(`[push] marketplace notify failed: ${error instanceof Error ? error.message : String(error)}`); }
+        } catch (error) { pushLog(`[push] marketplace notify failed: ${error instanceof Error ? error.message : String(error)}`); }
         ctx.invalidateQueries(); return { id: made.id };
       } catch (error) { if (key) await ctx.blobs.delete(key).catch(() => {}); throw error; }
     },
@@ -11193,14 +11350,17 @@ const versionState=parseOptionSelection(version.optionSelectionJson);const nextS
   // are read. The rows are DELETED (not just marked read) so the next client
   // message creates a fresh notification via the normal dedup path.
   markJobMessagesRead: defineAction({ request: z.object({ jobId: z.number().int().positive() }), response: z.object({ ok: z.literal(true) }), async handler(ctx, args): Promise<{ ok: true }> { const db = ctx.db<typeof schema>(); const identity = workspaceIdentity(ctx); const { job } = await requireJobCompany(ctx, db, args.jobId); await db.delete(schema.userNotifications).where(and(eq(schema.userNotifications.userId, identity.workspaceUserId), eq(schema.userNotifications.link, `job:${job.id}:messages`))); ctx.invalidateQueries(); return { ok: true }; } }),
-  sendJobMessage: defineAction({ request: z.object({ jobId: z.number().int().positive(), body: z.string().trim().max(4000).default(""), imageDataBase64: z.string().max(15_000_000).default(""), imageFilename: z.string().max(240).default(""), imageContentType: z.enum(["image/jpeg", "image/png", "image/webp", "image/gif"]).default("image/jpeg"), voiceDataBase64: z.string().max(20_000_000).default(""), voiceFilename: z.string().max(240).default(""), voiceDurationSeconds: z.number().int().min(0).max(600).default(0) }), response: z.object({ id: z.number() }), async handler(ctx, args) { if (!args.body && !args.imageDataBase64 && !args.voiceDataBase64) throw new Error("Write a message or attach a photo or voice note."); const db = ctx.db<typeof schema>(); const { job } = await requireJobCompany(ctx, db, args.jobId); let imageBlobKey: string | null = null; if (args.imageDataBase64) { imageBlobKey = `job-messages/${job.id}/${crypto.randomUUID()}`; const msgImageBytes = Buffer.from(args.imageDataBase64, "base64"); validateUploadBytes(msgImageBytes, args.imageContentType, IMAGE_CONTENT_TYPES); await ctx.blobs.put(imageBlobKey, msgImageBytes, { contentType: args.imageContentType }); } let voiceBlobKey: string | null = null; let voiceContentType = "audio/webm"; if (args.voiceDataBase64) { const msgVoiceBytes = Buffer.from(args.voiceDataBase64, "base64"); voiceContentType = detectVoiceContentType(msgVoiceBytes); voiceBlobKey = `job-messages/${job.id}/${crypto.randomUUID()}.${voiceContentType === "audio/mp4" ? "m4a" : "webm"}`; await ctx.blobs.put(voiceBlobKey, msgVoiceBytes, { contentType: voiceContentType }); } const made = (await db.insert(schema.jobMessages).values({ jobId: job.id, sender: "contractor", body: args.body, imageBlobKey, imageFilename: args.imageFilename, imageContentType: args.imageContentType, voiceBlobKey, voiceFilename: args.voiceFilename, voiceContentType, voiceDurationSeconds: args.voiceDurationSeconds, createdAt: new Date() }).returning({ id: schema.jobMessages.id }))[0]; if (!made) { if (imageBlobKey) await ctx.blobs.delete(imageBlobKey).catch(() => {}); if (voiceBlobKey) await ctx.blobs.delete(voiceBlobKey).catch(() => {}); throw new Error("The message could not be sent."); } ctx.invalidateQueries(); return { id: made.id }; } }),
+  sendJobMessage: defineAction({ request: z.object({ jobId: z.number().int().positive(), body: z.string().trim().max(4000).default(""), imageDataBase64: z.string().max(15_000_000).default(""), imageFilename: z.string().max(240).default(""), imageContentType: z.enum(["image/jpeg", "image/png", "image/webp", "image/gif"]).default("image/jpeg"), voiceDataBase64: z.string().max(20_000_000).default(""), voiceFilename: z.string().max(240).default(""), voiceDurationSeconds: z.number().int().min(0).max(600).default(0) }), response: z.object({ id: z.number() }), async handler(ctx, args) { if (!args.body && !args.imageDataBase64 && !args.voiceDataBase64) throw new Error("Write a message or attach a photo or voice note."); const db = ctx.db<typeof schema>(); const { job } = await requireJobCompany(ctx, db, args.jobId); let imageBlobKey: string | null = null; if (args.imageDataBase64) { imageBlobKey = `job-messages/${job.id}/${crypto.randomUUID()}`; const msgImageBytes = Buffer.from(args.imageDataBase64, "base64"); validateUploadBytes(msgImageBytes, args.imageContentType, IMAGE_CONTENT_TYPES); await assertCompanyBlobQuota(ctx, job.companyId, msgImageBytes.length); await ctx.blobs.put(imageBlobKey, msgImageBytes, { contentType: args.imageContentType }); } let voiceBlobKey: string | null = null; let voiceContentType = "audio/webm"; if (args.voiceDataBase64) { const msgVoiceBytes = Buffer.from(args.voiceDataBase64, "base64"); voiceContentType = detectVoiceContentType(msgVoiceBytes); await assertCompanyBlobQuota(ctx, job.companyId, msgVoiceBytes.length); voiceBlobKey = `job-messages/${job.id}/${crypto.randomUUID()}.${voiceContentType === "audio/mp4" ? "m4a" : "webm"}`; await ctx.blobs.put(voiceBlobKey, msgVoiceBytes, { contentType: voiceContentType }); } const made = (await db.insert(schema.jobMessages).values({ jobId: job.id, sender: "contractor", body: args.body, imageBlobKey, imageFilename: args.imageFilename, imageContentType: args.imageContentType, voiceBlobKey, voiceFilename: args.voiceFilename, voiceContentType, voiceDurationSeconds: args.voiceDurationSeconds, createdAt: new Date() }).returning({ id: schema.jobMessages.id }))[0]; if (!made) { if (imageBlobKey) await ctx.blobs.delete(imageBlobKey).catch(() => {}); if (voiceBlobKey) await ctx.blobs.delete(voiceBlobKey).catch(() => {}); throw new Error("The message could not be sent."); } ctx.invalidateQueries(); return { id: made.id }; } }),
   portalListJobMessages: defineAction({ request: z.object({ token: z.string().min(8).max(200) }), response: z.object({ messages: z.array(z.object({ id: z.number(), jobId: z.number(), sender: z.enum(["contractor", "client", "system"]), body: z.string(), imageUrl: z.string().nullable(), voiceUrl: z.string().nullable(), voiceDurationSeconds: z.number(), createdAt: z.string() })) }), async handler(ctx, args) { const db = ctx.db<typeof schema>(); const access = await requirePortalAccess(ctx, args.token, { logView: false }); const rows = await db.select().from(schema.jobMessages).where(and(eq(schema.jobMessages.jobId, access.jobId), inArray(schema.jobMessages.sender, ["client", "system"]))).orderBy(schema.jobMessages.createdAt, schema.jobMessages.id); return { messages: await Promise.all(rows.map((m) => jobMessageShape(ctx, m))) }; } }),
-  portalSendJobMessage: defineAction({ request: z.object({ token: z.string().min(8).max(200), body: z.string().trim().max(4000).default(""), imageDataBase64: z.string().max(15_000_000).default(""), imageFilename: z.string().max(240).default(""), imageContentType: z.enum(["image/jpeg", "image/png", "image/webp", "image/gif"]).default("image/jpeg") }), response: z.object({ id: z.number() }), async handler(ctx, args) {
+  portalSendJobMessage: defineAction({ request: z.object({ token: z.string().min(8).max(200), body: z.string().trim().max(4000).default(""), imageDataBase64: z.string().max(8_000_000).default(""), imageFilename: z.string().max(240).default(""), imageContentType: z.enum(["image/jpeg", "image/png", "image/webp", "image/gif"]).default("image/jpeg") }), response: z.object({ id: z.number() }), async handler(ctx, args) {
     if (!args.body && !args.imageDataBase64) throw new Error("Write a message or attach a photo.");
     const db = ctx.db<typeof schema>();
     const access = await requirePortalAccess(ctx, args.token, { logView: false });
+    // F-07: message writes are the portal disk-fill vector — dedicated
+    // rate limit (10/min/token) on top of the general portal limiter.
+    await checkPortalMessageRateLimit(ctx, await sha256(args.token));
     let imageBlobKey: string | null = null;
-    if (args.imageDataBase64) { imageBlobKey = `job-messages/${access.jobId}/${crypto.randomUUID()}`; const msgImageBytes = Buffer.from(args.imageDataBase64, "base64"); validateUploadBytes(msgImageBytes, args.imageContentType, IMAGE_CONTENT_TYPES); await ctx.blobs.put(imageBlobKey, msgImageBytes, { contentType: args.imageContentType }); }
+    if (args.imageDataBase64) { imageBlobKey = `job-messages/${access.jobId}/${crypto.randomUUID()}`; const msgImageBytes = Buffer.from(args.imageDataBase64, "base64"); validateUploadBytes(msgImageBytes, args.imageContentType, IMAGE_CONTENT_TYPES); await assertCompanyBlobQuota(ctx, access.companyId, msgImageBytes.length); await ctx.blobs.put(imageBlobKey, msgImageBytes, { contentType: args.imageContentType }); }
     const made = (await db.insert(schema.jobMessages).values({ companyId: access.companyId, jobId: access.jobId, sender: "client", body: args.body, imageBlobKey, imageFilename: args.imageFilename, imageContentType: args.imageContentType, createdAt: new Date() }).returning({ id: schema.jobMessages.id }))[0];
     if (!made) { if (imageBlobKey) await ctx.blobs.delete(imageBlobKey).catch(() => {}); throw new Error("The message could not be sent."); }
     const job = (await db.select().from(schema.jobs).where(eq(schema.jobs.id, access.jobId)).limit(1))[0];
