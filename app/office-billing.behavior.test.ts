@@ -82,8 +82,8 @@ const journal = JSON.parse(await readFile(join("drizzle", "meta", "_journal.json
 const entries: Array<{ idx: number; when: number; tag: string }> = journal.entries;
 const last = entries[entries.length - 1]!;
 check("newest migration tag is 0106_totp_replay_and_recovery", last.tag === "0106_totp_replay_and_recovery", last.tag);
-check("newest migration idx is 104", last.idx === 104, String(last.idx));
-check("0105 when is 1791739700000 (strictly after 0104)", last.when === 1791739700000 && last.when > Math.max(...entries.slice(0, -1).map((e) => e.when)), String(last.when));
+check("newest migration idx is 105", last.idx === 105, String(last.idx));
+check("0106 when is 1791739800000 (strictly after 0104)", last.when === 1791739800000 && last.when > Math.max(...entries.slice(0, -1).map((e) => e.when)), String(last.when));
 
 const dir = await mkdtemp(join(tmpdir(), "crewkat-office-billing-"));
 const sqlite = createClient({ url: `file:${join(dir, "app.db")}` });
