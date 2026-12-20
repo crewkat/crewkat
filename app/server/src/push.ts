@@ -134,6 +134,16 @@ function createVapidJwt(config: VapidConfig, endpoint: string): string {
   return `${unsignedToken}.${b64urlEncode(signature)}`;
 }
 
+// F-32 (security audit 2026-12-19): the [push] diagnostic logging is
+// disciplined (IDs, push-service host, status only — never endpoints,
+// keys, or payloads) but it logged on EVERY send in production. The
+// push-branding diagnosis it was kept for is resolved, so it is now
+// behind an explicit debug flag: set CREWKAT_PUSH_DEBUG=1 to re-enable.
+export const PUSH_DEBUG = (process.env.CREWKAT_PUSH_DEBUG ?? "").trim() === "1";
+export function pushLog(message: string): void {
+  if (PUSH_DEBUG) console.log(message);
+}
+
 export interface PushSendResult { sent: number; removed: number; skipped: boolean }
 
 /**
@@ -146,7 +156,7 @@ export async function sendPushToUser(db: any, userId: number, message: PushMessa
   try {
     const check = await recordSendAttempt(db, userId, "push", { autoBlock: false });
     if (!check.allowed) {
-      console.log(`[push] user=${userId} skipped: blocked or over send cap`);
+      pushLog(`[push] user=${userId} skipped: blocked or over send cap`);
       return { sent: 0, removed: 0, skipped: true };
     }
   } catch {
@@ -154,7 +164,7 @@ export async function sendPushToUser(db: any, userId: number, message: PushMessa
   }
   const config = getVapidConfig();
   if (!config) {
-    console.log(`[push] user=${userId} skipped: VAPID not configured`);
+    pushLog(`[push] user=${userId} skipped: VAPID not configured`);
     return { sent: 0, removed: 0, skipped: true };
   }
   let subs: Array<{ id: number; endpoint: string; p256dh: string; auth: string }>;
@@ -166,11 +176,11 @@ export async function sendPushToUser(db: any, userId: number, message: PushMessa
       auth: schema.pushSubscriptions.auth,
     }).from(schema.pushSubscriptions).where(eq(schema.pushSubscriptions.userId, userId));
   } catch (error) {
-    console.log(`[push] user=${userId} skipped: subscription lookup failed: ${error instanceof Error ? error.message : String(error)}`);
+    pushLog(`[push] user=${userId} skipped: subscription lookup failed: ${error instanceof Error ? error.message : String(error)}`);
     return { sent: 0, removed: 0, skipped: true };
   }
   if (!subs.length) {
-    console.log(`[push] user=${userId} no subscriptions stored`);
+    pushLog(`[push] user=${userId} no subscriptions stored`);
     return { sent: 0, removed: 0, skipped: false };
   }
   const plaintext = Buffer.from(JSON.stringify({
@@ -216,16 +226,16 @@ export async function sendPushToUser(db: any, userId: number, message: PushMessa
       if (response.status === 404 || response.status === 410) {
         await db.delete(schema.pushSubscriptions).where(eq(schema.pushSubscriptions.id, sub.id));
         removed++;
-        console.log(`[push] user=${userId} host=${host} status=${response.status} pruned`);
+        pushLog(`[push] user=${userId} host=${host} status=${response.status} pruned`);
       } else if (response.ok) {
         sent++;
-        console.log(`[push] user=${userId} host=${host} status=${response.status} sent`);
+        pushLog(`[push] user=${userId} host=${host} status=${response.status} sent`);
       } else {
-        console.log(`[push] user=${userId} host=${host} status=${response.status} not delivered`);
+        pushLog(`[push] user=${userId} host=${host} status=${response.status} not delivered`);
       }
     } catch (error) {
       // Per-subscription failure: counted as neither sent nor removed.
-      console.log(`[push] user=${userId} host=${host} error: ${error instanceof Error ? error.message : String(error)}`);
+      pushLog(`[push] user=${userId} host=${host} error: ${error instanceof Error ? error.message : String(error)}`);
     }
   }));
   return { sent, removed, skipped: false };
@@ -237,18 +247,18 @@ export async function sendPushToCompany(db: any, companyId: number, message: Pus
   try {
     users = await db.select({ id: schema.authUsers.id }).from(schema.authUsers).where(eq(schema.authUsers.companyId, companyId));
   } catch (error) {
-    console.log(`[push] company=${companyId} skipped: user lookup failed: ${error instanceof Error ? error.message : String(error)}`);
+    pushLog(`[push] company=${companyId} skipped: user lookup failed: ${error instanceof Error ? error.message : String(error)}`);
     return { sent: 0, removed: 0, skipped: true };
   }
-  console.log(`[push] company=${companyId} users=${users.length}${excludeUserId !== undefined ? ` excludeUserId=${excludeUserId}` : ""}`);
+  pushLog(`[push] company=${companyId} users=${users.length}${excludeUserId !== undefined ? ` excludeUserId=${excludeUserId}` : ""}`);
   const total: PushSendResult = { sent: 0, removed: 0, skipped: false };
   for (const user of users) {
     if (excludeUserId !== undefined && user.id === excludeUserId) {
-      console.log(`[push] company=${companyId} user=${user.id} excluded`);
+      pushLog(`[push] company=${companyId} user=${user.id} excluded`);
       continue;
     }
     const result = await sendPushToUser(db, user.id, message);
-    console.log(`[push] company=${companyId} user=${user.id} sent=${result.sent} removed=${result.removed} skipped=${result.skipped}`);
+    pushLog(`[push] company=${companyId} user=${user.id} sent=${result.sent} removed=${result.removed} skipped=${result.skipped}`);
     total.sent += result.sent;
     total.removed += result.removed;
   }

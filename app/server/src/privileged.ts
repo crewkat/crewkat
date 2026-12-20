@@ -764,7 +764,13 @@ export const privilegedHandlers = definePrivilegedHandlers(privileged, {
         process.exited,
         new Response(process.stderr).text(),
       ]);
-      if (exitCode !== 0) throw new Error(errorText || "PDF preview conversion failed");
+      if (exitCode !== 0) {
+        // F-32 (security audit 2026-12-19): raw pdftoppm stderr (tool
+        // messages, internal paths) stays server-side; callers get a
+        // generic message.
+        console.error(`[crewkat][pdf] pdftoppm exited ${exitCode}: ${errorText.slice(0, 500)}`);
+        throw new Error("PDF preview conversion failed");
+      }
       const filenames = (await readdir(directory)).filter((name) => /^page-\d+\.jpg$/.test(name)).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
       const pagesBase64 = await Promise.all(filenames.map(async (name) => (await readFile(join(directory, name))).toString("base64")));
       if (pagesBase64.length === 0) throw new Error("PDF has no viewable pages");
