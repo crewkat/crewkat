@@ -6,3 +6,4 @@ app/server/dist
 .git
 *.log
 .DS_Store
+*.crewkat
