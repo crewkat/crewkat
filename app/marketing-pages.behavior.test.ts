@@ -354,13 +354,25 @@ describe("trade-solution pages /for/<trade> (Item 4, 2026-11-01)", () => {
       title: "Remodeling Contractor Software — Estimates, Contracts and Change Orders | Crewkat",
       h1: "The whole remodel, from first estimate to final payment.",
     },
+    landscaping: {
+      title: "Landscaping Software — Estimates, Recurring Visits & Invoicing | Crewkat",
+      h1: "Every yard, every visit, on one record.",
+    },
+    flooring: {
+      title: "Flooring Software — Measures, Materials & Invoicing | Crewkat",
+      h1: "Measured once, invoiced once, paid in full.",
+    },
+    "general-contracting": {
+      title: "General Contractor Software — Jobs, Contracts & Change Orders | Crewkat",
+      h1: "Every sub, every stage, one job record.",
+    },
   };
   const TRADE_SLUGS = Object.keys(TRADES);
   const tradeHtml = (slug: string) => readFileSync(join(MKT, "for", `${slug}.html`), "utf8");
 
   test("server.mjs routes /for/<trade> on its own pattern; office never joins it", () => {
     for (const slug of TRADE_SLUGS) expect(SERVER).toContain(slug);
-    expect(SERVER).toContain("(roofing|plumbing|electrical|hvac|painting|concrete|handyman|remodeling)");
+    expect(SERVER).toContain("(roofing|plumbing|electrical|hvac|painting|concrete|handyman|remodeling|landscaping|flooring|general-contracting)");
     expect(SERVER).toContain('join(MARKETING_DIST, "for", `${tradePage[1]}.html`)');
     expect(SERVER).not.toMatch(/\(roofing\|[^)]*office/);
     expect(SERVER).not.toMatch(/\/for\/\(office\)/);
@@ -441,11 +453,11 @@ describe("trade-solution pages /for/<trade> (Item 4, 2026-11-01)", () => {
     });
   }
 
-  test("all 8 trade titles and H1s are distinct, and distinct from the feature pages", () => {
+  test("all 11 trade titles and H1s are distinct, and distinct from the feature pages", () => {
     const titles = TRADE_SLUGS.map((s) => TRADES[s].title);
     const h1s = TRADE_SLUGS.map((s) => TRADES[s].h1);
-    expect(new Set(titles).size).toBe(8);
-    expect(new Set(h1s).size).toBe(8);
+    expect(new Set(titles).size).toBe(11);
+    expect(new Set(h1s).size).toBe(11);
     for (const slug of SLUGS) {
       expect(titles).not.toContain(PAGES[slug].title);
       expect(h1s).not.toContain(PAGES[slug].h1);

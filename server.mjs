@@ -1019,7 +1019,7 @@ async function serveStatic(res, urlPath) {
   // marketing/for/<trade>.html. A separate pattern on purpose — the
   // phase-1 alternation below stays exactly as pinned, and "office" must
   // never join a slug pattern here either (there is no /for/office).
-  const tradePage = /^\/for\/(roofing|plumbing|electrical|hvac|painting|concrete|handyman|remodeling)\/?$/.exec(urlPath);
+  const tradePage = /^\/for\/(roofing|plumbing|electrical|hvac|painting|concrete|handyman|remodeling|landscaping|flooring|general-contracting)\/?$/.exec(urlPath);
   if (tradePage) {
     return sendFile(res, join(MARKETING_DIST, "for", `${tradePage[1]}.html`));
   }
