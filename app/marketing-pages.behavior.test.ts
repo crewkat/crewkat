@@ -714,3 +714,64 @@ describe("SEO Phase D1 — material calculators (2026-12-20)", () => {
     });
   }
 });
+
+describe("SEO Phase D2 — template library (2026-12-20)", () => {
+  const TEMPLATES: Record<string, { title: string; h1: string; doc: string }> = {
+    "invoice-template": {
+      title: "Free Invoice Template for Contractors — Fill In & Print | Crewkat",
+      h1: "The contractor invoice template, ready to fill in.",
+      doc: "invoice-template",
+    },
+    "estimate-template": {
+      title: "Free Estimate Template for Contractors — Fill In & Print | Crewkat",
+      h1: "An estimate template that reads like a pro wrote it.",
+      doc: "estimate-template",
+    },
+    "change-order-template": {
+      title: "Free Change Order Template for Contractors — Fill In & Print | Crewkat",
+      h1: "Change orders in writing, every time.",
+      doc: "change-order-template",
+    },
+    "work-order-template": {
+      title: "Free Work Order Template for Contractors — Fill In & Print | Crewkat",
+      h1: "A work order the crew can actually run from.",
+      doc: "work-order-template",
+    },
+  };
+  test("server.mjs routes the template pages", () => {
+    expect(SERVER).toContain("(invoice-template|estimate-template|change-order-template|work-order-template)");
+    expect(SERVER).toContain('"templates", `${templatePage[1]}.html`');
+  });
+  for (const slug of Object.keys(TEMPLATES)) {
+    test(`/templates/${slug}: title, H1, doc tool, FAQ match, sitemap`, () => {
+      const page = readFileSync(join(MKT, "templates", `${slug}.html`), "utf8");
+      expect(page).toContain(`<title>${TEMPLATES[slug].title}</title>`);
+      expect(page.match(/<h1[\s>]/g)?.length).toBe(1);
+      expect(page).toContain(`<h1>${TEMPLATES[slug].h1}</h1>`);
+      expect(page).toContain(`<link rel="canonical" href="https://www.crewkat.com/templates/${slug}">`);
+      expect(page).toContain(`data-doc-tool="${TEMPLATES[slug].doc}"`);
+      expect(page).toContain("data-items");
+      expect(page).toContain("Nothing you type here leaves your device");
+      expect(page).toContain('src="/marketing/tools.js"');
+      expect(wordCount(page)).toBeGreaterThanOrEqual(520);
+      expect(SITEMAP).toContain(`<loc>https://www.crewkat.com/templates/${slug}</loc>`);
+      const blocks = [...page.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)].map((m) => JSON.parse(m[1]));
+      const faq = blocks.find((b) => b["@type"] === "FAQPage");
+      expect(faq).toBeTruthy();
+      const lite = page.slice(page.indexOf('class="faq-lite"'));
+      const visible = [...lite.matchAll(/<h3>([^<]+)<\/h3>\s*<p>([^<]+)<\/p>/g)].map((m) => [m[1].trim(), m[2].trim()]);
+      expect(faq.mainEntity.map((q: any) => q.name)).toEqual(visible.map((v) => v[0]));
+      expect(faq.mainEntity.map((q: any) => q.acceptedAnswer.text)).toEqual(visible.map((v) => v[1]));
+    });
+  }
+  test("change order carries the original-amount and new-total machinery", () => {
+    const page = readFileSync(join(MKT, "templates", "change-order-template.html"), "utf8");
+    expect(page).toContain('data-input="original"');
+    expect(page).toContain('data-total="changeTotal"');
+    expect(page).toContain('data-total="grand"');
+  });
+  test("work order runs price-free", () => {
+    const page = readFileSync(join(MKT, "templates", "work-order-template.html"), "utf8");
+    expect(page).toContain('data-prices="off"');
+  });
+});

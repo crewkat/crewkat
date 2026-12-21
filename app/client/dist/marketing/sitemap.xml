@@ -216,6 +216,26 @@
     <priority>0.8</priority>
   </url>
   <url>
+    <loc>https://www.crewkat.com/templates/invoice-template</loc>
+    <changefreq>monthly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://www.crewkat.com/templates/estimate-template</loc>
+    <changefreq>monthly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://www.crewkat.com/templates/change-order-template</loc>
+    <changefreq>monthly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://www.crewkat.com/templates/work-order-template</loc>
+    <changefreq>monthly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
     <loc>https://www.crewkat.com/concrete-calculator</loc>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
