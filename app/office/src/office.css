@@ -147,7 +147,7 @@ h1, h2, h3 { margin: 0; color: var(--navy-900); }
 }
 .nav-item:hover:not(.disabled) { background: rgba(255, 255, 255, 0.07); color: #fff; }
 .nav-item.active { background: rgba(255, 255, 255, 0.11); color: #fff; box-shadow: inset 3px 0 0 var(--accent); }
-.nav-item.disabled { color: #62788e; cursor: default; font-weight: 500; }
+.nav-item.disabled { color: #8298ad; cursor: default; font-weight: 500; }
 .nav-icon { width: 18px; text-align: center; font-size: 14px; }
 .phase-tag {
   margin-left: auto; font-size: 10px; font-weight: 700; letter-spacing: 0.08em;
@@ -156,10 +156,10 @@ h1, h2, h3 { margin: 0; color: var(--navy-900); }
 }
 .nav-group-label {
   margin: 18px 10px 6px; font-size: 10.5px; font-weight: 700;
-  letter-spacing: 0.16em; text-transform: uppercase; color: #5c748e;
+  letter-spacing: 0.16em; text-transform: uppercase; color: #8298ad;
 }
 .sidebar-foot { padding: 14px 18px; border-top: 1px solid rgba(255, 255, 255, 0.08); }
-.sidebar-foot .muted { color: #62788e; }
+.sidebar-foot .muted { color: #8298ad; }
 
 .main-column { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .topbar {
@@ -638,6 +638,10 @@ h1, h2, h3 { margin: 0; color: var(--navy-900); }
   .panel-grid { grid-template-columns: 1fr; }
   .split-layout { grid-template-columns: minmax(0, 1fr) 340px; }
   .split-layout.jobs-split { grid-template-columns: minmax(0, 1fr) min(500px, 94vw); }
+  /* Compound selector on purpose: the .admin-split base rule sits later
+     in this file (admin section) at (0,1,0), so a plain .admin-split
+     rule here would lose to it even inside the breakpoint. */
+  .split-layout.admin-split { grid-template-columns: minmax(0, 1fr) 340px; }
 }
 @media (max-width: 980px) {
   .chart-grid { grid-template-columns: 1fr; }

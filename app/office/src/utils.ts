@@ -1,4 +1,4 @@
-import type { Money } from "./types";
+import type { Invoice, Money, Quote } from "./types";
 
 /** Parse a money value stored as text ("$12,500", "12500") or a number. */
 export function parseMoney(value: Money): number {
@@ -164,6 +164,33 @@ export function financialTotals(
 /** Plain "1234.56" money string — the server's normalizeMoney stores this form. */
 export function moneyString(value: number): string {
   return (Math.round(value * 100) / 100).toFixed(2);
+}
+
+/**
+ * Document status labels for compact feeds (Jobs / Clients document
+ * lists). These mirror the Documents view's own status derivation
+ * (Documents.tsx quoteStatus/invoiceStatus) so the same record reads
+ * identically everywhere in Office — the feeds previously printed the
+ * raw stored invoice status ("sent" / "overdue") and a reduced
+ * Accepted/Sent/Draft derivation for estimates that never showed
+ * Lost / Superseded / Invoiced (Office audit 2026-12-21).
+ */
+export function invoiceStatusLabel(inv: Invoice): string {
+  if (inv.status === "paid") return "Paid";
+  const overdue = inv.status === "overdue" || (inv.status === "sent" && !!inv.dueDate && inv.dueDate < todayIso() && parseMoney(inv.balanceRemaining) > 0);
+  if (overdue) return "Overdue";
+  if (inv.status === "sent") return "Sent";
+  return "Draft";
+}
+
+export function quoteStatusLabel(q: Quote): string {
+  if (q.superseded) return "Superseded";
+  if (q.accepted) return "Accepted";
+  if (q.automationStatus === "lost") return "Lost";
+  if (q.convertedToInvoiceId) return "Invoiced";
+  if (q.automationStatus === "won") return "Accepted";
+  if (q.sentAt) return "Sent";
+  return "Draft";
 }
 
 export function todayIso(): string {

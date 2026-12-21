@@ -3,7 +3,7 @@ import { useMemo, useRef, useState } from "react";
 import { api } from "../api";
 import type { Job, JobPhoto, PhotoStage, ProductionStage } from "../types";
 import { PHOTO_STAGE_LABELS, PRODUCTION_STAGES, PRODUCTION_STAGE_LABELS } from "../types";
-import { cleanError, downloadUrl, fileToBase64, formatDate, formatDateTime, formatMoney, parseMoney, todayIso } from "../utils";
+import { cleanError, downloadUrl, fileToBase64, formatDate, formatDateTime, formatMoney, invoiceStatusLabel, parseMoney, quoteStatusLabel, todayIso } from "../utils";
 import type { DocSelection } from "./Documents";
 import { PortalLinkPanel } from "../components/LinkPanel";
 import { WorkSummaryPanel } from "../components/WorkSummaryPanel";
@@ -460,7 +460,7 @@ function JobDetail({ jobId, onClose, onOpenDocument, canDelete }: { jobId: numbe
                   <li key={`inv-${inv.id}`}>
                     <button type="button" onClick={() => onOpenDocument({ kind: "invoice", id: inv.id })}>
                       <span>{inv.invoiceNumber}</span>
-                      <span className="feed-meta">Invoice · {inv.status} · {formatMoney(inv.total)}</span>
+                      <span className="feed-meta">Invoice · {invoiceStatusLabel(inv)} · {formatMoney(inv.total)}</span>
                     </button>
                   </li>
                 ))}
@@ -468,7 +468,7 @@ function JobDetail({ jobId, onClose, onOpenDocument, canDelete }: { jobId: numbe
                   <li key={`quote-${q.id}`}>
                     <button type="button" onClick={() => onOpenDocument({ kind: "quote", id: q.id })}>
                       <span>Estimate #{q.id}{q.jobType ? ` — ${q.jobType}` : ""}</span>
-                      <span className="feed-meta">Estimate · {q.accepted ? "Accepted" : q.sentAt ? "Sent" : "Draft"} · {formatMoney(q.total)}</span>
+                      <span className="feed-meta">Estimate · {quoteStatusLabel(q)} · {formatMoney(q.total)}</span>
                     </button>
                   </li>
                 ))}

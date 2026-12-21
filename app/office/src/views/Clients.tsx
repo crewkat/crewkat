@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useRef, useState } from "react";
 import { api } from "../api";
 import type { Client } from "../types";
-import { cleanError, formatDate, formatMoney, initials } from "../utils";
+import { cleanError, formatDate, formatMoney, initials, invoiceStatusLabel, quoteStatusLabel } from "../utils";
 import type { DocSelection } from "./Documents";
 import { TimelineFeed } from "./Timeline";
 
@@ -409,7 +409,7 @@ function ClientDetail({ client, onClose, onOpenJob, onOpenDocument, onSelectClie
               <li key={`inv-${inv.id}`}>
                 <button type="button" onClick={() => onOpenDocument({ kind: "invoice", id: inv.id })}>
                   <span>{inv.invoiceNumber}</span>
-                  <span className="feed-meta">Invoice · {inv.status} · {formatMoney(inv.total)}</span>
+                  <span className="feed-meta">Invoice · {invoiceStatusLabel(inv)} · {formatMoney(inv.total)}</span>
                 </button>
               </li>
             ))}
@@ -417,7 +417,7 @@ function ClientDetail({ client, onClose, onOpenJob, onOpenDocument, onSelectClie
               <li key={`quote-${q.id}`}>
                 <button type="button" onClick={() => onOpenDocument({ kind: "quote", id: q.id })}>
                   <span>Estimate #{q.id}{q.jobType ? ` — ${q.jobType}` : ""}</span>
-                  <span className="feed-meta">Estimate · {q.accepted ? "Accepted" : q.sentAt ? "Sent" : "Draft"} · {formatMoney(q.total)}</span>
+                  <span className="feed-meta">Estimate · {quoteStatusLabel(q)} · {formatMoney(q.total)}</span>
                 </button>
               </li>
             ))}
