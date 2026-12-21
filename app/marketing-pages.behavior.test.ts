@@ -623,3 +623,54 @@ describe("SEO Phase A — free tool pages (2026-12-20)", () => {
     expect(mm).toContain("33.3%");
   });
 });
+
+describe("SEO Phase B — comparison pages (2026-12-20)", () => {
+  const COMPARES: Record<string, { title: string; h1: string; anchors: string[] }> = {
+    joist: {
+      title: "Crewkat vs Joist — Pricing and Features Compared (Dec 2026) | Crewkat",
+      h1: "Crewkat vs Joist, side by side.",
+      anchors: ["$10", "$17", "$32", "$100", "3.49%"],
+    },
+    "housecall-pro": {
+      title: "Crewkat vs Housecall Pro — Pricing Compared (Dec 2026) | Crewkat",
+      h1: "Crewkat vs Housecall Pro, side by side.",
+      anchors: ["$79", "$189", "$329", "2.59%"],
+    },
+    jobber: {
+      title: "Crewkat vs Jobber — Pricing and Features Compared (Dec 2026) | Crewkat",
+      h1: "Crewkat vs Jobber, side by side.",
+      anchors: ["$29", "$99", "$149", "$399"],
+    },
+  };
+  const cmpHtml = (slug: string) => readFileSync(join(MKT, "compare", `${slug}.html`), "utf8");
+
+  test("server.mjs routes the comparison pages", () => {
+    expect(SERVER).toContain("(joist|housecall-pro|jobber)");
+    expect(SERVER).toContain('"compare", `${comparePage[1]}.html`');
+  });
+
+  for (const slug of Object.keys(COMPARES)) {
+    test(`/compare/${slug}: title, H1, date stamp, facts, FAQ match`, () => {
+      const page = cmpHtml(slug);
+      expect(page).toContain(`<title>${COMPARES[slug].title}</title>`);
+      expect(page.match(/<h1[\s>]/g)?.length).toBe(1);
+      expect(page).toContain(`<h1>${COMPARES[slug].h1}</h1>`);
+      expect(page).toContain(`<link rel="canonical" href="https://www.crewkat.com/compare/${slug}">`);
+      expect(page).toContain("Prices checked December 2026");
+      expect(wordCount(page)).toBeGreaterThanOrEqual(520);
+      for (const a of COMPARES[slug].anchors) expect(page).toContain(a);
+      for (const other of SLUGS) expect(page).toContain(`href="/${other}"`);
+      expect(page).toContain('href="/pricing"');
+      expect(SITEMAP).toContain(`<loc>https://www.crewkat.com/compare/${slug}</loc>`);
+      expect(page).not.toContain("mascot");
+      const blocks = [...page.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)].map((m) => JSON.parse(m[1]));
+      const faq = blocks.find((b) => b["@type"] === "FAQPage");
+      expect(faq).toBeTruthy();
+      const lite = page.slice(page.indexOf('class="faq-lite"'));
+      const visible = [...lite.matchAll(/<h3>([^<]+)<\/h3>\s*<p>([^<]+)<\/p>/g)].map((m) => [m[1].trim(), m[2].trim()]);
+      expect(visible.length).toBeGreaterThanOrEqual(4);
+      expect(faq.mainEntity.map((q: any) => q.name)).toEqual(visible.map((v) => v[0]));
+      expect(faq.mainEntity.map((q: any) => q.acceptedAnswer.text)).toEqual(visible.map((v) => v[1]));
+    });
+  }
+});
