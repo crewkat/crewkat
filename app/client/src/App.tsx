@@ -35564,7 +35564,7 @@ function PublicToolsScreen({ slug }: { slug: string }) {
   const header = (
     <header className="public-tools-header">
       <a className="public-brand" href="/tools" aria-label="Crewkat tools">
-        <span className="public-brand-mark" aria-hidden="true">🐈‍⬛</span>
+        <span className="public-brand-mark" aria-hidden="true">C</span>
         <span className="public-brand-name">Crewkat</span>
       </a>
       <div className="public-header-actions">

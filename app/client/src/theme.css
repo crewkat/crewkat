@@ -3440,6 +3440,98 @@ button { -webkit-tap-highlight-color: transparent; }
 .public-more-tools { max-width: 900px; margin: 0 auto; padding: 6px 0 8px; }
 .public-more-tools h2 { font-size: 1.1rem; padding: 0 18px; margin: 14px 0 10px; }
 
+/* --- Public tools navy restyle (2026-12-21) ------------------------------
+   Danny found /tools via Google still wearing the old light cream theme
+   while the marketing site went navy (fcdc8c8). The palette variables are
+   redefined on .public-tools-page ONLY: every var-driven rule inside the
+   public funnel (header, cards, and the shared calculator panels/inputs)
+   flips to the marketing navy, while the logged-in app — which renders
+   the same calculator components outside this wrapper — is untouched.
+   Values mirror app/client/marketing/styles.css (:root + .tool-panel +
+   .tool-field input treatment). */
+@font-face {
+  font-family: "Crewkat Display";
+  src: url("./assets/noto-sans-Black.woff2") format("woff2");
+  font-weight: 900;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Crewkat Display";
+  src: url("./assets/noto-sans-Bold.woff2") format("woff2");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+:root:has(.public-tools-page) body { background: #071322; }
+.public-tools-page {
+  color-scheme: dark;
+  --bg: #071322;
+  --surface: #0d2742;
+  --surface-2: #123453;
+  --surface-strong: #123453;
+  --text: #f7f5f1;
+  --dim: #a9bccd;
+  --muted: #a9bccd;
+  --border: #1e4266;
+  --hairline: #1e4266;
+  --accent: #ff6a1a;
+  --accent-ink: #1d1008;
+  --green: #62d58f;
+  --danger: #ff8d78;
+  background:
+    radial-gradient(560px 380px at 88% -40px, rgba(238, 118, 35, .26), transparent 62%),
+    linear-gradient(180deg, #0f2a44 0, #071322 560px) #071322;
+  color: var(--text);
+}
+.public-tools-page .public-tools-header {
+  background: rgba(7, 19, 34, .86);
+  border-bottom: 1px solid rgba(255, 255, 255, .08);
+}
+/* Header mark mirrors the marketing .brand-mark: orange tile, dark C. */
+.public-tools-page .public-brand-mark {
+  width: 34px; height: 34px; flex: none;
+  display: grid; place-items: center;
+  border-radius: 10px 4px 10px 4px;
+  background: linear-gradient(180deg, #ff7b32, #ff6a1a);
+  color: #1c100a; font-size: 18px; font-weight: 900; line-height: 1;
+  transform: rotate(-3deg);
+}
+.public-tools-page h1,
+.public-tools-page .public-cta-band h2,
+.public-tools-page .public-more-tools h2,
+.public-tools-page .calculator-panel > h2 {
+  font-family: "Crewkat Display", "Noto Sans", system-ui, sans-serif;
+  font-weight: 900;
+}
+/* The shared .public-hero rule paints a surface band; on the navy page
+   the hero sits directly on the page gradient instead. */
+.public-tools-page .public-hero { background: transparent; border-bottom: 0; }
+/* Calculator panels become marketing .tool-panel cards; their fields and
+   result blocks take the darker .tool-field inset (#0a1c31 = --bg-soft). */
+.public-tools-page .calculator-panel {
+  margin: 0 0 24px;
+  padding: 20px 18px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 18px;
+}
+.public-tools-page input,
+.public-tools-page select,
+.public-tools-page textarea { background: #0a1c31; }
+.public-tools-page input:focus,
+.public-tools-page select:focus,
+.public-tools-page textarea:focus { border-color: var(--accent); outline: 3px solid rgba(255, 148, 91, .40); outline-offset: 1px; }
+.public-tools-page .result-callout,
+.public-tools-page .calculator-results > div,
+.public-tools-page .takeoff-list article,
+.public-tools-page .quick-reference,
+.public-tools-page .action-details { background: #0a1c31; }
+.public-tools-page .takeoff-list { border-radius: 10px; overflow: hidden; }
+.public-tools-page .public-tool-card:hover { box-shadow: 0 12px 28px rgba(0, 0, 0, .45); }
+.public-tools-page .public-tool-icon { background: rgba(255, 106, 26, .12); }
+.public-tools-page .public-share-button { box-shadow: 0 10px 30px rgba(238, 118, 35, .35); }
+
 /* --- Motion kit: stagger, shimmer, confetti, success, direction --------- */
 @keyframes rise-in { from { opacity: 0; transform: translateY(18px) scale(.98); } to { opacity: 1; transform: none; } }
 .stagger-in { opacity: 0; animation: rise-in .5s cubic-bezier(.2,.9,.25,1.08) forwards; }
