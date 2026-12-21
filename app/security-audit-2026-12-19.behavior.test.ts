@@ -923,7 +923,11 @@ check("F-06: /actions has a general body cap below the restore allowance", serve
 check("F-06: the 210 MB allowance is gated on a platform-admin session check", serverSrc.includes("requestHasPlatformAdminSession") && serverSrc.includes('match[1] === "restoreBackup"'));
 check("F-33: unfurl targets come from the configured public URL / constant fallback", serverSrc.includes("publicBase()") && !serverSrc.includes("`${proto}://${host}/app/#"));
 check("F-36: XFF is honored only from proxy-range/listed peers", serverSrc.includes("trustedProxyPeer") && serverSrc.includes("TRUSTED_PROXY_IPS"));
-check("F-28: CSP ships report-only on the app shell (blob CSP already enforcing)", serverSrc.includes("content-security-policy-report-only"));
+check("F-28: CSP is ENFORCING on the app shell (promoted from report-only 2026-12-20)", serverSrc.includes("setHeader(\"content-security-policy\", \"default-src 'self'") && !serverSrc.includes("content-security-policy-report-only"));
+check("F-28: enforcing CSP keeps the audited allowances (GIS script/frame, Maps embed, blob: frames, WASM)", serverSrc.includes("https://accounts.google.com/gsi/client") && serverSrc.includes("frame-src 'self' blob: https://accounts.google.com/gsi/ https://maps.google.com https://www.google.com") && serverSrc.includes("'wasm-unsafe-eval'"));
+check("F-28: Permissions-Policy header is set", serverSrc.includes("setHeader(\"permissions-policy\""));
+check("F-28: Permissions-Policy keeps camera/microphone/geolocation/payment for the app's own origin", serverSrc.includes("camera=(self)") && serverSrc.includes("microphone=(self)") && serverSrc.includes("geolocation=(self)") && serverSrc.includes("payment=(self)"));
+check("F-28: Permissions-Policy disables only unused device APIs", serverSrc.includes("usb=()") && serverSrc.includes("magnetometer=()") && !serverSrc.includes("camera=()") && !serverSrc.includes("microphone=()"));
 check("F-07: server.mjs enforces a global blob-store cap with threshold alerts", serverSrc.includes("BLOB_STORE_CAP_BYTES") && serverSrc.includes("[crewkat][storage] ALERT"));
 check("F-32: [push] logs are gated behind CREWKAT_PUSH_DEBUG", (await readFile(join(import.meta.dir, "server/src/push.ts"), "utf8")).includes("CREWKAT_PUSH_DEBUG"));
 

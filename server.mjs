@@ -1309,13 +1309,41 @@ const server = createServer(async (req, res) => {
   res.setHeader("x-content-type-options", "nosniff");
   res.setHeader("x-frame-options", "SAMEORIGIN");
   res.setHeader("referrer-policy", "strict-origin-when-cross-origin");
-  // F-28 (security audit 2026-12-19): Content-Security-Policy, rolled out
-  // Report-Only first so the React shells (which use inline styles and
-  // blob:/data: media) can't be broken by it while violations surface
-  // in browser reports. Blob responses carry their own ENFORCING CSP
-  // (default-src 'none'; sandbox — see blobResponseHeaders). Promote
-  // this policy to enforcing once a violation-free window has passed.
-  res.setHeader("content-security-policy-report-only", "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' data: blob:; connect-src 'self' https:; font-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'");
+  // F-28 (security audit 2026-12-19): Content-Security-Policy. Shipped
+  // Report-Only on 2026-12-19; promoted to ENFORCING on 2026-12-20 after
+  // a feature-by-feature audit of every external origin the client app,
+  // Office, and marketing pages actually load. Deviations from the
+  // original report-only text, each tied to a live feature:
+  //   script-src += 'wasm-unsafe-eval' — receipt OCR (tesseract.js WASM
+  //     core, self-hosted under /app/ocr/) and pdf.js WASM decoders need
+  //     WebAssembly compilation; this permits WASM only, never JS eval.
+  //   script-src += https://accounts.google.com/gsi/client and
+  //   style-src += https://accounts.google.com/gsi/style — the Google
+  //     Identity Services client + button stylesheet (Google sign-in),
+  //     the exact URLs Google documents for GIS.
+  //   frame-src (new) — without it, default-src 'self' would govern
+  //     frames: 'self' for same-origin frames + the Office srcDoc email
+  //     preview; blob: for the Office PDF-preview iframe (object URLs);
+  //     https://accounts.google.com/gsi/ for the GIS button iframe;
+  //     https://maps.google.com + https://www.google.com for the
+  //     marketplace Google Maps embed (endpoint may redirect).
+  //   form-action += https://accounts.google.com — GIS redirect mode
+  //     submits its sign-in form to Google.
+  // Stripe needs NO allowance: there is no Stripe.js and no Elements
+  // iframe — checkout is Stripe's hosted page via top-level navigation,
+  // which CSP does not govern, and Stripe API calls are server-side.
+  // Blob responses keep their own stricter CSP (default-src 'none';
+  // sandbox — see blobResponseHeaders); writeHead overrides this one.
+  res.setHeader("content-security-policy", "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://accounts.google.com/gsi/client; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; img-src 'self' data: blob: https:; media-src 'self' data: blob:; connect-src 'self' https:; font-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com; frame-src 'self' blob: https://accounts.google.com/gsi/ https://maps.google.com https://www.google.com; frame-ancestors 'self'");
+  // Permissions-Policy (2026-12-20): keep self-access for the features
+  // the product demonstrably uses — camera (photo capture), microphone
+  // (voice notes via getUserMedia/MediaRecorder), geolocation (field
+  // location reads), payment (Play Digital Goods via PaymentRequest),
+  // clipboard-write (copy-link/share buttons) — and disable only the
+  // device APIs nothing in the codebase touches (grep-verified).
+  // fullscreen / picture-in-picture / autoplay are deliberately left at
+  // browser defaults so native media controls keep working.
+  res.setHeader("permissions-policy", "camera=(self), microphone=(self), geolocation=(self), payment=(self), clipboard-write=(self), accelerometer=(), gyroscope=(), magnetometer=(), usb=(), bluetooth=(), serial=(), hid=(), display-capture=(), encrypted-media=(), local-fonts=(), window-management=(), idle-detection=(), screen-wake-lock=()");
   try {
     const url = new URL(req.url, "http://localhost");
     const path = url.pathname;
