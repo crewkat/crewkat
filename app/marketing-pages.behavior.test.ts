@@ -562,7 +562,7 @@ describe("SEO Phase A — free tool pages (2026-12-20)", () => {
   const TOOLS_JS = readFileSync(join(MKT, "tools.js"), "utf8");
 
   test("server.mjs routes the tool pages on their own pattern", () => {
-    expect(SERVER).toContain("(hourly-rate-calculator|markup-vs-margin-calculator|invoice-generator|concrete-calculator|paint-calculator|flooring-calculator)");
+    expect(SERVER).toContain("(hourly-rate-calculator|markup-vs-margin-calculator|invoice-generator|concrete-calculator|paint-calculator|flooring-calculator|job-pricing-calculator|labor-burden-calculator|estimate-generator|roofing-calculator|mulch-calculator|paver-calculator|square-footage-calculator|florida-lien-deadline-calculator)");
     expect(SERVER).toContain("`${toolPage[1]}.html`");
     // The phase-1 alternation stays exactly as pinned.
     expect(SERVER).toMatch(/\(pricing\|invoicing\|estimates\|contracts\|jobs\|clients\|marketplace\)/);
@@ -901,5 +901,158 @@ describe("SEO Phase E — structured data, hub, internal linking (2026-12-20)", 
     for (const slug of SLUGS) expect(html(slug)).toContain('href="/free-tools"');
     expect(HOME).toContain('href="/free-tools"');
     expect(html("pricing")).toContain('href="/free-tools"');
+  });
+});
+
+describe("SEO tools batch 2 — pricing, materials, estimate, lien (2026-12-20)", () => {
+  const B2: Record<string, { title: string; h1: string; ids: string[]; anchors: string[] }> = {
+    "job-pricing-calculator": {
+      title: "Job Pricing Calculator — How Much Should I Charge for a Job? | Crewkat",
+      h1: "How much should you charge for the job?",
+      ids: ["jp-hours", "jp-rate", "jp-mode", "jp-pct", "jp-materials", "jp-out-price", "jp-out-profit", "jp-out-cost", "jp-out-margin"],
+      anchors: ["$5,812.50", "$6,200"],
+    },
+    "labor-burden-calculator": {
+      title: "Labor Burden Calculator — What an Employee Really Costs per Hour | Crewkat",
+      h1: "What does an employee really cost you per hour?",
+      ids: ["lb-wage", "lb-fica", "lb-comp", "lb-benefits", "lb-out-total", "lb-out-burden", "lb-out-pct", "lb-out-annual"],
+      anchors: ["7.65%", "$32.36", "29.5%"],
+    },
+    "roofing-calculator": {
+      title: "Roofing Calculator — Squares, Shingle Bundles & Underlayment | Crewkat",
+      h1: "How many squares is that roof, really?",
+      ids: ["rc-length", "rc-width", "rc-pitch", "rc-waste", "rc-out-order", "rc-out-area", "rc-out-squares", "rc-out-bundles", "rc-out-rolls"],
+      anchors: ["45 bundles", "1,342 sq ft"],
+    },
+    "mulch-calculator": {
+      title: "Mulch Calculator — Cubic Yards & Bag Counts by Bed Size and Depth | Crewkat",
+      h1: "How much mulch does the bed actually take?",
+      ids: ["mc-shape", "mc-length", "mc-width", "mc-depth", "mc-out-yards", "mc-out-cuft", "mc-out-bags2", "mc-out-bags3"],
+      anchors: ["1.11 cubic yards", "27 cubic feet"],
+    },
+    "paver-calculator": {
+      title: "Paver Calculator — Paver Count, Base Gravel & Bedding Sand | Crewkat",
+      h1: "Pavers, base, and sand — the whole order.",
+      ids: ["pv-length", "pv-width", "pv-size", "pv-base", "pv-out-count", "pv-out-area", "pv-out-gravel", "pv-out-tons", "pv-out-sand"],
+      anchors: ["594 pavers", "1.48 cubic yards"],
+    },
+    "square-footage-calculator": {
+      title: "Square Footage Calculator — Rooms, L-Shapes, Triangles & Circles | Crewkat",
+      h1: "Every room. Every shape. One total.",
+      ids: ["sf-rows", "sf-add", "sf-out-total", "sf-out-count"],
+      anchors: ["533.1 square feet"],
+    },
+    "florida-lien-deadline-calculator": {
+      title: "Florida Lien Deadline Calculator — NTO 45 Days, Claim of Lien 90 Days | Crewkat",
+      h1: "Florida lien deadlines, counted for you.",
+      ids: ["fl-first", "fl-final", "fl-recorded", "fl-out-nto", "fl-out-claim", "fl-out-serve", "fl-out-suit"],
+      anchors: ["February 19, 2026", "June 18, 2026", "713.06", "713.08", "713.22"],
+    },
+  };
+  const B2_SLUGS = [...Object.keys(B2), "estimate-generator"];
+  const b2Html = (slug: string) => readFileSync(join(MKT, `${slug}.html`), "utf8");
+  const TOOLS_JS2 = readFileSync(join(MKT, "tools.js"), "utf8");
+
+  for (const slug of Object.keys(B2)) {
+    test(`/${slug}: title, H1, meta, canonical, OG, tools.js, ids, worked example`, () => {
+      const page = b2Html(slug);
+      expect(page).toContain(`<title>${B2[slug].title}</title>`);
+      expect(page.match(/<h1[\s>]/g)?.length).toBe(1);
+      expect(page).toContain(`<h1>${B2[slug].h1}</h1>`);
+      const desc = /<meta name="description" content="([^"]+)"/.exec(page)?.[1] ?? "";
+      expect(desc.length).toBeGreaterThanOrEqual(80);
+      expect(desc.length).toBeLessThanOrEqual(170);
+      expect(page).toContain(`<link rel="canonical" href="https://www.crewkat.com/${slug}">`);
+      expect(page).toContain('property="og:title"');
+      expect(page).toContain('property="og:image" content="https://www.crewkat.com/marketing/og-image.jpg"');
+      expect(page).toContain('src="/marketing/tools.js"');
+      for (const id of B2[slug].ids) expect(page).toContain(`id="${id}"`);
+      for (const a of B2[slug].anchors) expect(page).toContain(a);
+    });
+
+    test(`/${slug}: copy depth, chrome links, sitemap, FAQ match`, () => {
+      const page = b2Html(slug);
+      expect(wordCount(page)).toBeGreaterThanOrEqual(520);
+      for (const other of SLUGS) expect(page).toContain(`href="/${other}"`);
+      expect(page).toContain('href="/office-tour"');
+      expect(page).toContain('href="/privacy"');
+      expect(page).toContain('href="/tools"');
+      expect(page).toContain('href="/app"');
+      expect(page).toContain("Start free");
+      expect(SITEMAP).toContain(`<loc>https://www.crewkat.com/${slug}</loc>`);
+      expect(page).not.toContain("mascot");
+      const blocks = [...page.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)].map((m) => JSON.parse(m[1]));
+      const faq = blocks.find((b) => b["@type"] === "FAQPage");
+      expect(faq).toBeTruthy();
+      const crumbs = blocks.find((b) => b["@type"] === "BreadcrumbList");
+      expect(crumbs).toBeTruthy();
+      expect(crumbs.itemListElement[crumbs.itemListElement.length - 1].item).toBe(`https://www.crewkat.com/${slug}`);
+      const lite = page.slice(page.indexOf('class="faq-lite"'));
+      const visible = [...lite.matchAll(/<h3>([^<]+)<\/h3>\s*<p>([^<]+)<\/p>/g)].map((m) => [m[1].trim(), m[2].trim()]);
+      expect(visible.length).toBeGreaterThanOrEqual(3);
+      expect(faq.mainEntity.map((q: any) => q.name)).toEqual(visible.map((v) => v[0]));
+      expect(faq.mainEntity.map((q: any) => q.acceptedAnswer.text)).toEqual(visible.map((v) => v[1]));
+    });
+  }
+
+  test("estimate generator: doc tool with options, validity, approval line", () => {
+    const page = b2Html("estimate-generator");
+    expect(page).toContain("<title>Free Estimate Generator for Contractors — No Sign-Up | Crewkat</title>");
+    expect(page.match(/<h1[\s>]/g)?.length).toBe(1);
+    expect(page).toContain("<h1>A professional estimate, built right in your browser.</h1>");
+    expect(page).toContain('<link rel="canonical" href="https://www.crewkat.com/estimate-generator">');
+    expect(page).toContain('data-doc-tool="estimate"');
+    expect(page).toContain("data-items");
+    expect(page).toContain("data-options");
+    expect(page).toContain("data-add-option");
+    expect(page).toContain('data-total="options"');
+    expect(page).toContain('data-total="balance"');
+    expect(page).toContain("Valid until");
+    expect(page).toContain("Deposit to start");
+    expect(page).toContain("Client approval");
+    expect(page).toContain("data-print");
+    expect(page).toContain("Nothing you type here leaves your device");
+    expect(wordCount(page)).toBeGreaterThanOrEqual(520);
+    expect(SITEMAP).toContain("<loc>https://www.crewkat.com/estimate-generator</loc>");
+    expect(page).not.toContain("mascot");
+    const blocks = [...page.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)].map((m) => JSON.parse(m[1]));
+    const faq = blocks.find((b) => b["@type"] === "FAQPage");
+    expect(faq).toBeTruthy();
+    const lite = page.slice(page.indexOf('class="faq-lite"'));
+    const visible = [...lite.matchAll(/<h3>([^<]+)<\/h3>\s*<p>([^<]+)<\/p>/g)].map((m) => [m[1].trim(), m[2].trim()]);
+    expect(faq.mainEntity.map((q: any) => q.name)).toEqual(visible.map((v) => v[0]));
+    expect(faq.mainEntity.map((q: any) => q.acceptedAnswer.text)).toEqual(visible.map((v) => v[1]));
+  });
+
+  test("tools.js carries the batch-2 engines and the doc options feature", () => {
+    for (const marker of ["jp-tool", "lb-tool", "rc-tool", "mc-tool", "pv-tool", "sf-tool", "fl-tool", "data-add-option", "data-options"]) {
+      expect(TOOLS_JS2).toContain(marker);
+    }
+    for (const cls of [".result-note", ".sf-row"]) expect(CSS).toContain(cls);
+  });
+
+  test("lien calculator: statute cites and the not-legal-advice disclaimer", () => {
+    const page = b2Html("florida-lien-deadline-calculator");
+    expect(page).toContain("General information, not legal advice");
+    expect(page).toContain("Florida construction attorney");
+    expect(page).toContain("§713.06(2)(a)");
+    expect(page).toContain("§713.08(5)");
+    expect(page).toContain("§713.08(4)(c)");
+    expect(page).toContain("§713.22(1)");
+    expect(page).toContain("Notice of Contest");
+  });
+
+  test("hub and siblings link the batch-2 tools both ways", () => {
+    const hub = b2Html("free-tools");
+    for (const slug of B2_SLUGS) expect(hub).toContain(`href="/${slug}"`);
+    const rate = b2Html("hourly-rate-calculator");
+    expect(rate).toContain('href="/job-pricing-calculator"');
+    expect(rate).toContain('href="/labor-burden-calculator"');
+    const inv = b2Html("invoice-generator");
+    expect(inv).toContain('href="/estimate-generator"');
+    for (const slug of B2_SLUGS) {
+      const page = b2Html(slug);
+      expect(page).toContain('href="/free-tools"');
+    }
   });
 });

@@ -1028,7 +1028,7 @@ async function serveStatic(res, urlPath) {
   // the phase-1 alternation below stays exactly as pinned. NOTE: /tools
   // and /tools/<slug> are the app bundle's public calculators (below) and
   // are NOT these pages.
-  const toolPage = /^\/(hourly-rate-calculator|markup-vs-margin-calculator|invoice-generator|concrete-calculator|paint-calculator|flooring-calculator)\/?$/.exec(urlPath);
+  const toolPage = /^\/(hourly-rate-calculator|markup-vs-margin-calculator|invoice-generator|concrete-calculator|paint-calculator|flooring-calculator|job-pricing-calculator|labor-burden-calculator|estimate-generator|roofing-calculator|mulch-calculator|paver-calculator|square-footage-calculator|florida-lien-deadline-calculator)\/?$/.exec(urlPath);
   if (toolPage) {
     return sendFile(res, join(MARKETING_DIST, `${toolPage[1]}.html`));
   }
