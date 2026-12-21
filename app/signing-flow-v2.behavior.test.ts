@@ -291,7 +291,11 @@ const themeSrc = await readFile("client/src/theme.css", "utf8");
 check("sign page has the Review & sign hero (EN/ES)", appSrc.includes('"Review & sign"') && appSrc.includes('"Revisa y firma"'));
 check("sign page asks who sent it (company from payload)", appSrc.includes("sent you this document to sign") && appSrc.includes("te envió este documento para tu firma"));
 check("consent checkbox copy ships in EN and ES", appSrc.includes("I agree to sign this document electronically.") && appSrc.includes("Acepto firmar este documento electrónicamente."));
-check("sign button is gated on consent", appSrc.includes("fillMissingRequired || !consented"));
+// Client-link polish (2026-12-21): the in-card submit button is gone —
+// the sticky bar is the single sign action. The consent gate moved with
+// it: signRemaining counts a missing consent, the bar only submits at
+// zero, and the mutation itself still refuses without consent.
+check("sign action is gated on consent", appSrc.includes("(consented ? 0 : 1)") && appSrc.includes("if (!consented)") && appSrc.includes("if (signRemaining > 0) scrollToSignPanel();"));
 check("sign submission sends the consent assertion", appSrc.includes("consented: true,"));
 check("sticky sign bar exists with its status + jump button", appSrc.includes('className="client-sign-bar"') && appSrc.includes('className="client-sign-bar-status"') && appSrc.includes("scrollIntoView"));
 check("sticky bar counts down required fields (EN/ES)", appSrc.includes("required ${signRemaining === 1 ? \"field\" : \"fields\"} left") && appSrc.includes("Listo para firmar") && appSrc.includes("Ready to sign"));

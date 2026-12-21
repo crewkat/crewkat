@@ -12132,7 +12132,9 @@ function PortalMessages({ lang, token }: { lang: Lang; token: string }) {
 
   return (
     <section className="portal-section" aria-label={lang === "es" ? "Mensajes" : "Messages"}>
-      <h2>{lang === "es" ? "Mensajes" : "Messages"}</h2>
+      {/* No heading here (client-link polish 2026-12-21): the portal
+          card that hosts this thread renders the single "Messages"
+          heading — printing it twice stacked two titles on one card. */}
       <div className="thread-scroll portal-thread" ref={threadScrollRef}>
         {q.isLoading ? (
           <div className="loading-block" />
@@ -33660,14 +33662,31 @@ function ChangeOrderPaper({ doc, lang }: { doc: ClientDoc; lang: Lang }) {
 // is known) — never colored, never a banner; contractor branding above it
 // stays dominant. Signable docs say "Sign with Crewkat", everything else
 // says "Doc by Crewkat".
-function PlatformStrip({ lang, surface, signable, onDark, onClick }: { lang: Lang; surface?: LoopSurface; signable?: boolean; onDark?: boolean; onClick?: (event: ReactMouseEvent) => void }) {
-  const label = signable
-    ? lang === "es"
-      ? "Firma con Crewkat"
-      : "Sign with Crewkat"
-    : lang === "es"
-      ? "Documento con Crewkat"
-      : "Doc by Crewkat";
+// Client-link polish (2026-12-21): the no-logo fallback mark on the
+// public surfaces — the company's initials in the brand tile, so a
+// company without a logo never reads as a broken image.
+function companyInitials(name: string): string {
+  const initials = name
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((word) => word[0]?.toUpperCase() ?? "")
+    .join("");
+  return initials || "C";
+}
+
+// The footer label matches the surface and the document's state
+// (client-link polish 2026-12-21): a portal is not a "Doc", and an
+// already-signed document no longer invites the client to sign.
+function platformStripLabel(lang: Lang, surface: LoopSurface | undefined, signable?: boolean, signed?: boolean): string {
+  if (signed) return lang === "es" ? "Firmado con Crewkat" : "Signed with Crewkat";
+  if (signable) return lang === "es" ? "Firma con Crewkat" : "Sign with Crewkat";
+  if (surface === "portal") return lang === "es" ? "Portal con Crewkat" : "Portal by Crewkat";
+  return lang === "es" ? "Documento con Crewkat" : "Doc by Crewkat";
+}
+
+function PlatformStrip({ lang, surface, signable, signed, onDark, onClick }: { lang: Lang; surface?: LoopSurface; signable?: boolean; signed?: boolean; onDark?: boolean; onClick?: (event: ReactMouseEvent) => void }) {
+  const label = platformStripLabel(lang, surface, signable, signed);
   return (
     <a
       className={onDark ? "platform-strip on-dark" : "platform-strip"}
@@ -33721,12 +33740,15 @@ function PublicWorkSummaryScreen({ token }: { token: string }) {
   const rangeLabel = `${formatDate(content.rangeStart, lang)} – ${formatDate(content.rangeEnd, lang)}`;
   const stageLabel = (s: string) => (s === "before" ? (es ? "Antes" : "Before") : s === "after" ? (es ? "Después" : "After") : es ? "Durante" : "During");
   return (
-    <main className="page public-page portal-v2">
+    <main
+      className="page public-page portal-v2"
+      style={{ "--accent": company.accentColor || "#1f5a4a" } as CSSProperties}
+    >
       <header className="portal-v2-brand">
         {company.logoUrl ? (
           <img src={company.logoUrl} alt={company.name} className="portal-v2-logo" />
         ) : (
-          <span className="portal-v2-mark" aria-hidden="true">⌂</span>
+          <span className="portal-v2-mark" aria-hidden="true">{companyInitials(company.name || "Crewkat")}</span>
         )}
         <div>
           <strong>{company.name || "Crewkat"}</strong>
@@ -33922,7 +33944,12 @@ function ClientDocumentScreen({ token }: { token: string }) {
       setSignError("");
       q.refetch();
     },
-    onError: (e) => setSignError(e instanceof Error ? e.message : t.linkInvalid),
+    onError: (e) => {
+      setSignError(e instanceof Error ? e.message : t.linkInvalid);
+      // The submit now lives in the sticky bar (client-link polish
+      // 2026-12-21) — bring the panel, where the error renders, to it.
+      document.getElementById("client-sign-panel")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    },
   });
   // Wave 2 Item 6: Pay Now on invoice links — the server only offers it
   // when the company's Stripe Connect can take charges (payNowAvailable);
@@ -34026,12 +34053,35 @@ function ClientDocumentScreen({ token }: { token: string }) {
         showCompanyInfo: doc.showCompanyInfo,
         customizeJson: doc.customizeJson || "{}",
         cardFeeCents: doc.cardFeeCents ?? 0,
+        // Money truth from the link payload (client-link polish
+        // 2026-12-21): the readable paper render below shows Amount
+        // paid / Balance due from these, exactly like the canonical
+        // PDF — without them a paid invoice would render as unpaid.
+        paidToDate: doc.paidToDate || "0",
+        lateFeeAccrued: doc.lateFeeAccrued || "0",
+        totalWithLateFee: doc.totalWithLateFee || doc.total,
+        depositType: (doc.depositType === "percent" || doc.depositType === "fixed" ? doc.depositType : "none") as "none" | "percent" | "fixed",
+        depositValue: doc.depositValue || "0",
       }
     : null;
-  const downloadPdf = () => {
-    // Server-rendered PDF (cached); falls back to opening in a new tab.
-    window.open(serverPdfUrl, "_blank", "noopener");
-  };
+  // Readable-on-open render (client-link polish 2026-12-21): estimates
+  // and invoices open as the same HTML paper the owner reads
+  // (QuotePaper) instead of a miniature rasterized sheet. The payload's
+  // company block stands in for Settings; the canonical server PDF
+  // stays one tap away in the toolbar (Download / Open PDF).
+  const paperSettings = previewDoc
+    ? ({
+        companyName: c.name,
+        phone: c.phone,
+        email: c.email,
+        website: c.website,
+        address: c.address,
+        licenseNumber: c.licenseNumber,
+        logoUrl: c.logoUrl,
+        accentColor: c.accentColor,
+        paymentInstructions: "",
+      } as Settings)
+    : null;
   const shareDoc = async () => {
     // Build 0.5 (item 3): share the short /d/:code URL when known.
     const shareUrl = doc.shortCode ? `${window.location.origin}/d/${doc.shortCode}` : window.location.href;
@@ -34049,11 +34099,6 @@ function ClientDocumentScreen({ token }: { token: string }) {
   const isUploadedContract = !financialKind && doc.hasOriginalPdf;
   // Fill-in fields (0082): client-role definitions from the link payload.
   const fillDefs = doc.fillFields ?? [];
-  const fillMissingRequired = fillDefs.some((f) => {
-    if (!f.required) return false;
-    const v = fillValues[f.id];
-    return f.kind === "checkbox" ? v !== true : typeof v !== "string" || v.trim().length === 0;
-  });
   // Signing flow v2 (2026-10-17): what the sticky action bar counts down —
   // unfilled required fill fields + missing name + missing signature +
   // missing consent. Zero means the Sign & Finish button can fire.
@@ -34125,21 +34170,36 @@ function ClientDocumentScreen({ token }: { token: string }) {
       </p>
     </article>
   );
+  // Company-named top bar (client-link polish 2026-12-21): the bar
+  // that used to sit empty now carries the sender's mark + name, and
+  // the separate company header block below the toolbar is gone — the
+  // document sheet itself carries the full company block, so the page
+  // no longer prints the company twice.
+  const companyBar = (
+    <div className="client-doc-brandbar">
+      <span className="client-doc-brand-id">
+        {c.logoUrl ? (
+          <img src={c.logoUrl} alt="" />
+        ) : (
+          <span className="client-doc-brand-mark" aria-hidden="true">{companyInitials(c.name || "Crewkat")}</span>
+        )}
+        <strong>{c.name}</strong>
+      </span>
+      {langToggle}
+    </div>
+  );
   const docLoopSurface: LoopSurface = doc.kind === "quote" ? "estimate" : doc.kind === "invoice" ? "invoice" : doc.kind === "change_order" ? "changeorder" : "contract";
   return (
     <main className="page public-page client-doc-page">
-      {brandBar}
+      {companyBar}
+      {/* One toolbar for every document kind (client-link polish
+          2026-12-21): Download / Share / Print / Open PDF — contracts
+          get the same four actions financial documents always had. */}
       <div className="client-doc-actions">
-        {financialKind ? (
-          <a className="client-doc-action-btn" href={serverPdfUrl} download={`${financialKind}-${doc.documentId}.pdf`}><span aria-hidden="true"><Icon size={15}><path d="M12 4v11m0 0-4-4m4 4 4-4" /><path d="M4 20h16" /></Icon></span>{lang === "es" ? "Descargar" : "Download"}</a>
-        ) : (
-          <button type="button" className="client-doc-action-btn" onClick={downloadPdf}><span aria-hidden="true"><Icon size={15}><path d="M12 4v11m0 0-4-4m4 4 4-4" /><path d="M4 20h16" /></Icon></span>{lang === "es" ? "Descargar" : "Download"}</button>
-        )}
+        <a className="client-doc-action-btn" href={serverPdfUrl} download={`${doc.kind}-${doc.documentId}.pdf`}><span aria-hidden="true"><Icon size={15}><path d="M12 4v11m0 0-4-4m4 4 4-4" /><path d="M4 20h16" /></Icon></span>{lang === "es" ? "Descargar" : "Download"}</a>
         <button type="button" className="client-doc-action-btn" onClick={shareDoc}><span aria-hidden="true"><Icon size={15}><circle cx="6" cy="12" r="2.5" /><circle cx="17" cy="5.5" r="2.5" /><circle cx="17" cy="18.5" r="2.5" /><path d="M8.2 10.8l6.6-4M8.2 13.2l6.6 4" /></Icon></span>{lang === "es" ? "Compartir" : "Share"}</button>
         <button type="button" className="client-doc-action-btn" onClick={printDoc}><span aria-hidden="true"><Icon size={15}><path d="M7 8V4h10v4" /><rect x="4" y="8" width="16" height="8" rx="1.5" /><path d="M7 13h10v7H7z" /></Icon></span>{lang === "es" ? "Imprimir" : "Print"}</button>
-        {(financialKind || isUploadedContract) && (
-          <a className="client-doc-action-btn" href={serverPdfUrl} target="_blank" rel="noopener"><span aria-hidden="true"><Icon size={15}><path d="M14 4h6v6" /><path d="M20 4l-9 9" /><path d="M20 14v5a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 19V6a1.5 1.5 0 0 1 1.5-1.5H10" /></Icon></span>{lang === "es" ? "Abrir PDF" : "Open PDF"}</a>
-        )}
+        <a className="client-doc-action-btn" href={serverPdfUrl} target="_blank" rel="noopener"><span aria-hidden="true"><Icon size={15}><path d="M14 4h6v6" /><path d="M20 4l-9 9" /><path d="M20 14v5a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 19V6a1.5 1.5 0 0 1 1.5-1.5H10" /></Icon></span>{lang === "es" ? "Abrir PDF" : "Open PDF"}</a>
       </div>
       {doc.kind === "invoice" && doc.payNowAvailable && Number((doc as { totalWithLateFee?: string }).totalWithLateFee ?? 0) - Number((doc as { paidToDate?: string }).paidToDate ?? 0) > 0 ? (
         <section className="client-doc-pay">
@@ -34157,15 +34217,6 @@ function ClientDocumentScreen({ token }: { token: string }) {
           </button>
         </section>
       ) : null}
-      <header className="client-doc-company">
-        {c.logoUrl && <img src={c.logoUrl} alt={c.name} />}
-        <div>
-          <strong>{c.name}</strong>
-          <small>
-            {[c.phone, c.licenseNumber].filter(Boolean).join(" · ")}
-          </small>
-        </div>
-      </header>
       {doc.signable && !doc.alreadySigned && (
         <section className="client-sign-hero">
           <h1>{lang === "es" ? "Revisa y firma" : "Review & sign"}</h1>
@@ -34183,7 +34234,7 @@ function ClientDocumentScreen({ token }: { token: string }) {
       )}
       {previewDoc && financialKind ? (
         <>
-          <PdfPageView token={token} lang={lang} title={doc.title} />
+          {paperSettings && <QuotePaper quote={previewDoc} settings={paperSettings} lang={lang} kind={financialKind} />}
           {(doc.attachedImages ?? []).length > 0 && (
             <section className="client-doc-gallery">
               <h3>{t.attachedPhotos}</h3>
@@ -34303,14 +34354,12 @@ function ClientDocumentScreen({ token }: { token: string }) {
             </span>
           </label>
           {signError && <p className="status error">{signError}</p>}
-          <button
-            type="button"
-            className="primary-button"
-            disabled={sign.isPending || !signerName.trim() || !signature || fillMissingRequired || !consented}
-            onClick={() => sign.mutate()}
-          >
-            {sign.isPending ? t.signing : t.signAndFinish}
-          </button>
+          {/* No submit button in this card (client-link polish
+              2026-12-21): the sticky bar below is the single sign
+              action — it scrolls here while anything is missing and
+              submits once everything is filled in. Two competing
+              buttons (one washed-out, one scroll-only) confused
+              clients. */}
           <p className="dim small">{t.linkSecureNote}</p>
         </section>
       )}
@@ -34356,7 +34405,7 @@ function ClientDocumentScreen({ token }: { token: string }) {
             </label>
             <button
               type="button"
-              className="btn"
+              className="secondary-button"
               disabled={copyState === "sending" || !copyEmail.trim()}
               onClick={() => void sendSignedCopy()}
             >
@@ -34397,6 +34446,10 @@ function ClientDocumentScreen({ token }: { token: string }) {
           {(() => { const g = (doc.attachedImages ?? [])[galleryIndex]; return g ? <img className="lightbox-image" src={g.url} alt={g.fileName} /> : null; })()}
         </div>
       )}
+      {/* The footer strip renders BEFORE the fixed sign bar's spacer
+          (client-link polish 2026-12-21) so the bar can never cover
+          it; the bar itself is the page's single sign action. */}
+      <PlatformStrip lang={lang} surface={docLoopSurface} signable={doc.signable} signed={doc.alreadySigned} />
       {doc.signable && !doc.alreadySigned && (
         <>
           <div className="client-sign-bar-spacer" aria-hidden="true" />
@@ -34410,13 +34463,20 @@ function ClientDocumentScreen({ token }: { token: string }) {
                   ? "Listo para firmar"
                   : "Ready to sign"}
             </span>
-            <button type="button" className="primary-button" onClick={scrollToSignPanel}>
-              {lang === "es" ? "Firmar" : "Sign"}
+            <button
+              type="button"
+              className="primary-button"
+              disabled={sign.isPending}
+              onClick={() => {
+                if (signRemaining > 0) scrollToSignPanel();
+                else sign.mutate();
+              }}
+            >
+              {sign.isPending ? t.signing : t.signAndFinish}
             </button>
           </div>
         </>
       )}
-      <PlatformStrip lang={lang} surface={docLoopSurface} signable={doc.signable} />
     </main>
   );
 }
@@ -35080,6 +35140,7 @@ function ClientPortalScreen({ lang, token }: { lang: Lang; token: string }) {
     pending: lang === "es" ? "Pendiente" : "Pending",
     changeOrders: lang === "es" ? "Órdenes de cambio" : "Change orders",
     documents: lang === "es" ? "Documentos" : "Documents",
+    files: lang === "es" ? "Archivos compartidos" : "Shared files",
     docSigned: lang === "es" ? "Firmado" : "Signed",
     docAwaiting: lang === "es" ? "En espera de firma" : "Awaiting signature",
     docContract: lang === "es" ? "Contrato" : "Contract",
@@ -35116,13 +35177,16 @@ function ClientPortalScreen({ lang, token }: { lang: Lang; token: string }) {
     messages: lang === "es" ? "Mensajes" : "Messages",
   };
   return (
-    <main className="page public-page portal-v2">
+    <main
+      className="page public-page portal-v2"
+      style={{ "--accent": company.accentColor || "#1f5a4a" } as CSSProperties}
+    >
       {/* Branded company header */}
       <header className="portal-v2-brand">
         {company.logoUrl ? (
           <img src={company.logoUrl} alt={company.name} className="portal-v2-logo" />
         ) : (
-          <span className="portal-v2-mark" aria-hidden="true">⌂</span>
+          <span className="portal-v2-mark" aria-hidden="true">{companyInitials(company.name || "Crewkat")}</span>
         )}
         <div>
           <strong>{company.name || "Crewkat"}</strong>
@@ -35235,6 +35299,11 @@ function ClientPortalScreen({ lang, token }: { lang: Lang; token: string }) {
                 aria-label={p.caption || stageLabel(p.stage)}
               >
                 <img src={p.url} alt={p.caption || stageLabel(p.stage)} loading="lazy" />
+                {/* Stage label on the photo itself (client-link polish
+                    2026-12-21): the Before/During/After tabs say which
+                    set you're in, but a single photo out of context
+                    (shared screenshot, scrolled grid) carried nothing. */}
+                <span className="portal-v2-stage-chip">{stageLabel(p.stage)}</span>
               </button>
             ))}
           </div>
@@ -35246,7 +35315,7 @@ function ClientPortalScreen({ lang, token }: { lang: Lang; token: string }) {
       {/* Shared files (0083): view-only documents the contractor shared */}
       {(d.files ?? []).length > 0 && (
         <section className="portal-v2-card pc-files">
-          <h2>{t.documents}</h2>
+          <h2>{t.files}</h2>
           {(d.files ?? []).map((f) => (
             <article className="portal-v2-approval" key={f.id}>
               <div>
@@ -35345,7 +35414,22 @@ function ClientPortalScreen({ lang, token }: { lang: Lang; token: string }) {
               <strong>{o.displayTitle || o.title}</strong>
               <span className="status-chip sent">{t.pending}</span>
               <span className="dim">{usd(money(o.amount))}</span>
-              {o.description ? <p>{o.description}</p> : null}
+              {(() => {
+                // Description de-dup (client-link polish 2026-12-21):
+                // the display title already carries the scope line
+                // (the server's changeOrderDisplayTitle), so print
+                // only the lines that follow it — never the same
+                // sentence twice in one card.
+                const descLines = (o.description ?? "").split(/\r?\n/);
+                const firstIdx = descLines.findIndex((l) => l.trim().length > 0);
+                if (firstIdx < 0) return null;
+                const first = descLines[firstIdx]!.trim();
+                const label = first.length > 72 ? `${first.slice(0, 69).trimEnd()}…` : first;
+                const rest = (o.displayTitle || o.title).includes(label)
+                  ? descLines.slice(firstIdx + 1).join("\n").trim()
+                  : (o.description ?? "").trim();
+                return rest ? <p style={{ whiteSpace: "pre-line" }}>{rest}</p> : null;
+              })()}
               {o.contractSumBefore && (
                 <span className="dim">
                   {changeOrderStrings(lang).sumBefore}: {usd(money(o.contractSumBefore))} → {changeOrderStrings(lang).newSum}: {usd(money(o.newContractSum))}
@@ -35359,17 +35443,10 @@ function ClientPortalScreen({ lang, token }: { lang: Lang; token: string }) {
             )}
           </article>
         ))}
-        {d.changeOrders.filter((o) => o.clientSignedAt).map((o) => (
-          <article className="portal-v2-approval decided" key={`co-${o.id}`}>
-            <div>
-              <strong>{o.displayTitle || o.title} · {usd(money(o.amount))}</strong>
-              <span className="dim">{t.signedBy} {o.clientSignerName}</span>
-            </div>
-            {!o.href && (
-              <button type="button" className="secondary-button sm" onClick={() => setCoDocId(o.id)}>{t.viewDocument}</button>
-            )}
-          </article>
-        ))}
+        {/* Signed change orders are NOT repeated here (client-link
+            polish 2026-12-21): the Documents card above already lists
+            them with their Signed status and opens them on tap.
+            "Needs attention" is for things still awaiting the client. */}
       </section>
 
       {/* Estimates */}
@@ -35380,6 +35457,11 @@ function ClientPortalScreen({ lang, token }: { lang: Lang; token: string }) {
             <summary>
               {t.estimate} · {usd(money(e.total))}
               <span className={`status-chip ${e.accepted ? "paid" : "sent"}`}>{e.accepted ? t.accepted : t.pending}</span>
+              {/* Chevron affordance (client-link polish 2026-12-21):
+                  the native ▸/▶ marker read as a video play button;
+                  the card CSS hides it and this chevron — the same one
+                  the invoice rows use — rotates open instead. */}
+              <span className="portal-v2-chevron" aria-hidden="true">›</span>
             </summary>
             <ul className="portal-line-items">
               {e.lineItems.map((item, i) => (
@@ -35409,7 +35491,10 @@ function ClientPortalScreen({ lang, token }: { lang: Lang; token: string }) {
                 <strong>{inv.invoiceNumber} · {usd(money(inv.total))}</strong>
                 <span className="dim">
                   <span className={`status-chip ${inv.status}`}>{inv.status}</span>
-                  {" · "}{t.due} {inv.dueDate}
+                  {/* Human date, and no due date on a PAID invoice
+                      (client-link polish 2026-12-21) — it read as
+                      money still owed. */}
+                  {inv.status !== "paid" && inv.dueDate ? <>{" · "}{t.due} {fmtDay(inv.dueDate)}</> : null}
                 </span>
               </div>
               {Number(inv.balanceDue) > 0 && (
@@ -35822,6 +35907,33 @@ function BookingRequestScreen({ lang }: { lang: Lang }) {
           : "Check the information and try again.",
       ),
   });
+  // Company identity (client-link polish 2026-12-21): the booking page
+  // used to be a bare Crewkat form — the prospect never saw whose form
+  // it was. The code resolves to the company's public identity
+  // (getBookingCompanyInfo) and the page carries it in a navy brand
+  // band like the portal and document pages. A failed lookup just
+  // leaves the band off; the form itself is unchanged.
+  const companyQ = useQuery({
+    queryKey: ["booking-company", formCode],
+    queryFn: () => api.getBookingCompanyInfo({ code: formCode }),
+    enabled: !!formCode,
+    retry: false,
+    staleTime: Infinity,
+  });
+  const bk = companyQ.data;
+  const brandBand = bk ? (
+    <div className="booking-brand">
+      {bk.logoUrl ? (
+        <img src={bk.logoUrl} alt="" />
+      ) : (
+        <span className="booking-mark" aria-hidden="true">{companyInitials(bk.name || "Crewkat")}</span>
+      )}
+      <div>
+        <strong>{bk.name}</strong>
+        {bk.phone && <span>{bk.phone}</span>}
+      </div>
+    </div>
+  ) : null;
   if (!formCode)
     return (
       <main className="page public-page">
@@ -35841,7 +35953,8 @@ function BookingRequestScreen({ lang }: { lang: Lang }) {
     );
   if (done)
     return (
-      <main className="page public-page">
+      <main className="page public-page booking-page">
+        {bk && <header className="booking-hero">{brandBand}</header>}
         <section className="empty-state">
           <CheckIcon />
           <h1>{lang === "es" ? "Solicitud recibida" : "Request received"}</h1>
@@ -35854,8 +35967,9 @@ function BookingRequestScreen({ lang }: { lang: Lang }) {
       </main>
     );
   return (
-    <main className="page public-page">
-      <header className="public-hero">
+    <main className="page public-page booking-page">
+      <header className="booking-hero">
+        {brandBand}
         <h1>
           {lang === "es" ? "Solicite un estimado" : "Request an estimate"}
         </h1>
@@ -35866,7 +35980,7 @@ function BookingRequestScreen({ lang }: { lang: Lang }) {
         </p>
       </header>
       <form
-        className="job-form"
+        className="job-form booking-form"
         onSubmit={(e) => {
           e.preventDefault();
           setError("");

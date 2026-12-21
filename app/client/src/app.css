@@ -90,3 +90,166 @@
 .paynow-dots { display: flex; gap: 6px; justify-content: center; margin-top: 8px; }
 .paynow-dots i { width: 7px; height: 7px; border-radius: 50%; background: var(--line, #e2e6ea); }
 .paynow-dots i.active { background: #f97316; }
+
+/* =====================================================================
+   Client-link polish (2026-12-21): portal rows, /d/ chrome, booking.
+   These rules live here — not theme.css — on purpose: app.css is
+   imported after theme.css, so equal-specificity rules below win by
+   order, and the portal/doc CSS in theme.css stays untouched.
+   ===================================================================== */
+
+/* Item 1: portal rows can never push their actions off-screen. The
+   grid/flex text cells get min-width:0, long titles wrap, and the
+   filename (one unbroken token) ellipsizes instead of stretching the
+   row past the viewport. */
+.portal-v2-approval > div:first-child { min-width: 0; }
+.portal-v2-approval > div:first-child > strong { overflow-wrap: anywhere; }
+.portal-v2-approval .row-actions { flex-wrap: wrap; }
+.pc-files .portal-v2-approval .dim {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.portal-v2-doc-card > div { min-width: 0; }
+.portal-v2-doc-card > div strong { overflow-wrap: anywhere; }
+.portal-v2-invoice { flex-wrap: wrap; }
+.portal-v2-invoice > div:first-child { flex: 1 1 180px; min-width: 0; }
+.portal-v2-invoice > div:first-child strong { overflow-wrap: anywhere; }
+.portal-v2-invoice .portal-v2-balance { margin-left: auto; }
+
+/* Item 3b: the messages thread sits flush inside its portal card —
+   the component's own section frame (padding + divider) is removed
+   now that the card provides both. */
+.pc-messages .portal-section { padding: 0; border-bottom: 0; }
+
+/* Item 7c: estimates disclosure — hide the native marker (it read as
+   a video play button) and rotate the shared chevron when open. */
+.pc-estimates details.action-details > summary { list-style: none; }
+.pc-estimates details.action-details > summary::-webkit-details-marker { display: none; }
+.pc-estimates details.action-details > summary .portal-v2-chevron { transition: transform .15s ease; }
+.pc-estimates details.action-details[open ] > summary .portal-v2-chevron { transform: rotate(90deg); }
+
+/* Item 7d: stat tiles in one ink color — the four hardcoded rainbow
+   colors made the strip look random next to the navy hero. The alert
+   tile (balance due) keeps the company accent, which the portal now
+   actually applies (item 7a). Selectors mirror theme.css exactly,
+   including its dark-mode forms, so these win by import order. */
+.portal-v2-stats .portal-v2-stat strong { color: var(--text); }
+.portal-v2-stats .portal-v2-stat:nth-child(2) strong,
+.portal-v2-stats .portal-v2-stat:nth-child(3) strong,
+.portal-v2-stats .portal-v2-stat:nth-child(4) strong { color: var(--text); }
+html[data-theme="dark"] .portal-v2-stats .portal-v2-stat:nth-child(4) strong { color: var(--text); }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) .portal-v2-stats .portal-v2-stat:nth-child(4) strong { color: var(--text); }
+}
+.portal-v2 .portal-v2-stats .portal-v2-stat.is-alert strong { color: var(--accent); }
+html[data-theme="dark"] .portal-v2 .portal-v2-stats .portal-v2-stat.is-alert strong { color: var(--accent); }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) .portal-v2 .portal-v2-stats .portal-v2-stat.is-alert strong { color: var(--accent); }
+}
+
+/* Item 7e: no-logo fallback mark — company initials, not a glyph that
+   reads as a broken image. */
+.portal-v2-mark { font-size: .92rem; font-weight: 800; letter-spacing: .02em; }
+
+/* Item 7f: stage label rides on the photo thumbnail itself. */
+.portal-v2-thumb { position: relative; }
+.portal-v2-stage-chip {
+  position: absolute;
+  left: 6px;
+  bottom: 6px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(9, 18, 38, .78);
+  color: #fff;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: .02em;
+  pointer-events: none;
+}
+
+/* Items 6 + 8: /d/ chrome — navy company bar, unified toolbar, navy
+   sign bar. */
+.client-doc-page .client-doc-brandbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 -16px;
+  padding: 12px 16px;
+  background: linear-gradient(120deg, #0b1f4d, #173a75);
+  border-bottom: 0;
+  color: #fff;
+}
+.client-doc-brand-id { display: inline-flex; align-items: center; gap: 10px; min-width: 0; }
+.client-doc-brand-id strong { font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.client-doc-brand-id img { width: 30px; height: 30px; border-radius: 8px; object-fit: cover; background: #fff; flex: none; }
+.client-doc-brand-mark {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255, 255, 255, .16);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 800;
+  flex: none;
+}
+.client-doc-page .client-doc-brandbar .client-lang-toggle { padding: 0; flex: none; }
+.client-doc-page .client-doc-brandbar .client-lang-toggle button {
+  border-color: rgba(255, 255, 255, .45);
+  background: transparent;
+  color: rgba(255, 255, 255, .85);
+}
+.client-doc-page .client-doc-brandbar .client-lang-toggle button.active { background: #fff; color: #0b1f4d; }
+.client-doc-page .client-doc-actions { flex-wrap: wrap; }
+.client-doc-page .client-sign-bar {
+  background: linear-gradient(120deg, #0b1f4d, #173a75);
+  border-top: 0;
+  color: #fff;
+}
+.client-doc-page .client-sign-bar-status { color: rgba(255, 255, 255, .85); }
+
+/* Item 5: the signature pad's Clear button follows the page accent,
+   not the theme's green, on the client surfaces. */
+.client-doc-page .signature-head button,
+.portal-v2 .signature-head button { color: var(--accent); }
+
+/* Items 4 + 8: booking page — navy brand band + in-flow submit. */
+.booking-hero {
+  margin: 0 -16px 18px;
+  padding: 20px 16px 22px;
+  background: linear-gradient(120deg, #0b1f4d, #173a75);
+  color: #fff;
+}
+.booking-hero h1 { color: #fff; margin: 14px 0 4px; }
+.booking-hero p { color: rgba(255, 255, 255, .85); margin: 0; }
+.booking-brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.booking-brand img { width: 34px; height: 34px; border-radius: 9px; object-fit: cover; background: #fff; flex: none; }
+.booking-mark {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255, 255, 255, .16);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 800;
+  flex: none;
+}
+.booking-brand strong { display: block; font-size: 15.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.booking-brand span { display: block; font-size: 13px; color: rgba(255, 255, 255, .8); }
+.booking-page .booking-form .sticky-submit { position: static; width: 100%; }
+
+/* .page widens its inline padding at 720px (theme.css) — the booking
+   hero bleeds to the same wider edge there. (The /d/ brand bar needs
+   no twin rule: .client-doc-page pins its own 16px padding in this
+   file at every width.) */
+@media (min-width: 720px) {
+  .booking-hero { margin: 0 -28px 18px; padding: 20px 28px 22px; }
+}
