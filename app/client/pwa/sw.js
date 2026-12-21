@@ -22,6 +22,7 @@ const PRECACHE = [
   "/app/icon-180.png",
   "/app/icon-192.png",
   "/app/icon-512.png",
+  "/app/badge-96.png",
   // pdf.js worker for the local (offline) document-preview rasterizer —
   // precached so an offline preview works even if no preview was opened
   // while online on this build.
@@ -139,6 +140,7 @@ self.addEventListener("fetch", (event) => {
   if (
     url.pathname.startsWith("/app/assets/") ||
     url.pathname === "/app/manifest.webmanifest" ||
+    url.pathname === "/app/badge-96.png" ||
     /^\/app\/icon-\d+\.png$/.test(url.pathname)
   ) {
     event.respondWith(
@@ -182,7 +184,11 @@ self.addEventListener("push", (event) => {
     self.registration.showNotification(title, {
       body,
       icon: "/app/icon-192.png",
-      badge: "/app/icon-192.png",
+      // Badge = the status-bar small icon. Android renders it as a
+      // single-color tint of the image's alpha, so it MUST be a monochrome
+      // white-on-transparent silhouette — the full-color icon-192 rendered
+      // as a solid white square (fixed Dec 21, 2026).
+      badge: "/app/badge-96.png",
       data: { url: data.url || "/app/" },
     })
   );

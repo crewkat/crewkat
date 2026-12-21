@@ -49,7 +49,7 @@ console.log("[build] marketing site copied to dist/marketing");
 // NOTE: the <link> tags are injected into the BUILT index.html below, not the
 // source — the SDK bundler tries to resolve absolute hrefs in source HTML at
 // build time and fails. Injecting post-build avoids that.
-for (const f of ["manifest.webmanifest", "icon-180.png", "icon-192.png", "icon-512.png", "sw.js"]) {
+for (const f of ["manifest.webmanifest", "icon-180.png", "icon-192.png", "icon-512.png", "badge-96.png", "sw.js"]) {
   await cp(join(here, "pwa", f), join(distDir, f));
 }
 
