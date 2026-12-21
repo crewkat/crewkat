@@ -674,3 +674,43 @@ describe("SEO Phase B — comparison pages (2026-12-20)", () => {
     });
   }
 });
+
+describe("SEO Phase D1 — material calculators (2026-12-20)", () => {
+  const CALCS: Record<string, { title: string; h1: string; ids: string[] }> = {
+    "concrete-calculator": {
+      title: "Concrete Calculator — Cubic Yards for Slabs, Patios & Footings | Crewkat",
+      h1: "How much concrete do you actually need?",
+      ids: ["cc-length", "cc-width", "cc-thick", "cc-out-yards", "cc-out-80"],
+    },
+    "paint-calculator": {
+      title: "Paint Calculator — How Many Gallons by Room Size & Coats | Crewkat",
+      h1: "How many gallons does the room really take?",
+      ids: ["pc-length", "pc-width", "pc-coats", "pc-out-buy", "pc-out-area"],
+    },
+    "flooring-calculator": {
+      title: "Tile & Flooring Calculator — Square Footage, Waste, Tiles & Boxes | Crewkat",
+      h1: "Measure once. Order once.",
+      ids: ["fc-length", "fc-width", "fc-waste", "fc-out-needed", "fc-out-boxes"],
+    },
+  };
+  for (const slug of Object.keys(CALCS)) {
+    test(`/${slug}: title, H1, working inputs, FAQ match, sitemap`, () => {
+      const page = readFileSync(join(MKT, `${slug}.html`), "utf8");
+      expect(page).toContain(`<title>${CALCS[slug].title}</title>`);
+      expect(page.match(/<h1[\s>]/g)?.length).toBe(1);
+      expect(page).toContain(`<h1>${CALCS[slug].h1}</h1>`);
+      expect(page).toContain(`<link rel="canonical" href="https://www.crewkat.com/${slug}">`);
+      expect(page).toContain('src="/marketing/tools.js"');
+      expect(wordCount(page)).toBeGreaterThanOrEqual(520);
+      for (const id of CALCS[slug].ids) expect(page).toContain(`id="${id}"`);
+      expect(SITEMAP).toContain(`<loc>https://www.crewkat.com/${slug}</loc>`);
+      const blocks = [...page.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)].map((m) => JSON.parse(m[1]));
+      const faq = blocks.find((b) => b["@type"] === "FAQPage");
+      expect(faq).toBeTruthy();
+      const lite = page.slice(page.indexOf('class="faq-lite"'));
+      const visible = [...lite.matchAll(/<h3>([^<]+)<\/h3>\s*<p>([^<]+)<\/p>/g)].map((m) => [m[1].trim(), m[2].trim()]);
+      expect(faq.mainEntity.map((q: any) => q.name)).toEqual(visible.map((v) => v[0]));
+      expect(faq.mainEntity.map((q: any) => q.acceptedAnswer.text)).toEqual(visible.map((v) => v[1]));
+    });
+  }
+});

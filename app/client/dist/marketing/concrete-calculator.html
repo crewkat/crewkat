@@ -1,0 +1,286 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0a2239">
+  <meta name="description" content="Free concrete calculator: enter slab length, width, and thickness to get cubic yards with waste, plus 60 lb and 80 lb bag counts. No sign-up.">
+  <title>Concrete Calculator — Cubic Yards for Slabs, Patios & Footings | Crewkat</title>
+  <link rel="canonical" href="https://www.crewkat.com/concrete-calculator">
+  <link rel="icon" type="image/png" href="/marketing/favicon.png">
+  <link rel="apple-touch-icon" href="/marketing/favicon.png">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Crewkat">
+  <meta property="og:title" content="Concrete Calculator — Cubic Yards for Slabs, Patios & Footings | Crewkat">
+  <meta property="og:description" content="Free concrete calculator: enter slab length, width, and thickness to get cubic yards with waste, plus 60 lb and 80 lb bag counts. No sign-up.">
+  <meta property="og:url" content="https://www.crewkat.com/concrete-calculator">
+  <meta property="og:image" content="https://www.crewkat.com/marketing/og-image.jpg">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Concrete Calculator — Cubic Yards for Slabs, Patios & Footings | Crewkat">
+  <meta name="twitter:description" content="Free concrete calculator: enter slab length, width, and thickness to get cubic yards with waste, plus 60 lb and 80 lb bag counts. No sign-up.">
+  <meta name="twitter:image" content="https://www.crewkat.com/marketing/og-image.jpg">
+  <script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+    {
+      "@type": "Question",
+      "name": "How do I calculate concrete for a slab?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Multiply length by width by thickness — all in feet — to get cubic feet, then divide by 27 for cubic yards. A 10 by 12 foot patio at 4 inches thick is 10 × 12 × 0.333 = 40 cubic feet, which is 1.48 cubic yards before waste."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "How much extra concrete should I order?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Add 5–10%. Forms are never perfect, the subgrade is never perfectly level, and a slab that comes up a quarter inch thin in one corner eats the difference. Ordering a tenth of a yard more is cheap; a truck coming back for a short load is not."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "How many bags equal a cubic yard?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "An 80-pound bag of concrete mix yields about 0.6 cubic feet, so a cubic yard takes roughly 45 bags. A 60-pound bag yields about 0.45 cubic feet — roughly 60 bags per yard. Past a yard or so, ready-mix usually wins on price and always wins on your back."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "What thickness should my slab be?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Typical practice: 4 inches for sidewalks and patios, 4–6 inches for driveways depending on vehicle weight, and footings sized by your local code and soil. This calculator does the math for any thickness — the right thickness for your job is a code and engineering question, not a calculator question."
+      }
+    }
+  ]
+}
+  </script>
+  <link rel="stylesheet" href="/marketing/styles.css">
+  <script src="/marketing/script.js" defer></script>
+  <script src="/marketing/tools.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="site-header" data-header>
+    <nav class="nav shell" aria-label="Main navigation">
+      <a class="brand" href="/" aria-label="Crewkat home">
+        <span class="brand-mark" aria-hidden="true">C</span>
+        <span>Crewkat</span>
+      </a>
+
+      <button class="nav-toggle" type="button" aria-expanded="false" aria-controls="nav-menu" aria-label="Open menu" data-nav-toggle>
+        <span></span><span></span><span></span>
+      </button>
+
+      <div class="nav-menu" id="nav-menu" data-nav-menu>
+        <div class="nav-links">
+          <a href="/invoicing">Invoicing</a>
+          <a href="/estimates">Estimates</a>
+          <a href="/contracts">Contracts</a>
+          <a href="/jobs">Jobs</a>
+          <a href="/clients">Clients</a>
+          <a href="/marketplace">Marketplace</a>
+          <a href="/office-tour">Office</a>
+          <a href="/pricing">Pricing</a>
+        </div>
+        <div class="nav-actions">
+          <a class="text-link" href="/app">Log in</a>
+          <a class="button button-small" href="/app">Start free</a>
+        </div>
+      </div>
+    </nav>
+  </header>
+
+  <main id="main">
+    <section class="hero page-hero">
+      <div class="shell">
+        <div class="hero-copy">
+          <p class="eyebrow"><span aria-hidden="true"></span> Free tool — no sign-up</p>
+          <h1>How much concrete do you actually need?</h1>
+          <p class="hero-subhead">Too little and the truck leaves you a quarter of a slab short. Too much and you paid to haul away your own profit. This calculator turns your slab dimensions into cubic yards — with the waste factor included — plus the bag count if the job is small enough to mix by hand.</p>
+          <div class="hero-actions">
+            <a class="button" href="/app">Start free</a>
+            <a class="button button-quiet" href="/pricing">See pricing <span aria-hidden="true">→</span></a>
+          </div>
+          <p class="trust-line">Free forever <span>·</span> No sign-up <span>·</span> Runs in your browser</p>
+        </div>
+      </div>
+    </section>
+    <section class="section">
+      <div class="shell">
+        <div class="section-heading">
+          <p class="section-label">The calculator</p>
+          <h2>Yards, feet, and bags — from your measurements.</h2>
+        </div>
+        <div class="tool-panel" id="concrete-tool">
+          <div class="tool-grid">
+            <form class="tool-form">
+              <div class="tool-field">
+                <label for="cc-shape">Slab shape</label>
+                <select id="cc-shape">
+                  <option value="rect" selected>Rectangular slab</option>
+                  <option value="round">Round slab</option>
+                </select>
+              </div>
+              <div id="cc-rect-fields">
+                <div class="tool-field-row">
+                  <div class="tool-field">
+                    <label for="cc-length">Length (ft)</label>
+                    <input id="cc-length" type="number" min="0" step="any" value="10">
+                  </div>
+                  <div class="tool-field">
+                    <label for="cc-width">Width (ft)</label>
+                    <input id="cc-width" type="number" min="0" step="any" value="12">
+                  </div>
+                </div>
+              </div>
+              <div id="cc-round-fields" style="display: none;">
+                <div class="tool-field">
+                  <label for="cc-diameter">Diameter (ft)</label>
+                  <input id="cc-diameter" type="number" min="0" step="any" value="10">
+                </div>
+              </div>
+              <div class="tool-field-row">
+                <div class="tool-field">
+                  <label for="cc-thick">Thickness (inches)</label>
+                  <input id="cc-thick" type="number" min="0" step="any" value="4">
+                </div>
+                <div class="tool-field">
+                  <label for="cc-count">How many slabs?</label>
+                  <input id="cc-count" type="number" min="1" step="1" value="1">
+                </div>
+              </div>
+              <div class="tool-field">
+                <label for="cc-waste">Waste and overbreak (%)</label>
+                <input id="cc-waste" type="number" min="0" step="any" value="10">
+                <small>10% is the honest default. Uneven subgrade eats concrete.</small>
+              </div>
+            </form>
+            <div class="tool-results" aria-live="polite">
+              <h3>Order this much</h3>
+              <div class="result-row hero-result"><span>Cubic yards (with waste)</span><strong id="cc-out-yards">0 yd³</strong></div>
+              <div class="result-row"><span>Cubic feet (with waste)</span><strong id="cc-out-cuft">0 ft³</strong></div>
+              <div class="result-row"><span>If mixing 80 lb bags</span><strong id="cc-out-80">0 bags</strong></div>
+              <div class="result-row"><span>If mixing 60 lb bags</span><strong id="cc-out-60">0 bags</strong></div>
+              <p class="tool-note">The defaults — a 10 × 12 patio at 4 inches with 10% waste — come out to 1.63 cubic yards, or about 74 eighty-pound bags. That bag count is exactly why patios graduate to a ready-mix truck fast.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section story">
+      <div class="shell">
+        <div class="section-heading">
+          <p class="section-label">The math</p>
+          <h2>One formula runs every pour.</h2>
+        </div>
+        <p class="lead"><strong>Length × width × thickness (all in feet) ÷ 27 = cubic yards.</strong> The only tricks are converting thickness from inches to feet (divide by 12) and remembering the waste. For a round slab, swap length × width for π × radius². Everything else — footings, steps, multiple pads — is the same formula applied piece by piece and added up, which is what the slab count field does.</p>
+        <div class="detail-grid" style="margin-top: 30px;">
+          <div class="detail-block">
+            <p class="section-label">Bags vs the truck</p>
+            <h2>Where the breakeven sits.</h2>
+            <p>Under about half a yard — a post base, a small pad, a repair — bags and a wheelbarrow are fine. Past a yard, you are mixing 45-plus bags per yard by hand while the clock runs, and ready-mix with a short-load fee usually costs less than your labor. Run both numbers here before you decide: the bag count on this page is the honest version of the decision.</p>
+          </div>
+          <div class="detail-block">
+            <p class="section-label">Put it on the job</p>
+            <h2>The pour belongs on the record.</h2>
+            <p>Yards ordered, the ticket, and the day's photos belong with the <a href="/jobs">job</a> — when a client asks what went under their driveway, “the ticket is on the job” is the whole answer. Crewkat keeps loads and costs on the job record, and the day's pour turns into the <a href="/invoicing">invoice</a> without re-typing a thing.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section story ">
+      <div class="shell">
+        <div class="section-heading">
+          <p class="section-label">Common questions</p>
+          <h2>Concrete math, answered.</h2>
+        </div>
+        <div class="faq-lite">
+          <div>
+            <h3>How do I calculate concrete for a slab?</h3>
+            <p>Multiply length by width by thickness — all in feet — to get cubic feet, then divide by 27 for cubic yards. A 10 by 12 foot patio at 4 inches thick is 10 × 12 × 0.333 = 40 cubic feet, which is 1.48 cubic yards before waste.</p>
+          </div>
+          <div>
+            <h3>How much extra concrete should I order?</h3>
+            <p>Add 5–10%. Forms are never perfect, the subgrade is never perfectly level, and a slab that comes up a quarter inch thin in one corner eats the difference. Ordering a tenth of a yard more is cheap; a truck coming back for a short load is not.</p>
+          </div>
+          <div>
+            <h3>How many bags equal a cubic yard?</h3>
+            <p>An 80-pound bag of concrete mix yields about 0.6 cubic feet, so a cubic yard takes roughly 45 bags. A 60-pound bag yields about 0.45 cubic feet — roughly 60 bags per yard. Past a yard or so, ready-mix usually wins on price and always wins on your back.</p>
+          </div>
+          <div>
+            <h3>What thickness should my slab be?</h3>
+            <p>Typical practice: 4 inches for sidewalks and patios, 4–6 inches for driveways depending on vehicle weight, and footings sized by your local code and soil. This calculator does the math for any thickness — the right thickness for your job is a code and engineering question, not a calculator question.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+    <section class="section related">
+      <div class="shell">
+        <div class="section-heading">
+          <p class="section-label">Keep exploring</p>
+          <h2>More calculators for the same job.</h2>
+        </div>
+        <div class="related-grid">
+          <a class="related-card" href="/flooring-calculator">
+            <span>Free tool</span>
+            <strong>Tile & flooring calculator</strong>
+            <p>Square footage, waste by layout, tiles and boxes — measured once, ordered once.</p>
+          </a>
+          <a class="related-card" href="/paint-calculator">
+            <span>Free tool</span>
+            <strong>Paint calculator</strong>
+            <p>Gallons by room size, coats, and coverage — no second trip to the paint store.</p>
+          </a>
+          <a class="related-card" href="/hourly-rate-calculator">
+            <span>Free tool</span>
+            <strong>Hourly rate calculator</strong>
+            <p>The labor side of the pour: what an hour of your crew has to sell for.</p>
+          </a>
+        </div>
+      </div>
+    </section>
+    <section class="final-cta">
+      <div class="shell final-cta-inner">
+        <div>
+          <p class="section-label">Less admin. More building.</p>
+          <h2>Every load, on the job record.</h2>
+        </div>
+        <a class="button button-light" href="/app">Start free <span aria-hidden="true">→</span></a>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="shell footer-inner">
+      <a class="brand" href="/" aria-label="Crewkat home">
+        <span class="brand-mark" aria-hidden="true">C</span>
+        <span>Crewkat</span>
+      </a>
+      <nav aria-label="Footer navigation">
+        <a href="/invoicing">Invoicing</a>
+        <a href="/estimates">Estimates</a>
+        <a href="/contracts">Contracts</a>
+        <a href="/jobs">Jobs</a>
+        <a href="/clients">Clients</a>
+        <a href="/marketplace">Marketplace</a>
+        <a href="/office-tour">Office</a>
+        <a href="/pricing">Pricing</a>
+        <a href="/tools">Tools</a>
+        <a href="/paperwork">Paperwork</a>
+        <a href="/privacy">Privacy</a>
+        <a href="/app">Log in</a>
+      </nav>
+      <p>© 2026 Crewkat</p>
+    </div>
+  </footer>
+
+</body>
+</html>

@@ -1,0 +1,286 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0a2239">
+  <meta name="description" content="Free paint calculator: room dimensions, doors, windows, and coats in — gallons to buy out, with real coverage numbers. No sign-up, runs in your browser.">
+  <title>Paint Calculator — How Many Gallons by Room Size & Coats | Crewkat</title>
+  <link rel="canonical" href="https://www.crewkat.com/paint-calculator">
+  <link rel="icon" type="image/png" href="/marketing/favicon.png">
+  <link rel="apple-touch-icon" href="/marketing/favicon.png">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Crewkat">
+  <meta property="og:title" content="Paint Calculator — How Many Gallons by Room Size & Coats | Crewkat">
+  <meta property="og:description" content="Free paint calculator: room dimensions, doors, windows, and coats in — gallons to buy out, with real coverage numbers. No sign-up, runs in your browser.">
+  <meta property="og:url" content="https://www.crewkat.com/paint-calculator">
+  <meta property="og:image" content="https://www.crewkat.com/marketing/og-image.jpg">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Paint Calculator — How Many Gallons by Room Size & Coats | Crewkat">
+  <meta name="twitter:description" content="Free paint calculator: room dimensions, doors, windows, and coats in — gallons to buy out, with real coverage numbers. No sign-up, runs in your browser.">
+  <meta name="twitter:image" content="https://www.crewkat.com/marketing/og-image.jpg">
+  <script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+    {
+      "@type": "Question",
+      "name": "How much area does a gallon of paint cover?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Plan on about 350 square feet per gallon on smooth, previously painted walls. Fresh drywall, heavy texture, and rough stucco drink more — 250 to 300 is a safer planning number there, and primer is its own coat with its own gallons."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Do I subtract doors and windows?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Yes, roughly. A standard door accounts for about 21 square feet and an average window about 15. You will use some of that paint on trim and cutting in, but subtracting them keeps the estimate honest instead of padded."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "How many coats do I need?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Two finish coats is the professional default — one coat rarely covers evenly, especially over a color change. This calculator multiplies the wall area by the coats, so the gallon count you see is for the whole job, not per coat."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Should I round up or down on gallons?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Up, always, to the next whole gallon you can buy. Running out mid-wall risks a visible lap line and a second trip; a sealed leftover gallon is next year's touch-up paint with the color already matched."
+      }
+    }
+  ]
+}
+  </script>
+  <link rel="stylesheet" href="/marketing/styles.css">
+  <script src="/marketing/script.js" defer></script>
+  <script src="/marketing/tools.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="site-header" data-header>
+    <nav class="nav shell" aria-label="Main navigation">
+      <a class="brand" href="/" aria-label="Crewkat home">
+        <span class="brand-mark" aria-hidden="true">C</span>
+        <span>Crewkat</span>
+      </a>
+
+      <button class="nav-toggle" type="button" aria-expanded="false" aria-controls="nav-menu" aria-label="Open menu" data-nav-toggle>
+        <span></span><span></span><span></span>
+      </button>
+
+      <div class="nav-menu" id="nav-menu" data-nav-menu>
+        <div class="nav-links">
+          <a href="/invoicing">Invoicing</a>
+          <a href="/estimates">Estimates</a>
+          <a href="/contracts">Contracts</a>
+          <a href="/jobs">Jobs</a>
+          <a href="/clients">Clients</a>
+          <a href="/marketplace">Marketplace</a>
+          <a href="/office-tour">Office</a>
+          <a href="/pricing">Pricing</a>
+        </div>
+        <div class="nav-actions">
+          <a class="text-link" href="/app">Log in</a>
+          <a class="button button-small" href="/app">Start free</a>
+        </div>
+      </div>
+    </nav>
+  </header>
+
+  <main id="main">
+    <section class="hero page-hero">
+      <div class="shell">
+        <div class="hero-copy">
+          <p class="eyebrow"><span aria-hidden="true"></span> Free tool — no sign-up</p>
+          <h1>How many gallons does the room really take?</h1>
+          <p class="hero-subhead">Paint is cheap. The second trip to the store in the middle of a job is not. This calculator works from the room's real dimensions — walls, ceiling if you are painting it, doors and windows out, coats multiplied — and lands on the gallon count to actually buy.</p>
+          <div class="hero-actions">
+            <a class="button" href="/app">Start free</a>
+            <a class="button button-quiet" href="/pricing">See pricing <span aria-hidden="true">→</span></a>
+          </div>
+          <p class="trust-line">Free forever <span>·</span> No sign-up <span>·</span> Runs in your browser</p>
+        </div>
+      </div>
+    </section>
+    <section class="section">
+      <div class="shell">
+        <div class="section-heading">
+          <p class="section-label">The calculator</p>
+          <h2>Gallons from dimensions, not guesswork.</h2>
+        </div>
+        <div class="tool-panel" id="paint-tool">
+          <div class="tool-grid">
+            <form class="tool-form">
+              <div class="tool-field-row">
+                <div class="tool-field">
+                  <label for="pc-length">Room length (ft)</label>
+                  <input id="pc-length" type="number" min="0" step="any" value="12">
+                </div>
+                <div class="tool-field">
+                  <label for="pc-width">Room width (ft)</label>
+                  <input id="pc-width" type="number" min="0" step="any" value="14">
+                </div>
+              </div>
+              <div class="tool-field-row">
+                <div class="tool-field">
+                  <label for="pc-height">Wall height (ft)</label>
+                  <input id="pc-height" type="number" min="0" step="any" value="8">
+                </div>
+                <div class="tool-field">
+                  <label for="pc-coats">Coats</label>
+                  <input id="pc-coats" type="number" min="1" step="1" value="2">
+                </div>
+              </div>
+              <div class="tool-field-row">
+                <div class="tool-field">
+                  <label for="pc-doors">Doors</label>
+                  <input id="pc-doors" type="number" min="0" step="1" value="2">
+                </div>
+                <div class="tool-field">
+                  <label for="pc-windows">Windows</label>
+                  <input id="pc-windows" type="number" min="0" step="1" value="2">
+                </div>
+              </div>
+              <div class="tool-field-row">
+                <div class="tool-field">
+                  <label for="pc-coverage">Coverage per gallon (sq ft)</label>
+                  <input id="pc-coverage" type="number" min="1" step="any" value="350">
+                  <small>350 is standard for smooth walls; drop it for texture or bare drywall.</small>
+                </div>
+                <div class="tool-field">
+                  <label for="pc-ceiling">Painting the ceiling too?</label>
+                  <input id="pc-ceiling" type="checkbox" style="width: 22px; min-height: 22px;">
+                </div>
+              </div>
+            </form>
+            <div class="tool-results" aria-live="polite">
+              <h3>Buy this much</h3>
+              <div class="result-row hero-result"><span>Gallons to buy</span><strong id="pc-out-buy">0 gallons</strong></div>
+              <div class="result-row"><span>Paintable area</span><strong id="pc-out-area">0 sq ft</strong></div>
+              <div class="result-row"><span>Exact gallons for the job</span><strong id="pc-out-gallons">0 gal</strong></div>
+              <p class="tool-note">The defaults — a 12 × 14 room, 8-foot walls, two doors, two windows, two coats — give 344 square feet of wall and just under 2 gallons. Buy 2, and the leftover is the client's touch-up paint.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section story">
+      <div class="shell">
+        <div class="section-heading">
+          <p class="section-label">The math</p>
+          <h2>Walls are perimeter times height. That's the whole trick.</h2>
+        </div>
+        <p class="lead">Add the four walls up — <strong>2 × (length + width) × height</strong> — subtract about 21 square feet per door and 15 per window, multiply by the number of coats, and divide by the coverage on the can. Every paint calculator on earth is that formula; the only judgment calls are coverage (lower it for texture, bare drywall, or a drastic color change) and primer, which gets counted as its own coat with its own paint.</p>
+        <div class="detail-grid" style="margin-top: 30px;">
+          <div class="detail-block">
+            <p class="section-label">Colors belong in writing</p>
+            <h2>The gallon count is half the paint job.</h2>
+            <p>The other half is the color, the finish, and which walls — agreed before the first can opens, not argued after the second coat. Crewkat puts room-by-room scope with colors and finishes on the <a href="/estimates">estimate</a> the client approves, so the paint you bought matches the paint they picked.</p>
+          </div>
+          <div class="detail-block">
+            <p class="section-label">Materials on the job</p>
+            <h2>Every gallon, accounted for.</h2>
+            <p>Paint, primer, and sundries land on the <a href="/jobs">job record</a> as they are bought, so the final <a href="/invoicing">invoice</a> matches the receipts and your margin math stays honest. Run the numbers through the <a href="/markup-vs-margin-calculator">markup vs margin calculator</a> if materials get marked up — most painters are surprised which of the two numbers they have been quoting.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section story ">
+      <div class="shell">
+        <div class="section-heading">
+          <p class="section-label">Common questions</p>
+          <h2>Paint math, answered.</h2>
+        </div>
+        <div class="faq-lite">
+          <div>
+            <h3>How much area does a gallon of paint cover?</h3>
+            <p>Plan on about 350 square feet per gallon on smooth, previously painted walls. Fresh drywall, heavy texture, and rough stucco drink more — 250 to 300 is a safer planning number there, and primer is its own coat with its own gallons.</p>
+          </div>
+          <div>
+            <h3>Do I subtract doors and windows?</h3>
+            <p>Yes, roughly. A standard door accounts for about 21 square feet and an average window about 15. You will use some of that paint on trim and cutting in, but subtracting them keeps the estimate honest instead of padded.</p>
+          </div>
+          <div>
+            <h3>How many coats do I need?</h3>
+            <p>Two finish coats is the professional default — one coat rarely covers evenly, especially over a color change. This calculator multiplies the wall area by the coats, so the gallon count you see is for the whole job, not per coat.</p>
+          </div>
+          <div>
+            <h3>Should I round up or down on gallons?</h3>
+            <p>Up, always, to the next whole gallon you can buy. Running out mid-wall risks a visible lap line and a second trip; a sealed leftover gallon is next year's touch-up paint with the color already matched.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+    <section class="section related">
+      <div class="shell">
+        <div class="section-heading">
+          <p class="section-label">Keep exploring</p>
+          <h2>More calculators for the same job.</h2>
+        </div>
+        <div class="related-grid">
+          <a class="related-card" href="/flooring-calculator">
+            <span>Free tool</span>
+            <strong>Tile & flooring calculator</strong>
+            <p>The floor under the paint: square footage, waste by layout, tiles and boxes.</p>
+          </a>
+          <a class="related-card" href="/concrete-calculator">
+            <span>Free tool</span>
+            <strong>Concrete calculator</strong>
+            <p>Cubic yards with waste, plus bag counts for the small pours.</p>
+          </a>
+          <a class="related-card" href="/for/painting">
+            <span>For your trade</span>
+            <strong>Crewkat for painters</strong>
+            <p>Colors approved in writing, room-by-room scope, invoices from the job.</p>
+          </a>
+        </div>
+      </div>
+    </section>
+    <section class="final-cta">
+      <div class="shell final-cta-inner">
+        <div>
+          <p class="section-label">Less admin. More building.</p>
+          <h2>Colors approved. Gallons counted.</h2>
+        </div>
+        <a class="button button-light" href="/app">Start free <span aria-hidden="true">→</span></a>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="shell footer-inner">
+      <a class="brand" href="/" aria-label="Crewkat home">
+        <span class="brand-mark" aria-hidden="true">C</span>
+        <span>Crewkat</span>
+      </a>
+      <nav aria-label="Footer navigation">
+        <a href="/invoicing">Invoicing</a>
+        <a href="/estimates">Estimates</a>
+        <a href="/contracts">Contracts</a>
+        <a href="/jobs">Jobs</a>
+        <a href="/clients">Clients</a>
+        <a href="/marketplace">Marketplace</a>
+        <a href="/office-tour">Office</a>
+        <a href="/pricing">Pricing</a>
+        <a href="/tools">Tools</a>
+        <a href="/paperwork">Paperwork</a>
+        <a href="/privacy">Privacy</a>
+        <a href="/app">Log in</a>
+      </nav>
+      <p>© 2026 Crewkat</p>
+    </div>
+  </footer>
+
+</body>
+</html>
