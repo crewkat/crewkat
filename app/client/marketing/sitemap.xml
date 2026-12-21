@@ -216,6 +216,16 @@
     <priority>0.7</priority>
   </url>
   <url>
+    <loc>https://www.crewkat.com/joist-alternative</loc>
+    <changefreq>monthly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
+    <loc>https://www.crewkat.com/housecall-pro-alternative</loc>
+    <changefreq>monthly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
     <loc>https://www.crewkat.com/compare/joist</loc>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>

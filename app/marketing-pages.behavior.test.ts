@@ -787,3 +787,40 @@ describe("SEO Phase D2 — template library (2026-12-20)", () => {
     expect(page).toContain('data-prices="off"');
   });
 });
+
+describe("SEO Phase D4 — alternative pages (2026-12-20)", () => {
+  const ALTS: Record<string, { title: string; h1: string }> = {
+    "joist-alternative": {
+      title: "The Joist Alternative for Small Contractors | Crewkat",
+      h1: "Looking for a Joist alternative?",
+    },
+    "housecall-pro-alternative": {
+      title: "The Housecall Pro Alternative for Small Crews | Crewkat",
+      h1: "Looking for a Housecall Pro alternative?",
+    },
+  };
+  test("server.mjs routes the alternative pages", () => {
+    expect(SERVER).toContain("(joist-alternative|housecall-pro-alternative)");
+    expect(SERVER).toContain("`${altPage[1]}.html`");
+  });
+  for (const slug of Object.keys(ALTS)) {
+    test(`/${slug}: title, H1, date stamp, FAQ match, sitemap`, () => {
+      const page = readFileSync(join(MKT, `${slug}.html`), "utf8");
+      expect(page).toContain(`<title>${ALTS[slug].title}</title>`);
+      expect(page.match(/<h1[\s>]/g)?.length).toBe(1);
+      expect(page).toContain(`<h1>${ALTS[slug].h1}</h1>`);
+      expect(page).toContain(`<link rel="canonical" href="https://www.crewkat.com/${slug}">`);
+      expect(page).toContain("December 2026");
+      expect(wordCount(page)).toBeGreaterThanOrEqual(520);
+      expect(SITEMAP).toContain(`<loc>https://www.crewkat.com/${slug}</loc>`);
+      const blocks = [...page.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)].map((m) => JSON.parse(m[1]));
+      const faq = blocks.find((b) => b["@type"] === "FAQPage");
+      expect(faq).toBeTruthy();
+      const lite = page.slice(page.indexOf('class="faq-lite"'));
+      const visible = [...lite.matchAll(/<h3>([^<]+)<\/h3>\s*<p>([^<]+)<\/p>/g)].map((m) => [m[1].trim(), m[2].trim()]);
+      expect(visible.length).toBeGreaterThanOrEqual(4);
+      expect(faq.mainEntity.map((q: any) => q.name)).toEqual(visible.map((v) => v[0]));
+      expect(faq.mainEntity.map((q: any) => q.acceptedAnswer.text)).toEqual(visible.map((v) => v[1]));
+    });
+  }
+});
