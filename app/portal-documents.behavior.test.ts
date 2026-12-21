@@ -201,7 +201,7 @@ check("portal strings cover signed/awaiting in EN + ES", appSrc.includes('"Signe
 check("portal strings cover kind labels in EN + ES", appSrc.includes('"Contract"') && appSrc.includes('"Contrato"') && appSrc.includes('"Change order"') && appSrc.includes('"Orden de cambio"'));
 check("invoice rows link when an href exists", appSrc.includes("inv.href") && appSrc.includes("href={inv.href}"));
 check("estimate rows offer the document page when an href exists", appSrc.includes("e.href") && appSrc.includes("href={e.href}") && appSrc.includes("View estimate") && appSrc.includes("Ver presupuesto"));
-check("server adds jobDocuments to the portal payload", serverSrc.includes("jobDocuments:z.array") && serverSrc.includes("jobDocuments:documents.map"));
+check("server adds jobDocuments to the portal payload", serverSrc.includes("jobDocuments:z.array") && serverSrc.includes('jobDocuments:documents.filter(d=>d.status!=="draft").map')); // Office audit 2026-12-21: composer drafts (status "draft", pre-signature) are excluded from the client payload; the wiring check follows the new shape.
 check("server derives hrefs from document_links only", serverSrc.includes("docHref(\"invoice\",inv.id)") && serverSrc.includes("docHref(\"quote\",q.id)") && serverSrc.includes("schema.documentLinks"));
 
 console.log(failures === 0 ? "\nALL PASS" : `\n${failures} FAILURES`);
