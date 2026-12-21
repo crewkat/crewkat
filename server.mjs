@@ -1343,7 +1343,7 @@ const server = createServer(async (req, res) => {
   // device APIs nothing in the codebase touches (grep-verified).
   // fullscreen / picture-in-picture / autoplay are deliberately left at
   // browser defaults so native media controls keep working.
-  res.setHeader("permissions-policy", "camera=(self), microphone=(self), geolocation=(self), payment=(self), clipboard-write=(self), accelerometer=(), gyroscope=(), magnetometer=(), usb=(), bluetooth=(), serial=(), hid=(), display-capture=(), encrypted-media=(), local-fonts=(), window-management=(), idle-detection=(), screen-wake-lock=()");
+  res.setHeader("permissions-policy", "camera=(self), microphone=(self), geolocation=(self), payment=(self), clipboard-write=(self), accelerometer=(), gyroscope=(), magnetometer=(), usb=(), bluetooth=(), serial=(), hid=(), display-capture=(), encrypted-media=(), local-fonts=(), idle-detection=(), screen-wake-lock=()");
   try {
     const url = new URL(req.url, "http://localhost");
     const path = url.pathname;
