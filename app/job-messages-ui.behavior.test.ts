@@ -90,11 +90,15 @@ describe("JobMessagesThread bottom composer layout", () => {
     expect(m![0]).toContain("max-height:none");
   });
 
-  test("composer is sticky at the bottom with a solid background", () => {
+  test("composer is docked in flow at the bottom with a solid background", () => {
+    // Danny 2026-12-21: sticky inside the .app-shell scroller made the
+    // composer float and drift (same defect as the marketplace thread).
+    // It now sits in normal flow at the bottom of the .job-thread flex
+    // column; .thread-scroll is the only scroller.
     const m = CSS.match(/\.job-thread \.thread-composer \{[^}]*\}/);
     expect(m).not.toBeNull();
-    expect(m![0]).toContain("position:sticky");
-    expect(m![0]).toContain("bottom:0");
+    expect(m![0]).not.toContain("position:sticky");
+    expect(m![0]).not.toContain("position: sticky");
     expect(m![0]).toContain("background:var(--bg)");
   });
 

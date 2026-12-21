@@ -1865,7 +1865,7 @@ details.tool-group[open] .tool-group-chevron { transform:rotate(180deg); }
 .page.marketplace-thread { display:flex; flex-direction:column; }
 .thread-privacy { margin:10px 0 4px; }
 .marketplace-thread .message-thread.page-thread { max-height:none; min-height:38vh; align-self:stretch; }
-.marketplace-thread .message-composer.page-composer { position:sticky; bottom:0; background:var(--bg); padding:10px 0 calc(10px + env(safe-area-inset-bottom)); }
+.marketplace-thread .message-composer.page-composer { background:var(--bg); padding:10px 0 calc(10px + env(safe-area-inset-bottom)); }
 /* Owner conversation picker (listing detail sheet). */
 .conversation-picker-sheet { gap:10px; }
 .convo-picker-list { display:grid; gap:8px; }
@@ -3878,9 +3878,13 @@ button { -webkit-tap-highlight-color: transparent; }
 .job-thread { display:flex; flex-direction:column; gap:8px; padding:12px 0 calc(12px + env(safe-area-inset-bottom)); min-height:calc(100dvh - 250px); }
 /* Danny 2026-10-11: composer lives at the bottom of the screen (standard chat
    UX). The thread fills the viewport height so the input sits at the bottom
-   even with few messages; dvh shrinks with the keyboard so it stays visible. */
+   even with few messages; dvh shrinks with the keyboard so it stays visible.
+   Danny 2026-12-21: the composer is no longer position:sticky — sticky
+   inside the .app-shell scroller drifted/floated (same defect as the
+   marketplace thread). It sits in normal flow at the bottom of this
+   flex column; .thread-scroll above it is the only scroller. */
 .job-thread .thread-scroll { flex:1 1 auto; max-height:none; min-height:180px; }
-.job-thread .thread-composer { position:sticky; bottom:0; z-index:5; background:var(--bg); }
+.job-thread .thread-composer { background:var(--bg); }
 .thread-context { padding:2px 2px 0; }
 .thread-context h3 { margin:0; font-size:15px; font-weight:700; }
 .thread-context p { margin:2px 0 0; font-size:12.5px; color:var(--dim); }
@@ -5502,10 +5506,22 @@ body > .document-overlay.customize-overlay { z-index: 200; }
 :root[data-theme="light"] .page.marketplace-form-page .app-header { background:linear-gradient(180deg, var(--navy-900), var(--navy-700)); }
 @media (prefers-color-scheme: light) { :root:not([data-theme]) .page.marketplace-page .app-header, :root:not([data-theme]) .page.marketplace-thread .app-header, :root:not([data-theme]) .page.marketplace-detail .app-header, :root:not([data-theme]) .page.marketplace-form-page .app-header { background:linear-gradient(180deg, var(--navy-900), var(--navy-700)); } }
 
-/* --- 5c. Thread composer: bottom nav is hidden on marketplaceThread; anchor the composer --- */
-.app-shell.master-nav-hidden .page.marketplace-thread { padding-bottom: calc(10px + env(safe-area-inset-bottom)); }
-.marketplace-thread .message-thread.page-thread { flex: 1 1 auto; }
-.marketplace-thread .message-composer.page-composer { position: sticky; bottom: 0; z-index: 5; }
+/* --- 5c. Marketplace thread screen: a viewport-height flex column ---
+   Danny 2026-12-21: the composer used to be position:sticky;bottom:0
+   inside the .app-shell overflow scroller, over an unbounded message
+   list. Sticky inside a nested scroller is unreliable on mobile —
+   iOS Safari (incl. the home-screen PWA) repaints it late during
+   momentum scroll and shifts it when the visual viewport resizes, and
+   on Android it read as a floating card clipped at the sides that
+   drifted up/down. The screen is structural now: the page is bounded
+   to the shell's height, the message list is the only scroller
+   (flex:1, min-height:0, internal overflow), and the composer is
+   docked in normal flow at the bottom of the column — it cannot move.
+   Its own padding keeps the safe-area inset (rule in the marketplace
+   section above); the page itself needs no bottom padding. --- */
+.app-shell .page.marketplace-thread { height: 100%; min-height: 0; padding-bottom: 0; }
+.marketplace-thread .message-thread.page-thread { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+.marketplace-thread .message-composer.page-composer { flex: 0 0 auto; border-top: 1px solid var(--edge); }
 
 /* ================= Build 3.0: invoices batch (items 7, 10, 12) ================= */
 
@@ -6521,9 +6537,10 @@ button.fin-slim-button { font: inherit; color: var(--text); cursor: pointer; tex
 button.ba-tool-row { display: flex; align-items: center; gap: 10px; width: 100%; font: inherit; color: var(--text); cursor: pointer; text-align: left; }
 button.ba-tool-row > svg { flex: none; color: var(--dim); transform: rotate(180deg); }
 /* Crew Log: timeline card under the chat; Send stays full-strength orange. */
-/* Crew Log: clearance so the sticky message composer (~51px) never
-   covers the Timeline heading that follows the thread. */
-.crew-timeline { padding-top: 0; margin-top: 64px; }
+/* Crew Log: the composer is in flow now (2026-12-21, no longer sticky),
+   so the Timeline that follows the thread needs only normal spacing —
+   the old 64px margin was clearance for the sticky composer's overlap. */
+.crew-timeline { padding-top: 0; margin-top: 16px; }
 .job-thread .composer-row .primary-button:disabled { opacity: 1; cursor: default; }
 
 /* ---- Portal feature card (Overview): navy/orange, status at a glance ---- */
