@@ -130,6 +130,21 @@ h1 .hl, h2 .hl { color: var(--orange); }
 .phone-back { position: absolute; z-index: 0; top: 34px; left: calc(50% + 26px); width: min(238px, 62vw); height: 480px; padding: 7px; overflow: hidden; background: #060708; border: 1px solid #33363d; border-radius: 38px; box-shadow: 0 30px 70px rgba(0,0,0,.55); transform: rotate(8deg); opacity: .92; }
 .phone-back img { display: block; width: 100%; height: 100%; border-radius: 31px; object-fit: cover; object-position: top center; }
 
+/* App screenshot bands (Dec 21, 2026): the same real app captures as the
+   Play listing set, one framed visual per content page, in the hero's
+   phone-frame language. Framing variants (shot-mid / shot-low) shift the
+   cover crop so a shared screenshot reads differently per page. */
+.shot-band { padding: 64px 0 4px; overflow-x: clip; }
+.shot-figure { position: relative; display: grid; place-items: center; margin: 0; }
+.shot-glow { position: absolute; width: 400px; height: 400px; border-radius: 50%; background: rgba(238,118,35,.26); filter: blur(84px); }
+.phone.shot-phone { transform: none; }
+.shot-mid .phone-shot { object-position: center 42%; }
+.shot-low .phone-shot { object-position: bottom center; }
+.shot-doc, .shot-wide { position: relative; z-index: 1; padding: 9px; background: #060708; border: 1px solid #41434a; box-shadow: 0 38px 90px rgba(0,0,0,.64), 0 0 90px rgba(238,118,35,.16), inset 0 0 0 2px #1f2125; }
+.shot-doc { width: min(600px, 94vw); border-radius: 26px; }
+.shot-wide { width: min(880px, 100%); border-radius: 26px; }
+.shot-doc img, .shot-wide img { display: block; width: 100%; height: auto; border-radius: 18px; }
+
 .credibility { padding: 22px 0; background: var(--bg-soft); border-bottom: 1px solid var(--border); }
 .credibility-inner { display: flex; align-items: flex-start; justify-content: center; gap: 11px; }
 .credibility p { max-width: 820px; margin: 0; color: #cfcdc8; font-size: 13px; line-height: 1.5; text-align: left; }
