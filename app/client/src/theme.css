@@ -5460,9 +5460,18 @@ body > .document-overlay.customize-overlay { z-index: 200; }
     --shadow-btn: 0 1px 2px rgba(0,0,0,.45), 0 4px 12px rgba(0,0,0,.35);
   }
 }
-/* Cards: articles in pages + any *-card surface (badges excluded). */
-.page article,
-[class*="card"]:not(.card-badges):not(.pa-card-head),
+/* Cards: articles in pages + any *-card surface (badges excluded).
+   Marketplace listing cards + the Featured Pro banner stay FLAT (Danny
+   2026-12-20, second report): the old .market-card{box-shadow:none} at
+   (0,1,0) silently lost to this rule — .page article is (0,1,1) and the
+   [class*=card] branch is (0,3,0) — so the cards kept var(--shadow-soft)
+   even after the shadow was "removed" from .market-card. The exclusions
+   below are wrapped in :where() so they add ZERO specificity: this rule
+   keeps exactly its old strength for every other surface (home cards,
+   client/invoice rows, doc-line cards, selected-bid articles, …), and
+   only the market-card family + champion banner drop out of it. */
+.page article:not(:where(.market-card)),
+[class*="card"]:not(.card-badges):not(.pa-card-head):not(:where([class*="market-card"])):not(:where(.market-champion-card)),
 .quote-chase-card,
 .ck-invoice-row,
 .client-row,
