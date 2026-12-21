@@ -529,3 +529,97 @@ describe("Batch 4 — public-site truth (2026-11-06)", () => {
     expect(SERVER).toContain("/marketing/og-portal.jpg");
   });
 });
+
+describe("SEO Phase A — free tool pages (2026-12-20)", () => {
+  const TOOLS: Record<string, { title: string; h1: string }> = {
+    "hourly-rate-calculator": {
+      title: "Contractor Hourly Rate Calculator — What to Charge per Hour | Crewkat",
+      h1: "What should you actually charge per hour?",
+    },
+    "markup-vs-margin-calculator": {
+      title: "Markup vs Margin Calculator for Contractors | Crewkat",
+      h1: "Markup is not margin. Run the real numbers.",
+    },
+    "invoice-generator": {
+      title: "Free Invoice Generator for Contractors — No Sign-Up | Crewkat",
+      h1: "A clean invoice, built right in your browser.",
+    },
+  };
+  const TOOL_SLUGS = Object.keys(TOOLS);
+  const toolHtml = (slug: string) => readFileSync(join(MKT, `${slug}.html`), "utf8");
+  const TOOLS_JS = readFileSync(join(MKT, "tools.js"), "utf8");
+
+  test("server.mjs routes the tool pages on their own pattern", () => {
+    expect(SERVER).toContain("(hourly-rate-calculator|markup-vs-margin-calculator|invoice-generator|concrete-calculator|paint-calculator|flooring-calculator)");
+    expect(SERVER).toContain("`${toolPage[1]}.html`");
+    // The phase-1 alternation stays exactly as pinned.
+    expect(SERVER).toMatch(/\(pricing\|invoicing\|estimates\|contracts\|jobs\|clients\|marketplace\)/);
+  });
+
+  for (const slug of TOOL_SLUGS) {
+    test(`/${slug}: title, single H1, meta, canonical, OG, tools.js`, () => {
+      const page = toolHtml(slug);
+      expect(page).toContain(`<title>${TOOLS[slug].title}</title>`);
+      expect(page.match(/<h1[\s>]/g)?.length).toBe(1);
+      expect(page).toContain(`<h1>${TOOLS[slug].h1}</h1>`);
+      const desc = /<meta name="description" content="([^"]+)"/.exec(page)?.[1] ?? "";
+      expect(desc.length).toBeGreaterThanOrEqual(80);
+      expect(desc.length).toBeLessThanOrEqual(170);
+      expect(page).toContain(`<link rel="canonical" href="https://www.crewkat.com/${slug}">`);
+      expect(page).toContain('property="og:title"');
+      expect(page).toContain('property="og:image" content="https://www.crewkat.com/marketing/og-image.jpg"');
+      expect(page).toContain('href="/marketing/styles.css"');
+      expect(page).toContain('src="/marketing/tools.js"');
+    });
+
+    test(`/${slug}: substantial copy, shared chrome, sitemap`, () => {
+      const page = toolHtml(slug);
+      expect(wordCount(page)).toBeGreaterThanOrEqual(520);
+      for (const other of SLUGS) expect(page).toContain(`href="/${other}"`);
+      expect(page).toContain('href="/office-tour"');
+      expect(page).toContain('href="/privacy"');
+      expect(page).toContain('href="/tools"');
+      expect(page).toContain('href="/app"');
+      expect(page).toContain("Start free");
+      expect(SITEMAP).toContain(`<loc>https://www.crewkat.com/${slug}</loc>`);
+      expect(page).not.toContain("mascot");
+    });
+
+    test(`/${slug}: FAQPage JSON-LD matches the visible FAQ exactly`, () => {
+      const page = toolHtml(slug);
+      const blocks = [...page.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)].map((m) => JSON.parse(m[1]));
+      const faq = blocks.find((b) => b["@type"] === "FAQPage");
+      expect(faq).toBeTruthy();
+      const lite = page.slice(page.indexOf('class="faq-lite"'));
+      const visible = [...lite.matchAll(/<h3>([^<]+)<\/h3>\s*<p>([^<]+)<\/p>/g)].map((m) => [m[1].trim(), m[2].trim()]);
+      expect(visible.length).toBeGreaterThanOrEqual(3);
+      expect(faq.mainEntity.map((q: any) => q.name)).toEqual(visible.map((v) => v[0]));
+      expect(faq.mainEntity.map((q: any) => q.acceptedAnswer.text)).toEqual(visible.map((v) => v[1]));
+    });
+  }
+
+  test("tool component styles exist", () => {
+    for (const cls of [".tool-panel", ".tool-grid", ".tool-field", ".tool-results", ".result-row", ".doc-sheet", ".doc-table", ".doc-totals"]) {
+      expect(CSS).toContain(cls);
+    }
+    expect(CSS).toContain("@media print");
+  });
+
+  test("invoice generator: in-browser doc tool, privacy promise, print path", () => {
+    const page = toolHtml("invoice-generator");
+    expect(page).toContain('data-doc-tool="invoice"');
+    expect(page).toContain("data-items");
+    expect(page).toContain("data-print");
+    expect(page).toContain("Nothing you type here leaves your device");
+    expect(TOOLS_JS).toContain("localStorage");
+    expect(TOOLS_JS).toContain("window.print");
+  });
+
+  test("calculators carry their working inputs and outputs", () => {
+    const rate = toolHtml("hourly-rate-calculator");
+    for (const id of ["rate-pay", "rate-billable", "rate-crew", "rate-overhead", "rate-out-rate"]) expect(rate).toContain(`id="${id}"`);
+    const mm = toolHtml("markup-vs-margin-calculator");
+    for (const id of ["mm-cost", "mm-markup", "mm-margin", "mm-price", "mm-out-margin"]) expect(mm).toContain(`id="${id}"`);
+    expect(mm).toContain("33.3%");
+  });
+});

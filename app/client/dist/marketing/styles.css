@@ -451,3 +451,80 @@ h2 { margin: 0; font-family: var(--display); font-size: clamp(34px, 8vw, 58px); 
   .office-features { grid-template-columns: repeat(3, 1fr); }
   .board { grid-template-columns: repeat(5, 1fr); }
 }
+
+/* ------------------------------------------------------------------ */
+/* Free tools (2026-12-20): /hourly-rate-calculator,                  */
+/* /markup-vs-margin-calculator, /invoice-generator, the Phase D      */
+/* material calculators and the /templates/* fill-and-print pages.    */
+/* Forms and results ride the same navy tokens; the document sheet    */
+/* is a white paper card so what prints is what the client sees.      */
+/* ------------------------------------------------------------------ */
+
+.tool-panel { padding: 26px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-md); }
+.tool-grid { display: grid; gap: 26px; }
+.tool-form { display: grid; gap: 15px; align-content: start; }
+.tool-field { display: grid; gap: 6px; }
+.tool-field label { color: #d7d5d0; font-size: 13.5px; font-weight: 700; letter-spacing: -.01em; }
+.tool-field small { color: var(--muted-2); font-size: 12.5px; line-height: 1.45; }
+.tool-field input, .tool-field select, .tool-field textarea {
+  width: 100%; min-height: 46px; padding: 10px 13px;
+  background: var(--bg-soft); border: 1px solid var(--border); border-radius: 10px;
+  color: var(--text); font: inherit; font-size: 16px;
+}
+.tool-field textarea { min-height: 74px; resize: vertical; }
+.tool-field input:focus, .tool-field select:focus, .tool-field textarea:focus { outline: 3px solid rgba(255,148,91,.40); outline-offset: 1px; border-color: var(--orange); }
+.tool-field-row { display: grid; gap: 15px; }
+.tool-results { display: grid; gap: 12px; align-content: start; padding: 22px; background: var(--bg-soft); border: 1px solid var(--border); border-radius: var(--radius-md); }
+.tool-results h3 { margin: 0; font-size: 15px; letter-spacing: .04em; text-transform: uppercase; color: #fb914f; }
+.result-row { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; padding: 11px 0; border-top: 1px solid var(--border); }
+.result-row span { color: var(--muted); font-size: 14.5px; line-height: 1.45; }
+.result-row strong { font-size: 21px; letter-spacing: -.02em; white-space: nowrap; }
+.result-row.hero-result { border-top: 0; padding-top: 2px; }
+.result-row.hero-result span { color: var(--text); font-weight: 700; }
+.result-row.hero-result strong { color: var(--orange-bright); font-size: 34px; }
+.tool-note { margin: 0; color: var(--muted-2); font-size: 13px; line-height: 1.55; }
+.tool-actions { display: flex; flex-wrap: wrap; gap: 11px; margin-top: 20px; }
+
+.doc-sheet { background: #fdfdfa; color: #1a2433; border-radius: 14px; padding: 30px 30px 34px; box-shadow: var(--shadow); }
+.doc-sheet h2 { font-family: inherit; font-size: 27px; letter-spacing: -.02em; color: #101c2c; margin: 0; }
+.doc-sheet .doc-top { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 18px; padding-bottom: 18px; border-bottom: 3px solid var(--orange); }
+.doc-sheet .doc-meta { display: grid; gap: 5px; min-width: 210px; }
+.doc-sheet label { display: grid; gap: 3px; font-size: 11px; font-weight: 800; letter-spacing: .07em; text-transform: uppercase; color: #68788c; }
+.doc-sheet input, .doc-sheet textarea, .doc-sheet select {
+  width: 100%; padding: 6px 8px; background: transparent; border: 0; border-bottom: 1px solid #ccd5df;
+  color: #1a2433; font: inherit; font-size: 15px; text-transform: none; letter-spacing: 0; font-weight: 550;
+}
+.doc-sheet textarea { resize: vertical; min-height: 38px; }
+.doc-sheet input:focus, .doc-sheet textarea:focus, .doc-sheet select:focus { outline: none; border-bottom-color: var(--orange); background: #fff7f0; }
+.doc-sheet .doc-parties { display: grid; gap: 18px; margin-top: 20px; }
+.doc-table { width: 100%; border-collapse: collapse; margin-top: 22px; font-size: 14.5px; }
+.doc-table th { text-align: left; font-size: 11px; letter-spacing: .07em; text-transform: uppercase; color: #68788c; padding: 8px 6px; border-bottom: 2px solid #1a2433; }
+.doc-table td { padding: 5px 6px; border-bottom: 1px solid #e3e9ef; vertical-align: top; }
+.doc-table input { border-bottom: 0; padding: 4px 2px; font-size: 14.5px; }
+.doc-table .num { text-align: right; }
+.doc-table .num input { text-align: right; }
+.doc-table .row-remove { width: 30px; text-align: center; }
+.row-remove button { width: 26px; height: 26px; border-radius: 50%; border: 1px solid #ccd5df; background: #fff; color: #68788c; cursor: pointer; line-height: 1; font-size: 15px; }
+.doc-totals { display: grid; gap: 6px; max-width: 330px; margin: 20px 0 0 auto; font-size: 15px; }
+.doc-totals .t-row { display: flex; justify-content: space-between; gap: 14px; align-items: center; }
+.doc-totals .t-row.grand { padding-top: 10px; border-top: 2px solid #1a2433; font-size: 19px; font-weight: 800; }
+.doc-totals input { width: 92px; text-align: right; }
+.doc-sign { display: grid; gap: 18px; margin-top: 30px; padding-top: 18px; border-top: 1px solid #e3e9ef; }
+.doc-sign .sig-line { border-bottom: 1px solid #1a2433; min-height: 34px; }
+.doc-foot { margin-top: 24px; color: #68788c; font-size: 12.5px; line-height: 1.5; }
+
+@media (min-width: 860px) {
+  .tool-grid { grid-template-columns: minmax(0, 1fr) minmax(320px, .85fr); gap: 34px; }
+  .tool-field-row { grid-template-columns: 1fr 1fr; }
+  .doc-sheet .doc-parties { grid-template-columns: 1fr 1fr; }
+  .doc-sign { grid-template-columns: 1fr 1fr; }
+}
+
+@media print {
+  .site-header, .site-footer, .hero, .final-cta, .related, .no-print { display: none !important; }
+  body { background: #fff !important; }
+  .section { padding: 0 !important; }
+  .doc-sheet { box-shadow: none !important; border-radius: 0; padding: 6px; }
+  .doc-sheet input, .doc-sheet textarea, .doc-sheet select { border-bottom-color: transparent; }
+  .doc-table .row-remove, .doc-add-row { display: none !important; }
+}

@@ -1,0 +1,342 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0a2239">
+  <meta name="description" content="Free contractor hourly rate calculator: turn your pay goal, crew wages, overhead, and billable hours into the hourly rate your business has to charge.">
+  <title>Contractor Hourly Rate Calculator — What to Charge per Hour | Crewkat</title>
+  <link rel="canonical" href="https://www.crewkat.com/hourly-rate-calculator">
+  <link rel="icon" type="image/png" href="/marketing/favicon.png">
+  <link rel="apple-touch-icon" href="/marketing/favicon.png">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Crewkat">
+  <meta property="og:title" content="Contractor Hourly Rate Calculator — What to Charge per Hour | Crewkat">
+  <meta property="og:description" content="Free contractor hourly rate calculator: turn your pay goal, crew wages, overhead, and billable hours into the hourly rate your business has to charge.">
+  <meta property="og:url" content="https://www.crewkat.com/hourly-rate-calculator">
+  <meta property="og:image" content="https://www.crewkat.com/marketing/og-image.jpg">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Contractor Hourly Rate Calculator — What to Charge per Hour | Crewkat">
+  <meta name="twitter:description" content="Free contractor hourly rate calculator: turn your pay goal, crew wages, overhead, and billable hours into the hourly rate your business has to charge.">
+  <meta name="twitter:image" content="https://www.crewkat.com/marketing/og-image.jpg">
+  <script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+    {
+      "@type": "Question",
+      "name": "What is a billable hour, exactly?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "An hour you can put on an invoice. Driving, estimating, buying materials, bookkeeping, and warranty callbacks are real work, but the client never sees a line for them — so your billable rate has to be high enough to carry those unpaid hours too."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Why do so many contractors undercharge?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Because they divide their pay goal by every hour they work instead of the hours they can bill. At a 65% billable rate, a third of your week is unpaid unless the rate accounts for it — which is exactly the mistake this calculator is built to prevent."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "What should my billable percentage be?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Most small crews land between 55% and 75%. Track one honest week: count the hours that could appear on an invoice, divide by total hours worked, and use that number. Guessing 100% is how good contractors end up busy and broke."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Does this rate include materials?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "No. This is your labor rate — what an hour of your crew's time must sell for. Materials get priced on the job, usually with a markup; the markup vs margin calculator shows how to do that part without shorting yourself."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Is this calculator free?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Yes — no sign-up, no email, nothing uploaded. It runs entirely in your browser. Crewkat is the business app we make for small contractors; the calculator is free either way."
+      }
+    }
+  ]
+}
+  </script>
+  <link rel="stylesheet" href="/marketing/styles.css">
+  <script src="/marketing/script.js" defer></script>
+  <script src="/marketing/tools.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="site-header" data-header>
+    <nav class="nav shell" aria-label="Main navigation">
+      <a class="brand" href="/" aria-label="Crewkat home">
+        <span class="brand-mark" aria-hidden="true">C</span>
+        <span>Crewkat</span>
+      </a>
+
+      <button class="nav-toggle" type="button" aria-expanded="false" aria-controls="nav-menu" aria-label="Open menu" data-nav-toggle>
+        <span></span><span></span><span></span>
+      </button>
+
+      <div class="nav-menu" id="nav-menu" data-nav-menu>
+        <div class="nav-links">
+          <a href="/invoicing">Invoicing</a>
+          <a href="/estimates">Estimates</a>
+          <a href="/contracts">Contracts</a>
+          <a href="/jobs">Jobs</a>
+          <a href="/clients">Clients</a>
+          <a href="/marketplace">Marketplace</a>
+          <a href="/office-tour">Office</a>
+          <a href="/pricing">Pricing</a>
+        </div>
+        <div class="nav-actions">
+          <a class="text-link" href="/app">Log in</a>
+          <a class="button button-small" href="/app">Start free</a>
+        </div>
+      </div>
+    </nav>
+  </header>
+
+  <main id="main">
+    <section class="hero page-hero">
+      <div class="shell">
+        <div class="hero-copy">
+          <p class="eyebrow"><span aria-hidden="true"></span> Free tool — no sign-up</p>
+          <h1>What should you actually charge per hour?</h1>
+          <p class="hero-subhead">Most contractors pick an hourly rate by looking at what the shop down the road charges. This calculator works the other way: it starts with what you need to earn, adds what the business really costs, and divides by the hours you can actually bill. The number it gives you is the floor — charge less and the math says you are paying to work.</p>
+          <div class="hero-actions">
+            <a class="button" href="/app">Start free</a>
+            <a class="button button-quiet" href="/pricing">See pricing <span aria-hidden="true">→</span></a>
+          </div>
+          <p class="trust-line">Free forever <span>·</span> No sign-up <span>·</span> Runs in your browser</p>
+        </div>
+      </div>
+    </section>
+    <section class="section">
+      <div class="shell">
+        <div class="section-heading">
+          <p class="section-label">The calculator</p>
+          <h2>Your real hourly rate, from your real numbers.</h2>
+        </div>
+        <div class="tool-panel" id="rate-tool">
+          <div class="tool-grid">
+            <form class="tool-form" id="rate-form">
+              <div class="tool-field">
+                <label for="rate-pay">What you want to take home per year</label>
+                <input id="rate-pay" type="number" min="0" step="any" value="80000">
+                <small>Your owner pay goal — the salary the business owes you before personal taxes.</small>
+              </div>
+              <div class="tool-field-row">
+                <div class="tool-field">
+                  <label for="rate-weeks">Weeks worked per year</label>
+                  <input id="rate-weeks" type="number" min="1" max="52" step="any" value="48">
+                </div>
+                <div class="tool-field">
+                  <label for="rate-hours">Hours per week</label>
+                  <input id="rate-hours" type="number" min="1" step="any" value="40">
+                </div>
+              </div>
+              <div class="tool-field-row">
+                <div class="tool-field">
+                  <label for="rate-billable">Billable share of hours (%)</label>
+                  <input id="rate-billable" type="number" min="1" max="100" step="any" value="65">
+                  <small>The share of the week a client can be invoiced for.</small>
+                </div>
+                <div class="tool-field">
+                  <label for="rate-margin">Target profit margin (%)</label>
+                  <input id="rate-margin" type="number" min="0" max="90" step="any" value="15">
+                  <small>Profit left after every cost — the business's pay, not yours.</small>
+                </div>
+              </div>
+              <div class="tool-field-row">
+                <div class="tool-field">
+                  <label for="rate-crew">Crew size, including you</label>
+                  <input id="rate-crew" type="number" min="1" step="1" value="2">
+                </div>
+                <div class="tool-field">
+                  <label for="rate-wage">Average crew wage ($/hr)</label>
+                  <input id="rate-wage" type="number" min="0" step="any" value="22">
+                  <small>What you pay each crew member besides yourself.</small>
+                </div>
+              </div>
+              <div class="tool-field-row">
+                <div class="tool-field">
+                  <label for="rate-burden">Labor burden on wages (%)</label>
+                  <input id="rate-burden" type="number" min="0" step="any" value="18">
+                  <small>Payroll taxes, workers comp, and benefits on top of the wage.</small>
+                </div>
+                <div class="tool-field">
+                  <label for="rate-overhead">Annual overhead ($)</label>
+                  <input id="rate-overhead" type="number" min="0" step="any" value="18000">
+                  <small>Truck, fuel, insurance, tools, phone, software, licenses — the year, not the month.</small>
+                </div>
+              </div>
+            </form>
+            <div class="tool-results" aria-live="polite">
+              <h3>Your numbers</h3>
+              <div class="result-row hero-result"><span>The hourly rate to charge</span><strong id="rate-out-rate">$0</strong></div>
+              <div class="result-row"><span>Billable hours per year (whole crew)</span><strong id="rate-out-hours">0 hrs</strong></div>
+              <div class="result-row"><span>Total annual costs to cover</span><strong id="rate-out-costs">$0</strong></div>
+              <div class="result-row"><span>True cost per billable hour</span><strong id="rate-out-cost">$0</strong></div>
+              <div class="result-row"><span>Profit built into each hour</span><strong id="rate-out-profit">$0</strong></div>
+              <div class="result-row"><span>Revenue the year has to produce</span><strong id="rate-out-revenue">$0</strong></div>
+              <p class="tool-note">This is a labor rate — materials are priced on the job, on top of it. If the number shocks you, the honest levers are in the inputs: raise the billable share, trim overhead, or accept a lower pay goal. The one lever that never works is pretending the costs are not there.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section story">
+      <div class="shell">
+        <div class="section-heading">
+          <p class="section-label">The formula</p>
+          <h2>How the rate is built, in plain English.</h2>
+        </div>
+        <div class="steps-grid">
+          <article class="step-card">
+            <span class="step-number">1</span>
+            <h3>Add up the year</h3>
+            <p>Your pay goal, plus what the crew costs (wages with labor burden on top), plus a year of overhead. That total is what the business must bring in before it makes a dime of profit.</p>
+          </article>
+          <article class="step-card">
+            <span class="step-number">2</span>
+            <h3>Count billable hours honestly</h3>
+            <p>Weeks times hours times crew size gives total hours. Multiply by the billable share — the slice a client can actually be invoiced for. For most small crews that is 55–75%, not 100%.</p>
+          </article>
+          <article class="step-card">
+            <span class="step-number">3</span>
+            <h3>Divide, then add profit</h3>
+            <p>Annual costs divided by billable hours is your break-even rate. The final step grosses it up by your target margin — dividing by (1 − margin) — so profit is built into every hour, not whatever is left over.</p>
+          </article>
+        </div>
+        <p class="lead" style="margin-top: 30px;">Worked example, using the defaults above: an owner who wants <strong>$80,000</strong>, one helper at $22/hr with 18% burden, and $18,000 of overhead needs <strong>$147,843</strong> a year before profit. Two people working 48 weeks at 40 hours, 65% billable, produce <strong>2,496 billable hours</strong> — a break-even of $59.23 an hour. Grossed up for a 15% margin, the rate to charge lands at <strong>about $69.68 per billable hour</strong>. If that same owner had divided by every hour worked instead, the “rate” would have come out near $45 — and the missing $25 an hour is exactly how busy contractors go broke.</p>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="shell">
+        <div class="detail-grid">
+          <div class="detail-block">
+            <p class="section-label">What counts as overhead</p>
+            <h2>If the business pays it, it belongs in the rate.</h2>
+            <p>Truck payment and fuel, vehicle and liability insurance, workers comp, tools and tool replacement, phone and software, license renewals, accounting, uniforms, dump fees, shop or storage rent. Add a realistic year of each — not the best month, the average one. Contractors usually lowball this number because no single bill looks big; together they routinely run <strong>$12,000–$30,000 a year</strong> for a small crew.</p>
+          </div>
+          <div class="detail-block">
+            <p class="section-label">Margin is not markup</p>
+            <h2>Profit is a percentage of the price, not the cost.</h2>
+            <p>The gross-up in step 3 uses <strong>margin</strong> — profit as a share of what the client pays. A 15% margin is not the same as adding 15% on top of cost; that is markup, and it quietly leaves money behind. Run both numbers side by side in the <a href="/markup-vs-margin-calculator">markup vs margin calculator</a> and see the gap on your own figures.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section story ">
+      <div class="shell">
+        <div class="section-heading">
+          <p class="section-label">Common questions</p>
+          <h2>Hourly rates, answered.</h2>
+        </div>
+        <div class="faq-lite">
+          <div>
+            <h3>What is a billable hour, exactly?</h3>
+            <p>An hour you can put on an invoice. Driving, estimating, buying materials, bookkeeping, and warranty callbacks are real work, but the client never sees a line for them — so your billable rate has to be high enough to carry those unpaid hours too.</p>
+          </div>
+          <div>
+            <h3>Why do so many contractors undercharge?</h3>
+            <p>Because they divide their pay goal by every hour they work instead of the hours they can bill. At a 65% billable rate, a third of your week is unpaid unless the rate accounts for it — which is exactly the mistake this calculator is built to prevent.</p>
+          </div>
+          <div>
+            <h3>What should my billable percentage be?</h3>
+            <p>Most small crews land between 55% and 75%. Track one honest week: count the hours that could appear on an invoice, divide by total hours worked, and use that number. Guessing 100% is how good contractors end up busy and broke.</p>
+          </div>
+          <div>
+            <h3>Does this rate include materials?</h3>
+            <p>No. This is your labor rate — what an hour of your crew's time must sell for. Materials get priced on the job, usually with a markup; the markup vs margin calculator shows how to do that part without shorting yourself.</p>
+          </div>
+          <div>
+            <h3>Is this calculator free?</h3>
+            <p>Yes — no sign-up, no email, nothing uploaded. It runs entirely in your browser. Crewkat is the business app we make for small contractors; the calculator is free either way.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+    <section class="section related">
+      <div class="shell">
+        <div class="section-heading">
+          <p class="section-label">Keep exploring</p>
+          <h2>Put the rate to work.</h2>
+        </div>
+        <div class="related-grid">
+          <a class="related-card" href="/markup-vs-margin-calculator">
+            <span>Free tool</span>
+            <strong>Markup vs margin calculator</strong>
+            <p>Convert markup to margin and back, and price materials without shorting yourself.</p>
+          </a>
+          <a class="related-card" href="/invoice-generator">
+            <span>Free tool</span>
+            <strong>Free invoice generator</strong>
+            <p>Turn the finished job into a clean invoice in your browser — no sign-up.</p>
+          </a>
+          <a class="related-card" href="/pricing">
+            <span>Pricing</span>
+            <strong>Free to start</strong>
+            <p>Premium is $19/month. Founding Member lifetime is $149 for the first 100 members.</p>
+          </a>
+        </div>
+      </div>
+    </section>
+    <section class="section">
+      <div class="shell">
+        <div class="section-heading narrow">
+          <p class="section-label">One more step</p>
+          <h2>A rate only helps if it reaches the invoice.</h2>
+        </div>
+        <p class="lead">Knowing your number is half the job. The other half is paperwork that carries it — estimates priced from the rate, invoices that match what was approved, and a record of who has paid. That is what <a href="/invoicing">Crewkat</a> does from your phone, starting free.</p>
+      </div>
+    </section>
+
+    <section class="final-cta">
+      <div class="shell final-cta-inner">
+        <div>
+          <p class="section-label">Less admin. More building.</p>
+          <h2>Charge what the math says.</h2>
+        </div>
+        <a class="button button-light" href="/app">Start free <span aria-hidden="true">→</span></a>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="shell footer-inner">
+      <a class="brand" href="/" aria-label="Crewkat home">
+        <span class="brand-mark" aria-hidden="true">C</span>
+        <span>Crewkat</span>
+      </a>
+      <nav aria-label="Footer navigation">
+        <a href="/invoicing">Invoicing</a>
+        <a href="/estimates">Estimates</a>
+        <a href="/contracts">Contracts</a>
+        <a href="/jobs">Jobs</a>
+        <a href="/clients">Clients</a>
+        <a href="/marketplace">Marketplace</a>
+        <a href="/office-tour">Office</a>
+        <a href="/pricing">Pricing</a>
+        <a href="/tools">Tools</a>
+        <a href="/paperwork">Paperwork</a>
+        <a href="/privacy">Privacy</a>
+        <a href="/app">Log in</a>
+      </nav>
+      <p>© 2026 Crewkat</p>
+    </div>
+  </footer>
+
+</body>
+</html>
