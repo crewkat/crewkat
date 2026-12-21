@@ -100,14 +100,16 @@ describe("Point 6: job hub replaced by tabs + tools grid (Wave A)", () => {
 });
 
 describe("Docs tab expansion: tappable rows", () => {
-  test("document rows are buttons opening an action sheet", () => {
+  test("document rows are buttons opening the document view page directly (Dec 21 2026: no action sheet first)", () => {
     expect(APP).toContain('className="doc-row"');
-    expect(APP).toContain("setSelected(d)");
+    expect(APP).toContain('setScreen({ name: "documentView", jobId, documentId: d.id })');
+    expect(APP).not.toContain("setSelected(d)");
   });
-  test("view modal shows title, body, signatures", () => {
-    expect(APP).toContain("doc-view-body");
-    expect(APP).toContain("viewing.bodyText");
-    expect(APP).toContain("viewing.signerName");
+  test("document view page shows title, body, signatures", () => {
+    const view = APP.slice(APP.indexOf("function DocumentViewScreen"), APP.indexOf("type FinData"));
+    expect(view).toContain("doc-view-body");
+    expect(view).toContain("doc.bodyText");
+    expect(view).toContain("doc.signerName");
   });
   test("send uses createDocumentLink + navigator.share", () => {
     expect(APP).toContain("api.createDocumentLink({ kind: d.kind, id: d.id })");

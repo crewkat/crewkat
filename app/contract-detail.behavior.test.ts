@@ -59,15 +59,19 @@ const actionsSrc = await readFile("server/src/actions.ts", "utf8");
 check("Screen union carries a document detail variant with documentId (+ optional sign intent, Dec 16)",
   appSrc.includes('| { name: "document"; jobId: number; documentId: number; sign?: boolean }'));
 check("document screen maps to the jobs tab",
-  appSrc.includes('["jobs", "new", "detail", "proof", "tool", "document"]'));
+  appSrc.includes('["jobs", "new", "detail", "proof", "tool", "document", "documentView"]'));
+check("Screen union carries a document view variant with documentId (Dec 21 2026)",
+  appSrc.includes('| { name: "documentView"; jobId: number; documentId: number }'));
 check("router renders DocumentDetailScreen for the document screen",
   appSrc.includes('screen.name === "document"') && appSrc.includes("<DocumentDetailScreen"));
-check("Contracts row tap routes to the document detail, not the signer form",
-  // Wave A (2026-11-03): the Overview contracts row is gone; the route
-  // lives on the Docs tab's action sheet ("Document details") and on
-  // Overview's next-step card for an awaiting-signature contract.
-  appSrc.includes('setScreen({ name: "document", jobId, documentId: docId })')
-  && appSrc.includes('setScreen({ name: "document", jobId, documentId: awaitingContractDoc.id })'));
+check("Contracts row tap opens the document view page, not the signer form",
+  // Dec 21 2026: the Docs tab's action sheet is gone — the row tap (and
+  // Overview's next-step card for an awaiting-signature contract) opens
+  // DocumentViewScreen directly; the view page's ⋯ menu carries the
+  // "Document details" route on to the detail screen.
+  appSrc.includes('setScreen({ name: "documentView", jobId, documentId: d.id })')
+  && appSrc.includes('setScreen({ name: "documentView", jobId, documentId: awaitingContractDoc.id })')
+  && appSrc.includes('setScreen({ name: "document", jobId, documentId })'));
 check("the old contract-row -> tool-screen route is gone",
   !appSrc.includes('mode: doc.kind === "contract" ? "contract" : "change"'));
 

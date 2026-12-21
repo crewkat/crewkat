@@ -404,7 +404,8 @@ type Screen =
   | { name: "platformAdmin"; tab?: PlatformAdminTab; refundEmail?: string }
   | { name: "platformAdminUser"; userId: number }
   | { name: "tool"; jobId: number; mode: ToolMode; photoId?: number }
-  | { name: "document"; jobId: number; documentId: number; sign?: boolean };
+  | { name: "document"; jobId: number; documentId: number; sign?: boolean }
+  | { name: "documentView"; jobId: number; documentId: number };
 
 const copy = {
   en: {
@@ -1279,7 +1280,7 @@ const CheckIcon = () => (
 type RootTab = "today" | "jobs" | "clients" | "invoices" | "marketplace";
 function rootTabFor(screen: Screen): RootTab | null {
   if (screen.name === "today") return "today";
-  if (["jobs", "new", "detail", "proof", "tool", "document"].includes(screen.name)) return "jobs";
+  if (["jobs", "new", "detail", "proof", "tool", "document", "documentView"].includes(screen.name)) return "jobs";
   if (["clients", "clientNew", "client"].includes(screen.name)) return "clients";
   if (["invoices", "invoiceNew", "invoicePreview", "quotes", "quoteNew", "quotePreview"].includes(screen.name)) return "invoices";
   if (["marketplace", "marketplaceNew", "marketplaceEdit", "marketplaceDetail", "marketplaceThread", "marketplaceProfile"].includes(screen.name)) return "marketplace";
@@ -4507,6 +4508,15 @@ function CrewkatApplication({ onBootSettled }: { onBootSettled?: () => void }) {
           onBack={goBack}
           setScreen={setScreen}
           autoSign={screen.sign === true}
+        />
+      )}
+      {screen.name === "documentView" && (
+        <DocumentViewScreen
+          lang={lang}
+          jobId={screen.jobId}
+          documentId={screen.documentId}
+          onBack={goBack}
+          setScreen={setScreen}
         />
       )}
       {screen.name !== "legal" && !hideMasterNav && <BottomNav lang={lang} active={activeRootTab} onSelect={openRoot} />}
@@ -9899,21 +9909,149 @@ function WorkspaceSchedulePanel({ lang, jobId, job, operations, onOpenJobSheet }
 function WorkspaceDocumentsPanel({ lang, jobId, documents, setScreen, contractSummary, jobFiles, onOpenJobSheet, onShareFile, onFileOptions }: Pick<WorkspacePanelProps, "lang" | "jobId" | "documents" | "setScreen" | "contractSummary" | "jobFiles" | "onOpenJobSheet" | "onShareFile" | "onFileOptions">) {
   const mine = documents.filter((d) => d.jobId === jobId);
   type Doc = (typeof mine)[number];
+  const kindLabel = (d: Doc) =>
+    d.kind === "contract"
+      ? (lang === "es" ? "Contrato" : "Contract")
+      : (lang === "es" ? "Orden de cambio" : "Change order");
+  // States: draft (saved unsigned, Round 2 UX), contractor-signed, and
+  // fully signed (client countersigned).
+  const statusLabel = (d: Doc) =>
+    d.status === "draft"
+      ? (lang === "es" ? "Borrador" : "Draft")
+      : d.clientSignedAt
+        ? (lang === "es" ? "Firmado" : "Fully signed")
+        : (lang === "es" ? "Firmado por el contratista" : "Contractor signed");
+
+  return (
+    <section className="workspace-panel" aria-label={lang === "es" ? "Documentos" : "Documents"}>
+      <div className="panel-card">
+        <h3>{lang === "es" ? "Contratos y órdenes de cambio" : "Contracts & change orders"}</h3>
+        {mine.length === 0 ? (
+          <p className="muted">{lang === "es" ? "Sin documentos en este trabajo." : "No documents on this job."}</p>
+        ) : (
+          <ul className="panel-list doc-list">
+            {mine.map((d) => (
+              <li key={d.id}>
+                <button type="button" className="doc-row" onClick={() => setScreen({ name: "documentView", jobId, documentId: d.id })}>
+                  <span>
+                    <strong>{d.kind === "change_order" ? d.displayTitle || d.title : d.title}</strong>
+                    <small>{kindLabel(d)} · {statusLabel(d)}</small>
+                  </span>
+                  <DocRowLinkPill lang={lang} doc={d} />
+                  <BackIcon />
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        {contractSummary && mine.some((d) => d.kind === "change_order") && (
+          <div className="job-contract-summary">
+            <ContractSumRow lang={lang} jobId={jobId} summary={contractSummary} />
+            <div><span>{lang === "es" ? "Órdenes de cambio firmadas" : "Signed change orders"}</span><strong>{usd(money(contractSummary.signedChangeOrdersTotal))}</strong></div>
+            <div className="job-contract-summary-total"><span>{lang === "es" ? "Total revisado del contrato" : "Revised contract total"}</span><strong>{usd(money(contractSummary.revisedTotal))}</strong></div>
+            {money(contractSummary.pendingChangeOrdersTotal) !== 0 && (
+              <p className="dim small">{lang === "es" ? "Órdenes de cambio pendientes (no incluidas)" : "Pending change orders (not included)"}: {usd(money(contractSummary.pendingChangeOrdersTotal))}</p>
+            )}
+          </div>
+        )}
+        <div className="row-actions">
+          <button type="button" className="secondary-button" onClick={() => setScreen({ name: "tool", jobId, mode: "contract" })}>
+            {lang === "es" ? "Nuevo contrato" : "New contract"}
+          </button>
+          <button type="button" className="secondary-button" onClick={() => setScreen({ name: "tool", jobId, mode: "change" })}>
+            {lang === "es" ? "Nueva orden de cambio" : "New change order"}
+          </button>
+          {onOpenJobSheet && (
+            <button type="button" className="secondary-button" onClick={() => onOpenJobSheet("contracts")}>
+              {lang === "es" ? "Vincular existente" : "Link existing"}
+            </button>
+          )}
+        </div>
+      </div>
+      {/* Wave A: Docs is the single home for client-facing paper — the
+          certificate / updates / summaries / texts / shared-files entry
+          rows live here (they left More job tools, Overview, Activity). */}
+      <div className="panel-card doc-tools-card">
+        <button type="button" className="doc-tool-row" onClick={() => setScreen({ name: "tool", jobId, mode: "completion" })}>
+          <GlyphMedal />
+          <span>{lang === "es" ? "Certificado de finalización" : "Completion certificate"}</span>
+          <BackIcon />
+        </button>
+        <button type="button" className="doc-tool-row" onClick={() => setScreen({ name: "tool", jobId, mode: "progress" })}>
+          <GlyphRefresh />
+          <span>{lang === "es" ? "Actualizaciones de progreso" : "Progress updates"}</span>
+          <BackIcon />
+        </button>
+        <button type="button" className="doc-tool-row" onClick={() => document.getElementById("docs-work-summaries")?.scrollIntoView({ behavior: "smooth", block: "start" })}>
+          <GlyphDoc />
+          <span>{lang === "es" ? "Resúmenes del trabajo" : "Work summaries"}</span>
+          <BackIcon />
+        </button>
+        <button type="button" className="doc-tool-row" onClick={() => setScreen({ name: "tool", jobId, mode: "texts" })}>
+          <GlyphChat />
+          <span>{lang === "es" ? "Textos al cliente" : "Client texts"}</span>
+          <BackIcon />
+        </button>
+        <button type="button" className="doc-tool-row" onClick={() => document.getElementById("docs-shared-files")?.scrollIntoView({ behavior: "smooth", block: "start" })}>
+          <GlyphFolder />
+          <span>{lang === "es" ? "Archivos compartidos" : "Shared files"}</span>
+          <BackIcon />
+        </button>
+      </div>
+      <div id="docs-work-summaries">
+        <JobWorkSummariesCard lang={lang} jobId={jobId} />
+      </div>
+      <div className="panel-card" id="docs-shared-files">
+        <div className="job-section-heading"><p>{lang === "es" ? "Archivos compartidos" : "Shared files"}</p>{onShareFile && <button type="button" className="small-button" onClick={onShareFile}>{lang === "es" ? "+ Compartir archivo" : "+ Share a file"}</button>}</div>
+        {(jobFiles ?? []).length ? <div className="job-linked-list">{(jobFiles ?? []).map((file) => <article key={file.id}><button type="button" onClick={() => window.open(file.url, "_blank", "noopener")}><span><strong>{file.title || file.filename}</strong><small>{file.filename} · {humanFileSize(file.sizeBytes)}</small></span><span className={`ck-pill ${file.sharedWithClient ? "ck-pill-paid" : "ck-pill-draft"}`}>{file.sharedWithClient ? (lang === "es" ? "El cliente lo ve" : "Client can see") : (lang === "es" ? "Oculto" : "Hidden")}</span></button>{onFileOptions && <button type="button" className="unlink-button" aria-label={lang === "es" ? "Opciones del archivo" : "File options"} onClick={() => onFileOptions(file)}>⋯</button>}</article>)}</div> : <p className="job-section-empty">{lang === "es" ? "No hay archivos compartidos. El cliente ve los archivos compartidos en su portal." : "No shared files yet. Shared files appear in the client's portal."}</p>}
+      </div>
+    </section>
+  );
+}
+
+// Document view (Danny, Dec 21 2026): tapping a contract or change order
+// in the Docs tab opens the document itself as a full page — no action
+// sheet first. The old flow stacked a menu sheet, then swapped that same
+// sheet to a cramped in-sheet preview whose "Close" went back to the menu
+// instead of closing, which read as multiple confusing popups. Now the
+// document IS the page (normal scroll, header back exits in one tap) and
+// the secondary actions live behind the header ⋯ menu; "Document details"
+// routes to DocumentDetailScreen (edit / sign / place signature / links).
+function DocumentViewScreen({
+  lang,
+  jobId,
+  documentId,
+  onBack,
+  setScreen,
+}: {
+  lang: Lang;
+  jobId: number;
+  documentId: number;
+  onBack: () => void;
+  setScreen: (s: Screen) => void;
+}) {
   const qc = useQueryClient();
-  const [selected, setSelected] = useState<Doc | null>(null);
-  const [moving, setMoving] = useState<Doc | null>(null);
-  const jobsQuery = useQuery({ queryKey: ["jobs", ""], queryFn: () => api.listJobs({ search: "" }), enabled: !!moving });
-  const [viewing, setViewing] = useState<Doc | null>(null);
-  const [confirmingDelete, setConfirmingDelete] = useState<Doc | null>(null);
+  const { data } = useQuery({
+    queryKey: ["job", jobId],
+    queryFn: () => api.getJob({ id: jobId }),
+  });
+  const job = data?.job;
+  const doc = data?.documents.find((d) => d.id === documentId);
+  type Doc = NonNullable<typeof doc>;
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [moving, setMoving] = useState(false);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
-  // Signed docs auto-file (Phase D): the Docs entry IS the document row,
-  // so opening it shows the real signed PDF — the stored final when one
-  // exists (client-signed copy or draw-to-sign rebuild), else the uploaded
-  // original. The entry updates in place as signatures land.
+  const jobsQuery = useQuery({ queryKey: ["jobs", ""], queryFn: () => api.listJobs({ search: "" }), enabled: moving });
+  // Signed docs auto-file (Phase D): opening the document shows the real
+  // signed PDF — the stored final when one exists (client-signed copy or
+  // draw-to-sign rebuild), else the uploaded original. The entry updates
+  // in place as signatures land.
   const [pdfPreview, setPdfPreview] = useState<{ blob: Blob; title: string } | null>(null);
   const [pdfBusy, setPdfBusy] = useState(false);
   const [pdfError, setPdfError] = useState("");
+  useEscapeToClose(pdfPreview !== null, () => setPdfPreview(null));
   const openPdf = async (d: Doc) => {
     const url = d.signedPdfUrl ?? d.originalUrl;
     // Generated change orders have no file URL — the server serves
@@ -9972,7 +10110,7 @@ function WorkspaceDocumentsPanel({ lang, jobId, documents, setScreen, contractSu
       if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
         try {
           await navigator.share({ title: d.title, text, url });
-          setSelected(null);
+          setMenuOpen(false);
         } catch (e) {
           if (!(e instanceof DOMException && e.name === "AbortError")) {
             const ok = await copyText(url);
@@ -9982,7 +10120,7 @@ function WorkspaceDocumentsPanel({ lang, jobId, documents, setScreen, contractSu
       } else {
         const ok = await copyText(url);
         setNotice(ok ? (lang === "es" ? "Enlace copiado" : "Link copied") : (lang === "es" ? "No se pudo copiar el enlace" : "Couldn't copy the link"));
-        if (ok) setSelected(null);
+        if (ok) setMenuOpen(false);
       }
     } catch {
       setNotice(lang === "es" ? "No se pudo crear el enlace" : "Couldn't create the link");
@@ -9996,128 +10134,141 @@ function WorkspaceDocumentsPanel({ lang, jobId, documents, setScreen, contractSu
     try {
       await api.deleteDocument({ id: d.id });
       qc.invalidateQueries({ queryKey: ["documents"] });
-      setConfirmingDelete(null);
-      setSelected(null);
-      setNotice(lang === "es" ? "Documento eliminado" : "Document deleted");
+      qc.invalidateQueries({ queryKey: ["job", jobId] });
+      setConfirmingDelete(false);
+      onBack();
     } catch {
+      setConfirmingDelete(false);
       setNotice(lang === "es" ? "No se pudo eliminar" : "Couldn't delete");
     }
     setBusy(false);
   };
 
+  const headerTitle = doc
+    ? doc.kind === "change_order"
+      ? doc.displayTitle || doc.title
+      : doc.title
+    : lang === "es"
+      ? "Documento"
+      : "Document";
+  if (!data) {
+    return (
+      <section className="page">
+        <PageHeader lang={lang} title={headerTitle} onBack={onBack} />
+        <p className="empty">{lang === "es" ? "Cargando…" : "Loading…"}</p>
+      </section>
+    );
+  }
+  if (!doc || !job) {
+    return (
+      <section className="page">
+        <PageHeader lang={lang} title={headerTitle} onBack={onBack} />
+        <p className="empty">
+          {lang === "es"
+            ? "Este documento ya no existe."
+            : "This document no longer exists."}
+        </p>
+        <button type="button" className="secondary-button" onClick={onBack}>
+          {lang === "es" ? "Atrás" : "Back"}
+        </button>
+      </section>
+    );
+  }
   return (
-    <section className="workspace-panel" aria-label={lang === "es" ? "Documentos" : "Documents"}>
-      <div className="panel-card">
-        <h3>{lang === "es" ? "Contratos y órdenes de cambio" : "Contracts & change orders"}</h3>
-        {mine.length === 0 ? (
-          <p className="muted">{lang === "es" ? "Sin documentos en este trabajo." : "No documents on this job."}</p>
-        ) : (
-          <ul className="panel-list doc-list">
-            {mine.map((d) => (
-              <li key={d.id}>
-                <button type="button" className="doc-row" onClick={() => { setSelected(d); setNotice(""); }}>
-                  <span>
-                    <strong>{d.kind === "change_order" ? d.displayTitle || d.title : d.title}</strong>
-                    <small>{kindLabel(d)} · {statusLabel(d)}</small>
-                  </span>
-                  <DocRowLinkPill lang={lang} doc={d} />
-                  <BackIcon />
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-        {contractSummary && mine.some((d) => d.kind === "change_order") && (
-          <div className="job-contract-summary">
-            <ContractSumRow lang={lang} jobId={jobId} summary={contractSummary} />
-            <div><span>{lang === "es" ? "Órdenes de cambio firmadas" : "Signed change orders"}</span><strong>{usd(money(contractSummary.signedChangeOrdersTotal))}</strong></div>
-            <div className="job-contract-summary-total"><span>{lang === "es" ? "Total revisado del contrato" : "Revised contract total"}</span><strong>{usd(money(contractSummary.revisedTotal))}</strong></div>
-            {money(contractSummary.pendingChangeOrdersTotal) !== 0 && (
-              <p className="dim small">{lang === "es" ? "Órdenes de cambio pendientes (no incluidas)" : "Pending change orders (not included)"}: {usd(money(contractSummary.pendingChangeOrdersTotal))}</p>
-            )}
-          </div>
-        )}
-        {notice && <p className="status" role="status">{notice}</p>}
-        <div className="row-actions">
-          <button type="button" className="secondary-button" onClick={() => setScreen({ name: "tool", jobId, mode: "contract" })}>
-            {lang === "es" ? "Nuevo contrato" : "New contract"}
+    <section className="page document-view-page">
+      <PageHeader
+        lang={lang}
+        title={headerTitle}
+        onBack={onBack}
+        actions={
+          <button type="button" className="icon-button" aria-label={lang === "es" ? "Más acciones" : "More actions"} onClick={() => { setNotice(""); setMenuOpen(true); }}>
+            <Icon>
+              <circle cx="12" cy="5" r="1.7" fill="currentColor" stroke="none" />
+              <circle cx="12" cy="12" r="1.7" fill="currentColor" stroke="none" />
+              <circle cx="12" cy="19" r="1.7" fill="currentColor" stroke="none" />
+            </Icon>
           </button>
-          <button type="button" className="secondary-button" onClick={() => setScreen({ name: "tool", jobId, mode: "change" })}>
-            {lang === "es" ? "Nueva orden de cambio" : "New change order"}
-          </button>
-          {onOpenJobSheet && (
-            <button type="button" className="secondary-button" onClick={() => onOpenJobSheet("contracts")}>
-              {lang === "es" ? "Vincular existente" : "Link existing"}
-            </button>
+        }
+      />
+      <section className="saved-section">
+        <p className="doc-view-meta">{kindLabel(doc)} · {statusLabel(doc)}{doc.amount ? ` · ${doc.amount}` : ""}</p>
+        {doc.bodyText && <div className="doc-view-body"><p>{doc.bodyText}</p></div>}
+        <dl className="doc-view-facts">
+          {doc.status === "draft" ? (
+            <div><dt>{lang === "es" ? "Estado" : "Status"}</dt><dd>{lang === "es" ? "Borrador — aún sin firmar" : "Draft — not signed yet"}</dd></div>
+          ) : (
+            <div><dt>{lang === "es" ? "Firmado por" : "Signed by"}</dt><dd>{doc.signerName} · {new Date(doc.signedAt).toLocaleDateString(lang === "es" ? "es-US" : "en-US")}</dd></div>
           )}
-        </div>
-      </div>
-      {/* Wave A: Docs is the single home for client-facing paper — the
-          certificate / updates / summaries / texts / shared-files entry
-          rows live here (they left More job tools, Overview, Activity). */}
-      <div className="panel-card doc-tools-card">
-        <button type="button" className="doc-tool-row" onClick={() => setScreen({ name: "tool", jobId, mode: "completion" })}>
-          <GlyphMedal />
-          <span>{lang === "es" ? "Certificado de finalización" : "Completion certificate"}</span>
-          <BackIcon />
-        </button>
-        <button type="button" className="doc-tool-row" onClick={() => setScreen({ name: "tool", jobId, mode: "progress" })}>
-          <GlyphRefresh />
-          <span>{lang === "es" ? "Actualizaciones de progreso" : "Progress updates"}</span>
-          <BackIcon />
-        </button>
-        <button type="button" className="doc-tool-row" onClick={() => document.getElementById("docs-work-summaries")?.scrollIntoView({ behavior: "smooth", block: "start" })}>
-          <GlyphDoc />
-          <span>{lang === "es" ? "Resúmenes del trabajo" : "Work summaries"}</span>
-          <BackIcon />
-        </button>
-        <button type="button" className="doc-tool-row" onClick={() => setScreen({ name: "tool", jobId, mode: "texts" })}>
-          <GlyphChat />
-          <span>{lang === "es" ? "Textos al cliente" : "Client texts"}</span>
-          <BackIcon />
-        </button>
-        <button type="button" className="doc-tool-row" onClick={() => document.getElementById("docs-shared-files")?.scrollIntoView({ behavior: "smooth", block: "start" })}>
-          <GlyphFolder />
-          <span>{lang === "es" ? "Archivos compartidos" : "Shared files"}</span>
-          <BackIcon />
-        </button>
-      </div>
-      <div id="docs-work-summaries">
-        <JobWorkSummariesCard lang={lang} jobId={jobId} />
-      </div>
-      <div className="panel-card" id="docs-shared-files">
-        <div className="job-section-heading"><p>{lang === "es" ? "Archivos compartidos" : "Shared files"}</p>{onShareFile && <button type="button" className="small-button" onClick={onShareFile}>{lang === "es" ? "+ Compartir archivo" : "+ Share a file"}</button>}</div>
-        {(jobFiles ?? []).length ? <div className="job-linked-list">{(jobFiles ?? []).map((file) => <article key={file.id}><button type="button" onClick={() => window.open(file.url, "_blank", "noopener")}><span><strong>{file.title || file.filename}</strong><small>{file.filename} · {humanFileSize(file.sizeBytes)}</small></span><span className={`ck-pill ${file.sharedWithClient ? "ck-pill-paid" : "ck-pill-draft"}`}>{file.sharedWithClient ? (lang === "es" ? "El cliente lo ve" : "Client can see") : (lang === "es" ? "Oculto" : "Hidden")}</span></button>{onFileOptions && <button type="button" className="unlink-button" aria-label={lang === "es" ? "Opciones del archivo" : "File options"} onClick={() => onFileOptions(file)}>⋯</button>}</article>)}</div> : <p className="job-section-empty">{lang === "es" ? "No hay archivos compartidos. El cliente ve los archivos compartidos en su portal." : "No shared files yet. Shared files appear in the client's portal."}</p>}
-      </div>
-      {selected && !viewing && !confirmingDelete && (
-        <BottomSheet lang={lang} title={selected.title} onClose={() => setSelected(null)}>
+          {doc.clientSignerName && <div><dt>{lang === "es" ? "Cliente" : "Client"}</dt><dd>{doc.clientSignerName}{doc.clientSignedAt ? ` · ${new Date(doc.clientSignedAt).toLocaleDateString(lang === "es" ? "es-US" : "en-US")}` : ""}</dd></div>}
+        </dl>
+        <small className="signed-label">
+          {doc.status === "draft"
+            ? lang === "es"
+              ? "Borrador — aún sin firmar. Puedes firmarlo cuando estés listo."
+              : "Draft — not signed yet. You can sign it when you're ready."
+            : doc.clientSignedAt
+              ? lang === "es"
+                ? "Firmado por ambas partes"
+                : "Fully signed"
+              : lang === "es"
+                ? "Firmado por ti — falta el cliente"
+                : "Signed by you — awaiting client"}
+        </small>
+        {(doc.signedPdfUrl || doc.originalUrl || doc.kind === "change_order") && (
+          <button type="button" className="primary-button" disabled={pdfBusy} onClick={() => void openPdf(doc)}>
+            {pdfBusy
+              ? (lang === "es" ? "Abriendo…" : "Opening…")
+              : doc.signedPdfUrl
+                ? (lang === "es" ? "Abrir PDF firmado" : "Open signed PDF")
+                : (lang === "es" ? "Abrir PDF del documento" : "Open document PDF")}
+          </button>
+        )}
+        {pdfError && <p className="status error" role="alert">{pdfError}</p>}
+        {notice && <p className="status" role="status">{notice}</p>}
+      </section>
+      {doc.kind === "change_order" && doc.description && (
+        <section className="saved-section">
+          <h2>{lang === "es" ? "Descripción del trabajo extra" : "Extra work description"}</h2>
+          <div className="doc-view-body">
+            <p>{doc.description}</p>
+          </div>
+        </section>
+      )}
+      {(doc.originalUrl || (doc.clientSignedAt && doc.signedPdfUrl)) && (
+        <section className="saved-section">
+          {doc.clientSignedAt && doc.signedPdfUrl && (
+            <p className="doc-signed-chip">
+              <span className="ck-pill ck-pill-paid">{lang === "es" ? "Copia firmada" : "Signed copy"}</span>
+            </p>
+          )}
+          <DocumentPdfPages doc={doc} lang={lang} />
+        </section>
+      )}
+      {menuOpen && !moving && !confirmingDelete && (
+        <BottomSheet lang={lang} title={headerTitle} onClose={() => setMenuOpen(false)}>
           {(close) => (
             <div className="bottom-sheet-body">
-              <button type="button" onClick={() => { setViewing(selected); }}>
-                <GlyphEye />
-                <span>{lang === "es" ? "Ver documento" : "View document"}</span>
-              </button>
-              {selected.status === "draft" && (
-                <button type="button" onClick={() => { const docId = selected.id; setSelected(null); setScreen({ name: "document", jobId, documentId: docId, sign: true }); }}>
+              {doc.status === "draft" && (
+                <button type="button" onClick={() => { setMenuOpen(false); setScreen({ name: "document", jobId, documentId, sign: true }); }}>
                   <Icon><path d="M12 3l4 7-4 11L8 10z" /><circle cx="12" cy="11" r="1.4" /></Icon>
                   <span>{lang === "es" ? "Firmar" : "Sign"}</span>
                 </button>
               )}
-              <button type="button" onClick={() => { const docId = selected.id; setSelected(null); setScreen({ name: "document", jobId, documentId: docId }); }}>
-                <GlyphDoc />
-                <span>{lang === "es" ? "Detalles del documento" : "Document details"}</span>
-              </button>
-              {selected.status !== "draft" && (
-                <button type="button" disabled={busy} onClick={() => void sendDoc(selected)}>
+              {doc.status !== "draft" && (
+                <button type="button" disabled={busy} onClick={() => void sendDoc(doc)}>
                   <GlyphUpload />
                   <span>{busy ? (lang === "es" ? "Enviando…" : "Sending…") : (lang === "es" ? "Enviar enlace" : "Send link")}</span>
                 </button>
               )}
-              <button type="button" onClick={() => { setMoving(selected); setSelected(null); }}>
+              <button type="button" onClick={() => { setMenuOpen(false); setScreen({ name: "document", jobId, documentId }); }}>
+                <GlyphDoc />
+                <span>{lang === "es" ? "Detalles del documento" : "Document details"}</span>
+              </button>
+              <button type="button" onClick={() => setMoving(true)}>
                 <GlyphDoc />
                 <span>{lang === "es" ? "Mover a otro trabajo" : "Move to another job"}</span>
               </button>
-              <button type="button" onClick={() => setConfirmingDelete(selected)}>
+              <button type="button" onClick={() => setConfirmingDelete(true)}>
                 <Icon><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></Icon>
                 <span>{lang === "es" ? "Eliminar" : "Delete"}</span>
               </button>
@@ -10129,53 +10280,17 @@ function WorkspaceDocumentsPanel({ lang, jobId, documents, setScreen, contractSu
           )}
         </BottomSheet>
       )}
-      {viewing && (
-        <BottomSheet lang={lang} title={viewing.title} onClose={() => setViewing(null)}>
-          {(close) => (
-            <div className="doc-view">
-              <p className="doc-view-meta">{kindLabel(viewing)} · {statusLabel(viewing)}{viewing.amount ? ` · ${viewing.amount}` : ""}</p>
-              {viewing.bodyText && <p className="doc-view-body">{viewing.bodyText}</p>}
-              <dl className="doc-view-facts">
-                {viewing.status === "draft" ? (
-                  <div><dt>{lang === "es" ? "Estado" : "Status"}</dt><dd>{lang === "es" ? "Borrador — aún sin firmar" : "Draft — not signed yet"}</dd></div>
-                ) : (
-                  <div><dt>{lang === "es" ? "Firmado por" : "Signed by"}</dt><dd>{viewing.signerName} · {new Date(viewing.signedAt).toLocaleDateString(lang === "es" ? "es-US" : "en-US")}</dd></div>
-                )}
-                {viewing.clientSignerName && <div><dt>{lang === "es" ? "Cliente" : "Client"}</dt><dd>{viewing.clientSignerName}{viewing.clientSignedAt ? ` · ${new Date(viewing.clientSignedAt).toLocaleDateString(lang === "es" ? "es-US" : "en-US")}` : ""}</dd></div>}
-              </dl>
-              {(viewing.signedPdfUrl || viewing.originalUrl || viewing.kind === "change_order") && (
-                <button type="button" className="primary-button" disabled={pdfBusy} onClick={() => void openPdf(viewing)}>
-                  {pdfBusy
-                    ? (lang === "es" ? "Abriendo…" : "Opening…")
-                    : viewing.signedPdfUrl
-                      ? (lang === "es" ? "Abrir PDF firmado" : "Open signed PDF")
-                      : (lang === "es" ? "Abrir PDF del documento" : "Open document PDF")}
-                </button>
-              )}
-              {pdfError && <p className="status error" role="alert">{pdfError}</p>}
-              <div className="row-actions">
-                {viewing.status !== "draft" && (
-                  <button type="button" className="secondary-button" disabled={busy} onClick={() => void sendDoc(viewing)}>
-                    {busy ? (lang === "es" ? "Enviando…" : "Sending…") : (lang === "es" ? "Enviar enlace" : "Send link")}
-                  </button>
-                )}
-                <button type="button" className="secondary-button" onClick={close}>{lang === "es" ? "Cerrar" : "Close"}</button>
-              </div>
-            </div>
-          )}
-        </BottomSheet>
-      )}
       {confirmingDelete && (
-        <BottomSheet lang={lang} title={lang === "es" ? "¿Eliminar documento?" : "Delete document?"} onClose={() => setConfirmingDelete(null)}>
+        <BottomSheet lang={lang} title={lang === "es" ? "¿Eliminar documento?" : "Delete document?"} onClose={() => setConfirmingDelete(false)}>
           {(close) => (
             <>
               <p className="quick-create-suggest">
                 {lang === "es"
-                  ? `Se eliminará "${confirmingDelete.title}" y sus enlaces. Esta acción no se puede deshacer.`
-                  : `"${confirmingDelete.title}" and its share links will be deleted. This can't be undone.`}
+                  ? `Se eliminará "${doc.title}" y sus enlaces. Esta acción no se puede deshacer.`
+                  : `"${doc.title}" and its share links will be deleted. This can't be undone.`}
               </p>
               <div className="row-actions">
-                <button type="button" className="primary-button danger-button" disabled={busy} onClick={() => void deleteDoc(confirmingDelete)}>
+                <button type="button" className="primary-button danger-button" disabled={busy} onClick={() => void deleteDoc(doc)}>
                   {busy ? (lang === "es" ? "Eliminando…" : "Deleting…") : (lang === "es" ? "Eliminar" : "Delete")}
                 </button>
                 <button type="button" className="secondary-button" onClick={close}>{lang === "es" ? "Cancelar" : "Cancel"}</button>
@@ -10185,11 +10300,11 @@ function WorkspaceDocumentsPanel({ lang, jobId, documents, setScreen, contractSu
         </BottomSheet>
       )}
       {moving && (
-        <BottomSheet lang={lang} title={lang === "es" ? "Mover a otro trabajo" : "Move to another job"} onClose={() => setMoving(null)}>
+        <BottomSheet lang={lang} title={lang === "es" ? "Mover a otro trabajo" : "Move to another job"} onClose={() => setMoving(false)}>
           {(close) => (
             <div className="bottom-sheet-body">
               {(jobsQuery.data?.jobs ?? []).filter((j) => j.id !== jobId).map((j) => (
-                <button type="button" key={j.id} disabled={busy} onClick={async () => { if (busy) return; setBusy(true); try { await api.linkDocumentToJob({ documentId: moving.id, jobId: j.id }); qc.invalidateQueries({ queryKey: ["documents"] }); qc.invalidateQueries({ queryKey: ["job", jobId] }); setMoving(null); close(); setNotice(lang === "es" ? "Documento movido" : "Document moved"); } catch { setNotice(lang === "es" ? "No se pudo mover el documento" : "Couldn't move the document"); } setBusy(false); }}>
+                <button type="button" key={j.id} disabled={busy} onClick={async () => { if (busy) return; setBusy(true); try { await api.linkDocumentToJob({ documentId: doc.id, jobId: j.id }); qc.invalidateQueries({ queryKey: ["documents"] }); qc.invalidateQueries({ queryKey: ["job", jobId] }); onBack(); } catch { setMoving(false); close(); setNotice(lang === "es" ? "No se pudo mover el documento" : "Couldn't move the document"); } setBusy(false); }}>
                   <GlyphDoc />
                   <span>{j.clientName} · {j.jobType}</span>
                 </button>
@@ -12784,7 +12899,7 @@ function JobDetail({
               text: lang === "es"
                 ? "El contrato está firmado por ti y espera la firma del cliente."
                 : "The contract is signed by you and waiting for the client's signature.",
-              onClick: () => setScreen({ name: "document", jobId, documentId: awaitingContractDoc.id }),
+              onClick: () => setScreen({ name: "documentView", jobId, documentId: awaitingContractDoc.id }),
             }
           : jobBalanceDue > 0 && unpaidInvoice
             ? {

@@ -47,9 +47,12 @@ describe("Sign action where users look for it", () => {
     expect(APP).toContain('actSign: "Firmar"');
   });
 
-  test("Docs-tab action sheet offers Sign for drafts and routes with the sign intent", () => {
-    expect(docsPanel).toContain('selected.status === "draft"');
-    expect(docsPanel).toContain("documentId: docId, sign: true");
+  test("document view page's ⋯ menu offers Sign for drafts and routes with the sign intent", () => {
+    // Dec 21 2026: the Docs-tab action sheet is gone — tapping a document
+    // opens DocumentViewScreen (inside this slice, right after the panel),
+    // whose ⋯ menu carries the draft Sign entry with the same sign intent.
+    expect(docsPanel).toContain('doc.status === "draft"');
+    expect(docsPanel).toContain("documentId, sign: true");
   });
 
   test("the document screen accepts the sign intent and auto-opens the sheet once for a draft", () => {
