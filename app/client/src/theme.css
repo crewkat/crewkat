@@ -5518,10 +5518,30 @@ body > .document-overlay.customize-overlay { z-index: 200; }
    (flex:1, min-height:0, internal overflow), and the composer is
    docked in normal flow at the bottom of the column — it cannot move.
    Its own padding keeps the safe-area inset (rule in the marketplace
-   section above); the page itself needs no bottom padding. --- */
+   section above); the page itself needs no bottom padding.
+   Follow-up, same day: Danny reviewed the verification render and
+   flagged two clips. (1) The composer carried no horizontal padding of
+   its own — its fields filled the composer band edge-to-edge, so the
+   white band + fields read as one slab running to the screen edges.
+   The composer is now a full-bleed docked bar (the .app-header
+   pattern): it bleeds past the page padding via negative inline
+   margins and carries the screen's own 16px (28px ≥720px) inline
+   padding itself, so the textarea, photo field, and Send button are
+   inset from the viewport edges by the composer's own box — the same
+   16px inset the bubbles get from the page — no matter what the page
+   padding does. Bottom padding keeps the safe-area inset.
+   (2) The pinned thread's topmost bubble is sliced at the scrollport's
+   top edge, which sat flush against the listing-description block
+   (thread top == description bottom, zero gap), so the sliced line of
+   text visually collided with the description's last line. The
+   description is now a delimited zone (bottom padding + hairline) and
+   the thread starts 8px below it, so the scroll cut can no longer
+   touch the description text. --- */
 .app-shell .page.marketplace-thread { height: 100%; min-height: 0; padding-bottom: 0; }
-.marketplace-thread .message-thread.page-thread { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
-.marketplace-thread .message-composer.page-composer { flex: 0 0 auto; border-top: 1px solid var(--edge); }
+.marketplace-thread .thread-privacy { padding-bottom: 8px; border-bottom: 1px solid var(--edge); }
+.marketplace-thread .message-thread.page-thread { flex: 1 1 auto; min-height: 0; overflow-y: auto; margin-top: 8px; }
+.marketplace-thread .message-composer.page-composer { flex: 0 0 auto; border-top: 1px solid var(--edge); margin-inline: -16px; padding: 10px 16px calc(10px + env(safe-area-inset-bottom)); }
+@media (min-width: 720px) { .marketplace-thread .message-composer.page-composer { margin-inline: -28px; padding-inline: 28px; } }
 
 /* ================= Build 3.0: invoices batch (items 7, 10, 12) ================= */
 
