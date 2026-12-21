@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://crewkat.com/sitemap.xml
+Sitemap: https://www.crewkat.com/sitemap.xml

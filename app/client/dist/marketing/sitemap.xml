@@ -1,197 +1,202 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url>
-    <loc>https://crewkat.com/</loc>
+    <loc>https://www.crewkat.com/</loc>
     <changefreq>weekly</changefreq>
     <priority>1.0</priority>
   </url>
   <url>
-    <loc>https://crewkat.com/pricing</loc>
+    <loc>https://www.crewkat.com/pricing</loc>
     <changefreq>weekly</changefreq>
     <priority>0.9</priority>
   </url>
   <url>
-    <loc>https://crewkat.com/invoicing</loc>
+    <loc>https://www.crewkat.com/invoicing</loc>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
-    <loc>https://crewkat.com/estimates</loc>
+    <loc>https://www.crewkat.com/estimates</loc>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
-    <loc>https://crewkat.com/contracts</loc>
+    <loc>https://www.crewkat.com/contracts</loc>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
-    <loc>https://crewkat.com/jobs</loc>
+    <loc>https://www.crewkat.com/jobs</loc>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
-    <loc>https://crewkat.com/clients</loc>
+    <loc>https://www.crewkat.com/clients</loc>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
-    <loc>https://crewkat.com/marketplace</loc>
+    <loc>https://www.crewkat.com/marketplace</loc>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
-    <loc>https://crewkat.com/office-tour</loc>
+    <loc>https://www.crewkat.com/office-tour</loc>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
-    <loc>https://crewkat.com/for/roofing</loc>
+    <loc>https://www.crewkat.com/for/roofing</loc>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
-    <loc>https://crewkat.com/for/plumbing</loc>
+    <loc>https://www.crewkat.com/for/plumbing</loc>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
-    <loc>https://crewkat.com/for/electrical</loc>
+    <loc>https://www.crewkat.com/for/electrical</loc>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
-    <loc>https://crewkat.com/for/hvac</loc>
+    <loc>https://www.crewkat.com/for/hvac</loc>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
-    <loc>https://crewkat.com/for/painting</loc>
+    <loc>https://www.crewkat.com/for/painting</loc>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
-    <loc>https://crewkat.com/for/concrete</loc>
+    <loc>https://www.crewkat.com/for/concrete</loc>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
-    <loc>https://crewkat.com/for/handyman</loc>
+    <loc>https://www.crewkat.com/for/handyman</loc>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
-    <loc>https://crewkat.com/for/remodeling</loc>
+    <loc>https://www.crewkat.com/for/remodeling</loc>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
-    <loc>https://crewkat.com/paperwork</loc>
+    <loc>https://www.crewkat.com/paperwork</loc>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
-    <loc>https://crewkat.com/privacy</loc>
+    <loc>https://www.crewkat.com/privacy</loc>
     <changefreq>yearly</changefreq>
     <priority>0.3</priority>
   </url>
   <url>
-    <loc>https://crewkat.com/tools</loc>
+    <loc>https://www.crewkat.com/terms</loc>
+    <changefreq>yearly</changefreq>
+    <priority>0.3</priority>
+  </url>
+  <url>
+    <loc>https://www.crewkat.com/tools</loc>
     <changefreq>weekly</changefreq>
     <priority>0.9</priority>
   </url>
   <url>
-    <loc>https://crewkat.com/tools/loan</loc>
+    <loc>https://www.crewkat.com/tools/loan</loc>
     <changefreq>monthly</changefreq>
     <priority>0.7</priority>
   </url>
   <url>
-    <loc>https://crewkat.com/tools/angle</loc>
+    <loc>https://www.crewkat.com/tools/angle</loc>
     <changefreq>monthly</changefreq>
     <priority>0.7</priority>
   </url>
   <url>
-    <loc>https://crewkat.com/tools/convert</loc>
+    <loc>https://www.crewkat.com/tools/convert</loc>
     <changefreq>monthly</changefreq>
     <priority>0.7</priority>
   </url>
   <url>
-    <loc>https://crewkat.com/tools/area</loc>
+    <loc>https://www.crewkat.com/tools/area</loc>
     <changefreq>monthly</changefreq>
     <priority>0.7</priority>
   </url>
   <url>
-    <loc>https://crewkat.com/tools/yards</loc>
+    <loc>https://www.crewkat.com/tools/yards</loc>
     <changefreq>monthly</changefreq>
     <priority>0.7</priority>
   </url>
   <url>
-    <loc>https://crewkat.com/tools/board</loc>
+    <loc>https://www.crewkat.com/tools/board</loc>
     <changefreq>monthly</changefreq>
     <priority>0.7</priority>
   </url>
   <url>
-    <loc>https://crewkat.com/tools/drywall</loc>
+    <loc>https://www.crewkat.com/tools/drywall</loc>
     <changefreq>monthly</changefreq>
     <priority>0.7</priority>
   </url>
   <url>
-    <loc>https://crewkat.com/tools/roofing</loc>
+    <loc>https://www.crewkat.com/tools/roofing</loc>
     <changefreq>monthly</changefreq>
     <priority>0.7</priority>
   </url>
   <url>
-    <loc>https://crewkat.com/tools/tile</loc>
+    <loc>https://www.crewkat.com/tools/tile</loc>
     <changefreq>monthly</changefreq>
     <priority>0.7</priority>
   </url>
   <url>
-    <loc>https://crewkat.com/tools/margin</loc>
+    <loc>https://www.crewkat.com/tools/margin</loc>
     <changefreq>monthly</changefreq>
     <priority>0.7</priority>
   </url>
   <url>
-    <loc>https://crewkat.com/tools/paint</loc>
+    <loc>https://www.crewkat.com/tools/paint</loc>
     <changefreq>monthly</changefreq>
     <priority>0.7</priority>
   </url>
   <url>
-    <loc>https://crewkat.com/tools/flooring</loc>
+    <loc>https://www.crewkat.com/tools/flooring</loc>
     <changefreq>monthly</changefreq>
     <priority>0.7</priority>
   </url>
   <url>
-    <loc>https://crewkat.com/tools/fence</loc>
+    <loc>https://www.crewkat.com/tools/fence</loc>
     <changefreq>monthly</changefreq>
     <priority>0.7</priority>
   </url>
   <url>
-    <loc>https://crewkat.com/tools/block</loc>
+    <loc>https://www.crewkat.com/tools/block</loc>
     <changefreq>monthly</changefreq>
     <priority>0.7</priority>
   </url>
   <url>
-    <loc>https://crewkat.com/tools/gravel</loc>
+    <loc>https://www.crewkat.com/tools/gravel</loc>
     <changefreq>monthly</changefreq>
     <priority>0.7</priority>
   </url>
   <url>
-    <loc>https://crewkat.com/tools/stairs</loc>
+    <loc>https://www.crewkat.com/tools/stairs</loc>
     <changefreq>monthly</changefreq>
     <priority>0.7</priority>
   </url>
   <url>
-    <loc>https://crewkat.com/tools/insulation</loc>
+    <loc>https://www.crewkat.com/tools/insulation</loc>
     <changefreq>monthly</changefreq>
     <priority>0.7</priority>
   </url>
   <url>
-    <loc>https://crewkat.com/tools/gutter</loc>
+    <loc>https://www.crewkat.com/tools/gutter</loc>
     <changefreq>monthly</changefreq>
     <priority>0.7</priority>
   </url>
   <url>
-    <loc>https://crewkat.com/tools/rate</loc>
+    <loc>https://www.crewkat.com/tools/rate</loc>
     <changefreq>monthly</changefreq>
     <priority>0.7</priority>
   </url>

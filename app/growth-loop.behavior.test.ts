@@ -54,7 +54,7 @@ check("landing H1 is the quiet headline", paperwork.includes("<h1 data-i18n=\"h1
 check("landing fires the recordLoopLanding beacon", paperwork.includes("recordLoopLanding"));
 check("landing whitelist matches the surface contract", SURFACES.every((s) => paperwork.includes(`"${s}"`)));
 check("landing rewrites signup CTAs with the ref", paperwork.includes("js-cta") && paperwork.includes("/app?ref="));
-check("landing is canonical + in the sitemap", paperwork.includes('href="https://crewkat.com/paperwork"') && sitemap.includes("https://crewkat.com/paperwork"));
+check("landing is canonical + in the sitemap", paperwork.includes('href="https://www.crewkat.com/paperwork"') && sitemap.includes("https://www.crewkat.com/paperwork"));
 check("landing links the sample estimate", paperwork.includes("/paperwork/sample-estimate"));
 check("sample estimate is fictional + carries the whisper strip", sample.includes("Sample document — fictional") && sample.includes("/paperwork?ref=estimate") && sample.includes("Doc by Crewkat"));
 check("server routes the landing + sample without touching the pinned marketing regex",

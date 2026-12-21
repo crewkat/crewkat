@@ -1535,7 +1535,10 @@ const server = createServer(async (req, res) => {
           // F-33: base + target come from the configured public URL (or
           // the constant fallback), never the request's Host header.
           const base = publicBase();
-          const pageUrl = `${base}/d/${encodeURIComponent(code)}`;
+          // og:url is a canonical signal: normalize it to the www host
+          // (same replace as imageBase below) — the apex 301s to www, so
+          // an apex og:url would point at a redirecting URL.
+          const pageUrl = `${base.replace("://crewkat.com", "://www.crewkat.com")}/d/${encodeURIComponent(code)}`;
           // Work summaries (0094) ride this same document_links family;
           // their public page is the summary screen, not the document
           // screen — same /d/:code URL, different #fragment target.
@@ -1602,7 +1605,9 @@ const server = createServer(async (req, res) => {
         if (rows.rows.length) {
           // F-33: configured public URL / constant fallback only.
           const base = publicBase();
-          const pageUrl = `${base}/p/${encodeURIComponent(code)}`;
+          // og:url normalized to the www host (canonical signal; the
+          // apex 301s to www) — same replace as imageBase below.
+          const pageUrl = `${base.replace("://crewkat.com", "://www.crewkat.com")}/p/${encodeURIComponent(code)}`;
           const target = `${base}/app/#portal=${encodeURIComponent(code)}`;
           let company = "";
           try {

@@ -81,7 +81,7 @@ describe("each page is a real, distinct, crawlable document", () => {
       const desc = /<meta name="description" content="([^"]+)"/.exec(page)?.[1] ?? "";
       expect(desc.length).toBeGreaterThanOrEqual(80);
       expect(desc.length).toBeLessThanOrEqual(170);
-      expect(page).toContain(`<link rel="canonical" href="https://crewkat.com/${slug}">`);
+      expect(page).toContain(`<link rel="canonical" href="https://www.crewkat.com/${slug}">`);
       expect(page).toContain('property="og:title"');
       expect(page).toContain('property="og:image" content="https://www.crewkat.com/marketing/og-image.jpg"');
       expect(page).toContain('href="/marketing/styles.css"');
@@ -147,10 +147,10 @@ describe("pricing page: real prices + schema that matches the page", () => {
 
 describe("sitemap + homepage chrome", () => {
   test("sitemap lists all 7 new pages plus existing entries", () => {
-    for (const slug of SLUGS) expect(SITEMAP).toContain(`<loc>https://crewkat.com/${slug}</loc>`);
-    expect(SITEMAP).toContain("<loc>https://crewkat.com/</loc>");
-    expect(SITEMAP).toContain("<loc>https://crewkat.com/tools</loc>");
-    expect(SITEMAP).toContain("<loc>https://crewkat.com/privacy</loc>");
+    for (const slug of SLUGS) expect(SITEMAP).toContain(`<loc>https://www.crewkat.com/${slug}</loc>`);
+    expect(SITEMAP).toContain("<loc>https://www.crewkat.com/</loc>");
+    expect(SITEMAP).toContain("<loc>https://www.crewkat.com/tools</loc>");
+    expect(SITEMAP).toContain("<loc>https://www.crewkat.com/privacy</loc>");
   });
 
   test("homepage nav and footer use the shared chrome", () => {
@@ -224,7 +224,7 @@ describe("office marketing page (2026-11-01)", () => {
     const desc = /<meta name="description" content="([^"]+)"/.exec(OFFICE)?.[1] ?? "";
     expect(desc.length).toBeGreaterThanOrEqual(80);
     expect(desc.length).toBeLessThanOrEqual(170);
-    expect(OFFICE).toContain('<link rel="canonical" href="https://crewkat.com/office-tour">');
+    expect(OFFICE).toContain('<link rel="canonical" href="https://www.crewkat.com/office-tour">');
     expect(OFFICE).toContain('property="og:title"');
     expect(OFFICE).toContain('property="og:image" content="https://www.crewkat.com/marketing/og-image.jpg"');
     expect(OFFICE).toContain('href="/marketing/styles.css"');
@@ -300,7 +300,7 @@ describe("office marketing page (2026-11-01)", () => {
   });
 
   test("sitemap lists the office page", () => {
-    expect(SITEMAP).toContain("<loc>https://crewkat.com/office-tour</loc>");
+    expect(SITEMAP).toContain("<loc>https://www.crewkat.com/office-tour</loc>");
   });
 
   test("office visuals: CSS panels + clipboard cat in the hero stage", () => {
@@ -377,7 +377,7 @@ describe("trade-solution pages /for/<trade> (Item 4, 2026-11-01)", () => {
       const desc = /<meta name="description" content="([^"]+)"/.exec(page)?.[1] ?? "";
       expect(desc.length).toBeGreaterThanOrEqual(80);
       expect(desc.length).toBeLessThanOrEqual(170);
-      expect(page).toContain(`<link rel="canonical" href="https://crewkat.com/for/${slug}">`);
+      expect(page).toContain(`<link rel="canonical" href="https://www.crewkat.com/for/${slug}">`);
       expect(page).toContain('property="og:title"');
       expect(page).toContain('property="og:image" content="https://www.crewkat.com/marketing/og-image.jpg"');
       expect(page).toContain('href="/marketing/styles.css"');
@@ -453,7 +453,7 @@ describe("trade-solution pages /for/<trade> (Item 4, 2026-11-01)", () => {
   });
 
   test("sitemap lists all 8 trade pages", () => {
-    for (const slug of TRADE_SLUGS) expect(SITEMAP).toContain(`<loc>https://crewkat.com/for/${slug}</loc>`);
+    for (const slug of TRADE_SLUGS) expect(SITEMAP).toContain(`<loc>https://www.crewkat.com/for/${slug}</loc>`);
   });
 
   test("homepage carries the For your trade link set to all 8 pages", () => {
@@ -492,10 +492,10 @@ describe("Batch 4 — public-site truth (2026-11-06)", () => {
   });
 
   test("sitemap /tools entries match the public calculator set (no materials/punchlist index-dupes)", () => {
-    expect(SITEMAP).not.toContain("https://crewkat.com/tools/materials");
-    expect(SITEMAP).not.toContain("https://crewkat.com/tools/punchlist");
+    expect(SITEMAP).not.toContain("https://www.crewkat.com/tools/materials");
+    expect(SITEMAP).not.toContain("https://www.crewkat.com/tools/punchlist");
     for (const slug of ["loan", "angle", "convert", "area", "yards", "board", "drywall", "roofing", "tile", "margin", "paint", "flooring", "fence", "block", "gravel", "stairs", "insulation", "gutter", "rate"]) {
-      expect(SITEMAP).toContain(`<loc>https://crewkat.com/tools/${slug}</loc>`);
+      expect(SITEMAP).toContain(`<loc>https://www.crewkat.com/tools/${slug}</loc>`);
     }
   });
 
