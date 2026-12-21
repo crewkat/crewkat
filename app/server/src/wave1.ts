@@ -43,8 +43,16 @@ export function daysBetweenKeys(fromKey: string, toKey: string): number {
   return Math.round((to - from) / (24 * 60 * 60 * 1000));
 }
 
-function dateKeyToDate(key: string): Date {
-  return new Date(`${key}T12:00:00Z`);
+function dateKeyToDate(key: string): Date | null {
+  // quotes.sentAt is a free-text column: current writers store a YYYY-MM-DD
+  // date key, but legacy/imported rows can carry display strings
+  // ("Dec 10, 2026"). Parse tolerantly and return null when nothing parses —
+  // an Invalid Date here used to crash the whole timeline build on
+  // .toISOString() (Office audit 2026-12-21).
+  const strict = new Date(`${key}T12:00:00Z`);
+  if (!Number.isNaN(strict.getTime())) return strict;
+  const loose = new Date(key);
+  return Number.isNaN(loose.getTime()) ? null : loose;
 }
 
 // ---------------------------------------------------------------------------
@@ -446,7 +454,7 @@ function sortTimeline(events: TimelineEvent[]): TimelineEvent[] {
 export async function buildJobTimeline(db: Db, job: JobRow): Promise<TimelineEvent[]> {
   const events: TimelineEvent[] = [];
   const push = (id: string, kind: string, title: string, at: Date | null | undefined, body = "") => {
-    if (!at) return;
+    if (!at || Number.isNaN(at.getTime())) return;
     events.push({ id, kind, title, body, at: at.toISOString() });
   };
 
@@ -593,7 +601,10 @@ export async function buildClientTimeline(db: Db, client: typeof schema.clients.
     if (quote.jobId != null && jobIds.has(quote.jobId)) continue;
     events.push({ id: `quote:${quote.id}:created`, kind: "estimate", title: `Estimate #${quote.id} created`, body: `$${moneyString(parseMoneyLoose(quote.total))}`, at: quote.createdAt.toISOString() });
     if (quote.sentAt) {
-      events.push({ id: `quote:${quote.id}:sent`, kind: "estimate", title: `Estimate #${quote.id} sent`, body: "", at: dateKeyToDate(quote.sentAt).toISOString() });
+      const sentDate = dateKeyToDate(quote.sentAt);
+      if (sentDate) {
+        events.push({ id: `quote:${quote.id}:sent`, kind: "estimate", title: `Estimate #${quote.id} sent`, body: "", at: sentDate.toISOString() });
+      }
     }
   }
   const looseInvoices = invoiceRows.filter((inv) => inv.jobId == null || !jobIds.has(inv.jobId));
