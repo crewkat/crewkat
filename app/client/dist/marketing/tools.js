@@ -166,6 +166,255 @@
     calc();
   }
 
+  /* ---------------- Job pricing calculator (batch 2) ---------------- */
+  const jpRoot = $("jp-tool");
+  if (jpRoot) {
+    const ids = ["jp-hours", "jp-rate", "jp-materials", "jp-other", "jp-mode", "jp-pct"];
+    const els = Object.fromEntries(ids.map((i) => [i, $(i)]));
+    const calc = () => {
+      const hours = Math.max(num(els["jp-hours"]), 0);
+      const labor = hours * num(els["jp-rate"]);
+      const cost = labor + num(els["jp-materials"]) + num(els["jp-other"]);
+      const pct = num(els["jp-pct"], 25);
+      let price = 0;
+      if (els["jp-mode"].value === "margin") {
+        const g = Math.min(Math.max(pct, 0), 95) / 100;
+        price = g < 1 ? cost / (1 - g) : 0;
+      } else {
+        price = cost * (1 + Math.max(pct, 0) / 100);
+      }
+      const profit = price - cost;
+      $("jp-out-cost").textContent = money(cost);
+      $("jp-out-price").textContent = money(price);
+      $("jp-out-profit").textContent = money(profit);
+      $("jp-out-markup").textContent = (cost > 0 ? (profit / cost) * 100 : 0).toFixed(1) + "%";
+      $("jp-out-margin").textContent = (price > 0 ? (profit / price) * 100 : 0).toFixed(1) + "%";
+      $("jp-out-perhour").textContent = hours > 0 ? money(price / hours) : "—";
+    };
+    ids.forEach((i) => { on(els[i], "input", calc); on(els[i], "change", calc); });
+    calc();
+  }
+
+  /* ---------------- Labor burden calculator (batch 2) ---------------- */
+  const lbRoot = $("lb-tool");
+  if (lbRoot) {
+    const ids = ["lb-wage", "lb-fica", "lb-futa", "lb-suta", "lb-comp", "lb-gl", "lb-benefits", "lb-hours"];
+    const els = Object.fromEntries(ids.map((i) => [i, $(i)]));
+    const calc = () => {
+      const wage = Math.max(num(els["lb-wage"]), 0);
+      const pcts = ["lb-fica", "lb-futa", "lb-suta", "lb-comp", "lb-gl"]
+        .reduce((s, i) => s + Math.max(num(els[i]), 0), 0);
+      const burden = (wage * pcts) / 100 + Math.max(num(els["lb-benefits"]), 0);
+      const total = wage + burden;
+      const hours = Math.max(num(els["lb-hours"], 2080), 0);
+      $("lb-out-burden").textContent = money(burden);
+      $("lb-out-pct").textContent = (wage > 0 ? (burden / wage) * 100 : 0).toFixed(1) + "%";
+      $("lb-out-total").textContent = money(total);
+      $("lb-out-annual").textContent = money(total * hours, 0);
+      $("lb-out-annual-burden").textContent = money(burden * hours, 0);
+    };
+    ids.forEach((i) => { on(els[i], "input", calc); on(els[i], "change", calc); });
+    calc();
+  }
+
+  /* ---------------- Roofing calculator (batch 2) ---------------- */
+  const rcRoot = $("rc-tool");
+  if (rcRoot) {
+    const ids = ["rc-length", "rc-width", "rc-overhang", "rc-pitch", "rc-waste"];
+    const els = Object.fromEntries(ids.map((i) => [i, $(i)]));
+    const calc = () => {
+      const oh = (Math.max(num(els["rc-overhang"]), 0) * 2) / 12;
+      const mult = num(els["rc-pitch"], 1.118) || 1;
+      const area = (num(els["rc-length"]) + oh) * (num(els["rc-width"]) + oh) * mult;
+      const squares = area / 100;
+      const order = squares * (1 + Math.max(num(els["rc-waste"], 10), 0) / 100);
+      $("rc-out-area").textContent = plain(area, 0) + " sq ft";
+      $("rc-out-squares").textContent = plain(squares, 1) + " squares";
+      $("rc-out-order").textContent = plain(order, 1) + " squares";
+      $("rc-out-bundles").textContent = plain(Math.ceil(order * 3), 0) + " bundles";
+      $("rc-out-rolls").textContent = plain(Math.ceil(order / 4), 0) + " rolls";
+    };
+    ids.forEach((i) => { on(els[i], "input", calc); on(els[i], "change", calc); });
+    calc();
+  }
+
+  /* ---------------- Mulch calculator (batch 2) ---------------- */
+  const mcRoot = $("mc-tool");
+  if (mcRoot) {
+    const ids = ["mc-length", "mc-width", "mc-depth"];
+    const els = Object.fromEntries(ids.map((i) => [i, $(i)]));
+    const dia = $("mc-diameter"), shapeSel = $("mc-shape");
+    const calc = () => {
+      let area = 0;
+      if (shapeSel && shapeSel.value === "round") {
+        const r = num(dia) / 2;
+        area = Math.PI * r * r;
+      } else {
+        area = num(els["mc-length"]) * num(els["mc-width"]);
+      }
+      const cuFt = area * (num(els["mc-depth"], 3) / 12);
+      $("mc-out-yards").textContent = plain(cuFt / 27, 2) + " yd³";
+      $("mc-out-cuft").textContent = plain(cuFt, 1) + " ft³";
+      $("mc-out-bags2").textContent = plain(Math.ceil(cuFt / 2), 0) + " bags";
+      $("mc-out-bags3").textContent = plain(Math.ceil(cuFt / 3), 0) + " bags";
+    };
+    ids.forEach((i) => { on(els[i], "input", calc); on(els[i], "change", calc); });
+    on(dia, "input", calc);
+    on(shapeSel, "change", () => {
+      const round = shapeSel.value === "round";
+      $("mc-rect-fields").style.display = round ? "none" : "";
+      $("mc-round-fields").style.display = round ? "" : "none";
+      calc();
+    });
+    calc();
+  }
+
+  /* ---------------- Paver calculator (batch 2) ---------------- */
+  const pvRoot = $("pv-tool");
+  if (pvRoot) {
+    const ids = ["pv-length", "pv-width", "pv-size", "pv-waste", "pv-base"];
+    const els = Object.fromEntries(ids.map((i) => [i, $(i)]));
+    const calc = () => {
+      const area = num(els["pv-length"]) * num(els["pv-width"]);
+      const needed = area * (1 + Math.max(num(els["pv-waste"], 10), 0) / 100);
+      const per = num(els["pv-size"], 0.2222) || 0.2222;
+      const gravelYd = (area * (num(els["pv-base"], 4) / 12)) / 27;
+      const sandYd = (area * (1 / 12)) / 27;
+      $("pv-out-area").textContent = plain(area, 0) + " sq ft";
+      $("pv-out-count").textContent = plain(Math.ceil(needed / per), 0) + " pavers";
+      $("pv-out-gravel").textContent = plain(gravelYd, 2) + " yd³";
+      $("pv-out-tons").textContent = plain(gravelYd * 1.4, 1) + " tons";
+      $("pv-out-sand").textContent = plain(sandYd, 2) + " yd³";
+    };
+    ids.forEach((i) => { on(els[i], "input", calc); on(els[i], "change", calc); });
+    calc();
+  }
+
+  /* ---------------- Square footage calculator (batch 2) ---------------- */
+  const sfRoot = $("sf-tool");
+  if (sfRoot) {
+    const rowsEl = $("sf-rows");
+    const SHAPES = {
+      rect: { label: "Rectangle", dims: ["Length (ft)", "Width (ft)"] },
+      lshape: { label: "L-shape (two rectangles)", dims: ["Part 1 length (ft)", "Part 1 width (ft)", "Part 2 length (ft)", "Part 2 width (ft)"] },
+      triangle: { label: "Triangle", dims: ["Base (ft)", "Height (ft)"] },
+      circle: { label: "Circle", dims: ["Radius (ft)"] },
+    };
+    let areas = [
+      { name: "Living room", shape: "rect", d: ["14", "18", "", ""] },
+      { name: "Kitchen", shape: "lshape", d: ["12", "10", "8", "6"] },
+      { name: "Round patio", shape: "circle", d: ["6", "", "", ""] },
+    ];
+    const areaOf = (a) => {
+      const d = a.d.map((v) => parseFloat(v) || 0);
+      if (a.shape === "rect") return d[0] * d[1];
+      if (a.shape === "lshape") return d[0] * d[1] + d[2] * d[3];
+      if (a.shape === "triangle") return (d[0] * d[1]) / 2;
+      if (a.shape === "circle") return Math.PI * d[0] * d[0];
+      return 0;
+    };
+    const renderSf = () => {
+      rowsEl.innerHTML = "";
+      let total = 0;
+      areas.forEach((a, idx) => {
+        const val = areaOf(a);
+        total += val;
+        const row = document.createElement("div");
+        row.className = "sf-row";
+        const nameIn = document.createElement("input");
+        nameIn.type = "text"; nameIn.value = a.name; nameIn.placeholder = "Area name";
+        nameIn.setAttribute("aria-label", "Area name");
+        nameIn.addEventListener("input", () => { a.name = nameIn.value; });
+        row.appendChild(nameIn);
+        const sel = document.createElement("select");
+        sel.setAttribute("aria-label", "Shape");
+        for (const key of Object.keys(SHAPES)) {
+          const opt = document.createElement("option");
+          opt.value = key; opt.textContent = SHAPES[key].label;
+          if (key === a.shape) opt.selected = true;
+          sel.appendChild(opt);
+        }
+        sel.addEventListener("change", () => { a.shape = sel.value; renderSf(); });
+        row.appendChild(sel);
+        SHAPES[a.shape].dims.forEach((label, di) => {
+          const dim = document.createElement("input");
+          dim.type = "number"; dim.min = "0"; dim.step = "any";
+          dim.value = a.d[di]; dim.placeholder = label;
+          dim.setAttribute("aria-label", label);
+          dim.addEventListener("input", () => { a.d[di] = dim.value; renderSfTotals(); });
+          row.appendChild(dim);
+        });
+        const out = document.createElement("strong");
+        out.className = "sf-area";
+        out.setAttribute("data-sf-area", String(idx));
+        out.textContent = plain(val, 1) + " sq ft";
+        row.appendChild(out);
+        const rm = document.createElement("button");
+        rm.type = "button"; rm.textContent = "×"; rm.title = "Remove area";
+        rm.setAttribute("aria-label", "Remove area");
+        rm.addEventListener("click", () => {
+          areas.splice(idx, 1);
+          if (!areas.length) areas.push({ name: "", shape: "rect", d: ["", "", "", ""] });
+          renderSf();
+        });
+        row.appendChild(rm);
+        rowsEl.appendChild(row);
+      });
+      $("sf-out-total").textContent = plain(total, 1) + " sq ft";
+      $("sf-out-count").textContent = String(areas.length) + (areas.length === 1 ? " area" : " areas");
+    };
+    const renderSfTotals = () => {
+      let total = 0;
+      areas.forEach((a, idx) => {
+        const val = areaOf(a);
+        total += val;
+        const cell = rowsEl.querySelector(`[data-sf-area="${idx}"]`);
+        if (cell) cell.textContent = plain(val, 1) + " sq ft";
+      });
+      $("sf-out-total").textContent = plain(total, 1) + " sq ft";
+    };
+    on($("sf-add"), "click", () => {
+      areas.push({ name: "", shape: "rect", d: ["", "", "", ""] });
+      renderSf();
+    });
+    renderSf();
+  }
+
+  /* ---------------- Florida lien deadline calculator (batch 2) ---------------- */
+  const flRoot = $("fl-tool");
+  if (flRoot) {
+    const parseDate = (v) => {
+      const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v || "");
+      return m ? new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])) : null;
+    };
+    const addDays = (d, n) => { const c = new Date(d.getTime()); c.setUTCDate(c.getUTCDate() + n); return c; };
+    const addYear = (d) => { const c = new Date(d.getTime()); c.setUTCFullYear(c.getUTCFullYear() + 1); return c; };
+    const fmt = (d) => d.toLocaleDateString("en-US", { timeZone: "UTC", weekday: "long", month: "long", day: "numeric", year: "numeric" });
+    const rel = (d) => {
+      const now = new Date();
+      const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+      const days = Math.round((d.getTime() - today) / 86400000);
+      if (days < 0) return `that date is ${-days} day${days === -1 ? "" : "s"} in the past`;
+      if (days === 0) return "that date is today";
+      return `${days} day${days === 1 ? "" : "s"} from today`;
+    };
+    const setOut = (outId, noteId, date, missing) => {
+      $(outId).textContent = date ? fmt(date) : missing;
+      $(noteId).textContent = date ? rel(date) : "";
+    };
+    const calc = () => {
+      const first = parseDate($("fl-first").value);
+      const final = parseDate($("fl-final").value);
+      const recorded = parseDate($("fl-recorded").value);
+      setOut("fl-out-nto", "fl-note-nto", first ? addDays(first, 45) : null, "Enter the first furnishing date");
+      setOut("fl-out-claim", "fl-note-claim", final ? addDays(final, 90) : null, "Enter the final furnishing date");
+      setOut("fl-out-serve", "fl-note-serve", recorded ? addDays(recorded, 15) : null, "Enter the recording date");
+      setOut("fl-out-suit", "fl-note-suit", recorded ? addYear(recorded) : null, "Enter the recording date");
+    };
+    ["fl-first", "fl-final", "fl-recorded"].forEach((i) => { on($(i), "input", calc); on($(i), "change", calc); });
+    calc();
+  }
+
   /* ---------------- Document tools (invoice generator + templates) ---------------- */
   document.querySelectorAll("[data-doc-tool]").forEach((root) => {
     const type = root.getAttribute("data-doc-tool");
@@ -178,9 +427,17 @@
     const blankRow = () => ({ desc: "", qty: "1", rate: "" });
     let items = [blankRow(), blankRow(), blankRow()];
 
+    /* Optional priced options (estimate generator): a checkbox table of
+       upgrades the client can take or leave. Only active on sheets that
+       carry a [data-options] body — every other doc tool is untouched. */
+    const optBody = root.querySelector("[data-options]");
+    const blankOpt = () => ({ desc: "", price: "", on: false });
+    let options = [blankOpt(), blankOpt()];
+
     const save = () => {
       try {
         const data = { items, fields: {} };
+        if (optBody) data.options = options;
         fields.forEach((f) => { data.fields[f.getAttribute("data-field")] = f.value; });
         localStorage.setItem(storeKey, JSON.stringify(data));
       } catch (e) { /* private mode etc. — the tool still works */ }
@@ -191,6 +448,7 @@
         if (!raw) return;
         const data = JSON.parse(raw);
         if (Array.isArray(data.items) && data.items.length) items = data.items;
+        if (optBody && Array.isArray(data.options) && data.options.length) options = data.options;
         fields.forEach((f) => {
           const v = data.fields && data.fields[f.getAttribute("data-field")];
           if (typeof v === "string") f.value = v;
@@ -207,13 +465,17 @@
       const origEl = root.querySelector('[data-input="original"]');
       const disc = discEl ? Math.max(num(discEl), 0) : 0;
       const taxPct = taxEl ? num(taxEl) / 100 : 0;
-      const afterDisc = Math.max(sub - disc, 0);
+      const optSum = optBody
+        ? options.reduce((s, o) => s + (o.on ? parseFloat(o.price) || 0 : 0), 0)
+        : 0;
+      const afterDisc = Math.max(sub + optSum - disc, 0);
       const taxAmt = afterDisc * taxPct;
       const set = (name, val) => {
         const el = root.querySelector(`[data-total="${name}"]`);
         if (el) el.textContent = money(val);
       };
       set("subtotal", sub);
+      set("options", optSum);
       set("changeTotal", sub);
       set("taxAmt", taxAmt);
       let grand = afterDisc + taxAmt;
@@ -274,8 +536,50 @@
       totals();
     };
 
+    const renderOptions = () => {
+      if (!optBody) return;
+      optBody.innerHTML = "";
+      options.forEach((o, idx) => {
+        const tr = document.createElement("tr");
+        const onTd = document.createElement("td");
+        onTd.style.width = "44px";
+        const chk = document.createElement("input");
+        chk.type = "checkbox"; chk.checked = !!o.on;
+        chk.setAttribute("aria-label", "Include this option");
+        chk.addEventListener("change", () => { options[idx].on = chk.checked; totals(); save(); });
+        onTd.appendChild(chk); tr.appendChild(onTd);
+        const descTd = document.createElement("td");
+        const descIn = document.createElement("input");
+        descIn.type = "text"; descIn.value = o.desc; descIn.placeholder = "Optional upgrade or add-on";
+        descIn.setAttribute("aria-label", "Option description");
+        descIn.addEventListener("input", () => { options[idx].desc = descIn.value; save(); });
+        descTd.appendChild(descIn); tr.appendChild(descTd);
+        const priceTd = document.createElement("td");
+        priceTd.className = "num"; priceTd.style.width = "110px";
+        const priceIn = document.createElement("input");
+        priceIn.type = "number"; priceIn.min = "0"; priceIn.step = "any"; priceIn.value = o.price;
+        priceIn.placeholder = "0.00";
+        priceIn.setAttribute("aria-label", "Option price");
+        priceIn.addEventListener("input", () => { options[idx].price = priceIn.value; totals(); save(); });
+        priceTd.appendChild(priceIn); tr.appendChild(priceTd);
+        const rmTd = document.createElement("td");
+        rmTd.className = "row-remove no-print";
+        const rm = document.createElement("button");
+        rm.type = "button"; rm.textContent = "×"; rm.title = "Remove option";
+        rm.setAttribute("aria-label", "Remove option");
+        rm.addEventListener("click", () => {
+          options.splice(idx, 1);
+          if (!options.length) options.push(blankOpt());
+          renderOptions(); totals(); save();
+        });
+        rmTd.appendChild(rm); tr.appendChild(rmTd);
+        optBody.appendChild(tr);
+      });
+    };
+
     load();
     render();
+    renderOptions();
     totals();
     fields.forEach((f) => { on(f, "input", () => { save(); totals(); }); on(f, "change", () => { save(); totals(); }); });
     ["discount", "tax", "paid", "original"].forEach((n) => {
@@ -283,6 +587,8 @@
       on(el, "input", totals);
     });
     on(addBtn, "click", () => { items.push(blankRow()); render(); save(); });
+    const addOptBtn = root.querySelector("[data-add-option]");
+    on(addOptBtn, "click", () => { options.push(blankOpt()); renderOptions(); save(); });
     const scope = root.parentElement || root;
     const printBtn = root.querySelector("[data-print]") || scope.querySelector("[data-print]");
     on(printBtn, "click", () => window.print());
@@ -290,8 +596,9 @@
     on(clearBtn, "click", () => {
       try { localStorage.removeItem(storeKey); } catch (e) {}
       items = [blankRow(), blankRow(), blankRow()];
+      options = [blankOpt(), blankOpt()];
       fields.forEach((f) => { f.value = ""; });
-      render(); totals();
+      render(); renderOptions(); totals();
     });
   });
 })();

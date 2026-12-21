@@ -1,0 +1,364 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0a2239">
+  <meta name="description" content="Free labor burden calculator: the wage plus payroll taxes, workers comp, insurance, and benefits — the true hourly cost of an employee, not just the wage.">
+  <title>Labor Burden Calculator — What an Employee Really Costs per Hour | Crewkat</title>
+  <link rel="canonical" href="https://www.crewkat.com/labor-burden-calculator">
+  <link rel="icon" type="image/png" href="/marketing/favicon.png">
+  <link rel="apple-touch-icon" href="/marketing/favicon.png">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Crewkat">
+  <meta property="og:title" content="Labor Burden Calculator — What an Employee Really Costs per Hour | Crewkat">
+  <meta property="og:description" content="Free labor burden calculator: the wage plus payroll taxes, workers comp, insurance, and benefits — the true hourly cost of an employee, not just the wage.">
+  <meta property="og:url" content="https://www.crewkat.com/labor-burden-calculator">
+  <meta property="og:image" content="https://www.crewkat.com/marketing/og-image.jpg">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Labor Burden Calculator — What an Employee Really Costs per Hour | Crewkat">
+  <meta name="twitter:description" content="Free labor burden calculator: the wage plus payroll taxes, workers comp, insurance, and benefits — the true hourly cost of an employee, not just the wage.">
+  <meta name="twitter:image" content="https://www.crewkat.com/marketing/og-image.jpg">
+  <script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+    {
+      "@type": "Question",
+      "name": "What is labor burden?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Everything an employee costs on top of the wage: employer payroll taxes, unemployment insurance, workers comp, liability insurance, and benefits like health coverage, paid time off, and retirement contributions. Burden is usually expressed as a percentage of the wage or as extra dollars per hour."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "How much does an employee really cost beyond the wage?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "For most small contractors, burden adds roughly 20% to 40% on top of the wage, with workers comp doing most of the damage in the riskier trades. A $25 wage at a 29.5% burden costs $32.36 an hour before the truck, the tools, or any overhead — which is why pricing labor at the wage loses money quietly."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "What is the employer FICA rate?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "7.65% of wages — 6.2% for Social Security on wages up to the annual wage base, plus 1.45% for Medicare on all wages. It is the one line in this calculator set by federal law rather than by your state, your insurer, or your choices, and it is editable here in case you are reading this after a change."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Why does workers comp vary so much?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Because it is priced by class code — the risk of the work itself. Roofing and framing carry rates many times higher than finish carpentry or painting, and your experience modifier moves the number again. Treat the default here as an illustration and replace it with the rate on your own policy before you price anything."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Should I bill clients at the burdened cost?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "The burdened cost is your floor for labor, not your billing rate. Your billing rate also has to carry overhead and profit across the hours you can actually bill. Build the burden here, then run it through the hourly rate calculator to see what an hour has to sell for."
+      }
+    }
+  ]
+}
+  </script>
+  <script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "BreadcrumbList",
+  "itemListElement": [
+    {
+      "@type": "ListItem",
+      "position": 1,
+      "name": "Home",
+      "item": "https://www.crewkat.com/"
+    },
+    {
+      "@type": "ListItem",
+      "position": 2,
+      "name": "Free tools",
+      "item": "https://www.crewkat.com/free-tools"
+    },
+    {
+      "@type": "ListItem",
+      "position": 3,
+      "name": "Labor burden calculator",
+      "item": "https://www.crewkat.com/labor-burden-calculator"
+    }
+  ]
+}
+  </script>
+  <link rel="stylesheet" href="/marketing/styles.css">
+  <script src="/marketing/script.js" defer></script>
+  <script src="/marketing/tools.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="site-header" data-header>
+    <nav class="nav shell" aria-label="Main navigation">
+      <a class="brand" href="/" aria-label="Crewkat home">
+        <span class="brand-mark" aria-hidden="true">C</span>
+        <span>Crewkat</span>
+      </a>
+
+      <button class="nav-toggle" type="button" aria-expanded="false" aria-controls="nav-menu" aria-label="Open menu" data-nav-toggle>
+        <span></span><span></span><span></span>
+      </button>
+
+      <div class="nav-menu" id="nav-menu" data-nav-menu>
+        <div class="nav-links">
+          <a href="/invoicing">Invoicing</a>
+          <a href="/estimates">Estimates</a>
+          <a href="/contracts">Contracts</a>
+          <a href="/jobs">Jobs</a>
+          <a href="/clients">Clients</a>
+          <a href="/marketplace">Marketplace</a>
+          <a href="/office-tour">Office</a>
+          <a href="/pricing">Pricing</a>
+        </div>
+        <div class="nav-actions">
+          <a class="text-link" href="/app">Log in</a>
+          <a class="button button-small" href="/app">Start free</a>
+        </div>
+      </div>
+    </nav>
+  </header>
+
+  <main id="main">
+    <section class="hero page-hero">
+      <div class="shell">
+        <div class="hero-copy">
+          <p class="eyebrow"><span aria-hidden="true"></span> Free tool — no sign-up</p>
+          <h1>What does an employee really cost you per hour?</h1>
+          <p class="hero-subhead">The wage is the number you agreed on. It is not the number you pay. Between payroll taxes, unemployment insurance, workers comp, and benefits, a helper's hour costs a third more than the wage on the offer letter — and if your estimates carry the wage instead, that third comes out of your profit on every single hour.</p>
+          <div class="hero-actions">
+            <a class="button" href="/app">Start free</a>
+            <a class="button button-quiet" href="/pricing">See pricing <span aria-hidden="true">→</span></a>
+          </div>
+          <p class="trust-line">Free forever <span>·</span> No sign-up <span>·</span> Runs in your browser</p>
+        </div>
+      </div>
+    </section>
+    <section class="section">
+      <div class="shell">
+        <div class="section-heading">
+          <p class="section-label">The calculator</p>
+          <h2>The wage, with everything it drags along.</h2>
+        </div>
+        <div class="tool-panel" id="lb-tool">
+          <div class="tool-grid">
+            <form class="tool-form" id="lb-form">
+              <div class="tool-field">
+                <label for="lb-wage">Base wage ($/hr)</label>
+                <input id="lb-wage" type="number" min="0" step="any" value="25">
+                <small>The hourly wage on the paycheck, before anything is added.</small>
+              </div>
+              <div class="tool-field-row">
+                <div class="tool-field">
+                  <label for="lb-fica">Employer FICA (%)</label>
+                  <input id="lb-fica" type="number" min="0" step="any" value="7.65">
+                  <small>Social Security + Medicare. Set by federal law — 7.65% today.</small>
+                </div>
+                <div class="tool-field">
+                  <label for="lb-futa">FUTA, effective (%)</label>
+                  <input id="lb-futa" type="number" min="0" step="any" value="0.6">
+                  <small>Federal unemployment after the usual state credit, on the first $7,000 of wages.</small>
+                </div>
+              </div>
+              <div class="tool-field-row">
+                <div class="tool-field">
+                  <label for="lb-suta">State unemployment (%)</label>
+                  <input id="lb-suta" type="number" min="0" step="any" value="2.7">
+                  <small>Your state's rate on its wage base. New employers often start near this — use your own notice.</small>
+                </div>
+                <div class="tool-field">
+                  <label for="lb-comp">Workers comp (%)</label>
+                  <input id="lb-comp" type="number" min="0" step="any" value="10">
+                  <small>Priced by class code and your modifier. Roofing can run several times this; use your policy's rate.</small>
+                </div>
+              </div>
+              <div class="tool-field-row">
+                <div class="tool-field">
+                  <label for="lb-gl">General liability (% of wages)</label>
+                  <input id="lb-gl" type="number" min="0" step="any" value="2.5">
+                  <small>Your GL premium spread over payroll — an allocation, so burden can carry it per hour.</small>
+                </div>
+                <div class="tool-field">
+                  <label for="lb-benefits">Benefits ($/hr)</label>
+                  <input id="lb-benefits" type="number" min="0" step="any" value="1.50">
+                  <small>Health, paid time off, retirement — the yearly cost divided by hours worked.</small>
+                </div>
+              </div>
+              <div class="tool-field">
+                <label for="lb-hours">Paid hours per year</label>
+                <input id="lb-hours" type="number" min="1" step="any" value="2080">
+                <small>2,080 is 40 hours a week, 52 weeks — the standard full-time year.</small>
+              </div>
+            </form>
+            <div class="tool-results" aria-live="polite">
+              <h3>The true cost</h3>
+              <div class="result-row hero-result"><span>True cost per hour</span><strong id="lb-out-total">$0</strong></div>
+              <div class="result-row"><span>Labor burden per hour</span><strong id="lb-out-burden">$0</strong></div>
+              <div class="result-row"><span>Burden as % of the wage</span><strong id="lb-out-pct">0%</strong></div>
+              <div class="result-row"><span>One employee, all-in, per year</span><strong id="lb-out-annual">$0</strong></div>
+              <div class="result-row"><span>Of which burden, per year</span><strong id="lb-out-annual-burden">$0</strong></div>
+              <p class="tool-note">Every percentage here is an editable input, not a promise — only FICA is fixed by law, and even it is a field. The comp and unemployment defaults are illustrations. Price real work with the rates from your own policy and your own state notice.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section story">
+      <div class="shell">
+        <div class="section-heading">
+          <p class="section-label">The anatomy</p>
+          <h2>Where the extra third comes from.</h2>
+        </div>
+        <div class="steps-grid">
+          <article class="step-card">
+            <span class="step-number">1</span>
+            <h3>Payroll taxes</h3>
+            <p>FICA at 7.65% is owed on essentially every wage dollar, and unemployment taxes ride on the first slice of each employee's year. Together they are the burden nobody negotiates — roughly 11% before insurance enters the picture.</p>
+          </article>
+          <article class="step-card">
+            <span class="step-number">2</span>
+            <h3>Workers comp, the wild card</h3>
+            <p>Comp is priced on the risk of the work and your claims history, so it ranges from a few percent for low-risk finish work to rates that rival the wage itself on a roof. It is the single biggest reason two companies with the same wage have different real costs.</p>
+          </article>
+          <article class="step-card">
+            <span class="step-number">3</span>
+            <h3>Insurance and benefits</h3>
+            <p>Liability premiums, health contributions, paid days off, retirement match — real money that never appears in the wage line. Spread across the hours actually worked, they belong in the hourly cost, not in a year-end surprise.</p>
+          </article>
+        </div>
+        <p class="lead" style="margin-top: 30px;">Worked example, using the defaults above: a <strong>$25.00</strong> wage carries 7.65% FICA ($1.91), 0.6% FUTA ($0.15), 2.7% state unemployment ($0.68), 10% workers comp ($2.50), 2.5% liability ($0.63), and $1.50 of benefits — a burden of <strong>$7.36 an hour, or 29.5% on top of the wage</strong>. The true cost is <strong>$32.36 an hour</strong>, and one employee costs <strong>$67,314 a year</strong> at 2,080 hours — $15,314 of it burden. Bill that employee's time out at anything built on “$25 plus a little” and the little is already spent.</p>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="shell">
+        <div class="detail-grid">
+          <div class="detail-block">
+            <p class="section-label">The classic mistake</p>
+            <h2>Pricing labor at the wage.</h2>
+            <p>It happens because the wage is the number in your head when you shake hands on the hire. But every estimate priced at the wage quietly donates the burden — around $7 an hour on a $25 wage — from margin to the client. On a two-person crew working a full season, that donation runs into five figures. The <a href="/job-pricing-calculator">job pricing calculator</a> takes the burdened rate as its labor input for exactly this reason.</p>
+          </div>
+          <div class="detail-block">
+            <p class="section-label">Burden is not overhead</p>
+            <h2>Two different buckets, both real.</h2>
+            <p>Burden attaches to a person: it scales with wages and stops when they do. Overhead attaches to the business: the truck, the shop, the software, the licenses — owed whether anyone clocks in or not. The <a href="/hourly-rate-calculator">hourly rate calculator</a> combines both — burden inside the labor cost, overhead spread across billable hours — to reach the rate an hour must actually sell for.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section story ">
+      <div class="shell">
+        <div class="section-heading">
+          <p class="section-label">Common questions</p>
+          <h2>Labor burden, answered.</h2>
+        </div>
+        <div class="faq-lite">
+          <div>
+            <h3>What is labor burden?</h3>
+            <p>Everything an employee costs on top of the wage: employer payroll taxes, unemployment insurance, workers comp, liability insurance, and benefits like health coverage, paid time off, and retirement contributions. Burden is usually expressed as a percentage of the wage or as extra dollars per hour.</p>
+          </div>
+          <div>
+            <h3>How much does an employee really cost beyond the wage?</h3>
+            <p>For most small contractors, burden adds roughly 20% to 40% on top of the wage, with workers comp doing most of the damage in the riskier trades. A $25 wage at a 29.5% burden costs $32.36 an hour before the truck, the tools, or any overhead — which is why pricing labor at the wage loses money quietly.</p>
+          </div>
+          <div>
+            <h3>What is the employer FICA rate?</h3>
+            <p>7.65% of wages — 6.2% for Social Security on wages up to the annual wage base, plus 1.45% for Medicare on all wages. It is the one line in this calculator set by federal law rather than by your state, your insurer, or your choices, and it is editable here in case you are reading this after a change.</p>
+          </div>
+          <div>
+            <h3>Why does workers comp vary so much?</h3>
+            <p>Because it is priced by class code — the risk of the work itself. Roofing and framing carry rates many times higher than finish carpentry or painting, and your experience modifier moves the number again. Treat the default here as an illustration and replace it with the rate on your own policy before you price anything.</p>
+          </div>
+          <div>
+            <h3>Should I bill clients at the burdened cost?</h3>
+            <p>The burdened cost is your floor for labor, not your billing rate. Your billing rate also has to carry overhead and profit across the hours you can actually bill. Build the burden here, then run it through the hourly rate calculator to see what an hour has to sell for.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+    <section class="section related">
+      <div class="shell">
+        <div class="section-heading">
+          <p class="section-label">Keep exploring</p>
+          <h2>Put the true cost to work.</h2>
+        </div>
+        <div class="related-grid">
+          <a class="related-card" href="/job-pricing-calculator">
+            <span>Free tool</span>
+            <strong>Job pricing calculator</strong>
+            <p>Price a whole job from the burdened rate — labor, materials, markup, profit.</p>
+          </a>
+          <a class="related-card" href="/hourly-rate-calculator">
+            <span>Free tool</span>
+            <strong>Hourly rate calculator</strong>
+            <p>Add overhead and profit across your billable hours to get the rate to charge.</p>
+          </a>
+          <a class="related-card" href="/markup-vs-margin-calculator">
+            <span>Free tool</span>
+            <strong>Markup vs margin calculator</strong>
+            <p>Make sure the profit on top of cost is the profit you actually meant.</p>
+          </a>
+        </div>
+      </div>
+    </section>
+    <section class="section">
+      <div class="shell">
+        <div class="section-heading narrow">
+          <p class="section-label">One more step</p>
+          <h2>Know the cost of every hour you sell.</h2>
+        </div>
+        <p class="lead">Crewkat keeps the crew, the hours, and the job in one place — clock-ins on the job record, costs where the <a href="/invoicing">invoice</a> is built. When the hours and the money live together, the true cost of a job stops being a year-end discovery.</p>
+      </div>
+    </section>
+
+    <section class="final-cta">
+      <div class="shell final-cta-inner">
+        <div>
+          <p class="section-label">Less admin. More building.</p>
+          <h2>Price labor at what it costs.</h2>
+        </div>
+        <a class="button button-light" href="/app">Start free <span aria-hidden="true">→</span></a>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="shell footer-inner">
+      <a class="brand" href="/" aria-label="Crewkat home">
+        <span class="brand-mark" aria-hidden="true">C</span>
+        <span>Crewkat</span>
+      </a>
+      <nav aria-label="Footer navigation">
+        <a href="/invoicing">Invoicing</a>
+        <a href="/estimates">Estimates</a>
+        <a href="/contracts">Contracts</a>
+        <a href="/jobs">Jobs</a>
+        <a href="/clients">Clients</a>
+        <a href="/marketplace">Marketplace</a>
+        <a href="/office-tour">Office</a>
+        <a href="/pricing">Pricing</a>
+        <a href="/tools">Tools</a>
+        <a href="/free-tools">Free tools</a>
+        <a href="/paperwork">Paperwork</a>
+        <a href="/privacy">Privacy</a>
+        <a href="/app">Log in</a>
+      </nav>
+      <p>© 2026 Crewkat</p>
+    </div>
+  </footer>
+
+</body>
+</html>
