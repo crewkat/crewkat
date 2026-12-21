@@ -257,7 +257,7 @@ fieldset { padding: 0; border: 0; }
 .pair-form > input { min-height: 42px; padding: 8px 10px; }
 .pair-picker select { width: 100%; min-height: 42px; padding: 8px; margin-top: 4px; }
 .portal-v2-pairs { display: grid; gap: 14px; margin-bottom: 14px; }
-.photo-card { overflow: hidden; border-radius: 11px; background: var(--surface); box-shadow: 0 2px 12px rgba(14,24,22,.07); }
+.photo-card { overflow: hidden; border-radius: 11px; background: var(--surface); }
 .photo-card img { display: block; width: 100%; aspect-ratio: 4/3; object-fit: cover; background: var(--surface-2); }
 .photo-fields { display: grid; grid-template-columns: minmax(0,1fr) 105px 42px; gap: 8px; padding: 10px; }
 .photo-fields input, .photo-fields select { min-height: 42px; padding: 8px 10px; }
@@ -2464,7 +2464,7 @@ html[data-theme="dark"] .tool-status.pro { color: #ffd580 !important; background
 /* Design overhaul (Danny 2026-10-12): panel controls live in floating
    cards with the Tools-page treatment — 16px rounding, whisper border,
    soft two-layer shadow — instead of bare rows on a bordered slab. */
-.custom-card{border:1px solid color-mix(in srgb,var(--border) 45%,transparent);border-radius:16px;background:var(--surface);box-shadow:0 1px 2px rgba(23,26,28,.05),0 8px 20px rgba(23,26,28,.05);padding:11px 12px;margin-bottom:10px;}
+.custom-card{border:1px solid color-mix(in srgb,var(--border) 45%,transparent);border-radius:16px;background:var(--surface);padding:11px 12px;margin-bottom:10px;}
 .custom-card .custom-check-row,.custom-card .custom-nav-row,.custom-card .control-row{padding-inline:0;}
 .custom-card .custom-check-row:last-child,.custom-card .custom-nav-row:last-child,.custom-card .control-row:last-child{border-bottom:0;}
 .logo-custom-grid .custom-card,.custom-options .custom-card{margin-bottom:0;}
@@ -2908,7 +2908,7 @@ html[data-theme="dark"] .tool-status.pro { color: #ffd580 !important; background
 .home-header-actions { display: flex; align-items: center; gap: 4px; }
 .home-avatar { width: 42px; height: 42px; display: grid; place-items: center; flex: 0 0 auto; border: 0; border-radius: 50%; background: #1a2433; color: #fff; font-size: 14px; font-weight: 850; box-shadow: 0 3px 10px rgba(23,31,43,.16); }
 /* b12: denser hero — same dark navy card, less air around it. */
-.home-summary-card { position: relative; overflow: hidden; display: grid; gap: 3px; margin: 4px 0 14px; padding: 16px; border-radius: 18px; background: #1a2433; color: #fff; box-shadow: 0 12px 30px rgba(26,36,51,.18); }
+.home-summary-card { position: relative; overflow: hidden; display: grid; gap: 3px; margin: 4px 0 14px; padding: 16px; border-radius: 18px; background: #1a2433; color: #fff; }
 /* Home render: subtle construction line-art on the right of the hero card. */
 .home-summary-art { position: absolute; top: 0; right: 0; bottom: 0; width: 46%; height: 100%; opacity: .5; background: none; border: none; padding: 0; margin: 0; cursor: pointer; }
 .home-summary-art svg { width: 100%; height: 100%; pointer-events: none; }
@@ -3280,7 +3280,7 @@ button { transition: transform .12s ease, background-color .15s ease, border-col
 .market-card-main { border-radius:0; overflow:visible; background:transparent; border:0; box-shadow:none; }
 .market-card-photo { border-radius: 0; }
 .alerts-list li, .client-history button { border-radius: 14px; box-shadow: 0 1px 3px rgba(15,23,42,.05); }
-.home-job-card, .home-summary-card, .invoice-line-card { border-radius: 16px; box-shadow: 0 1px 4px rgba(15,23,42,.06); }
+.home-job-card, .home-summary-card, .invoice-line-card { border-radius: 16px; }
 
 /* ---- 12. Micro-interactions: press feedback ---- */
 button { -webkit-tap-highlight-color: transparent; }
@@ -3813,7 +3813,7 @@ button { -webkit-tap-highlight-color: transparent; }
 @keyframes timeline-enter { from { opacity: 0; transform: translateX(-10px); } to { opacity: 1; transform: none; } }
 .timeline-enter { animation: timeline-enter .38s cubic-bezier(.3,.9,.35,1) both; }
 
-.activation-card { margin: 12px 16px 0; padding: 14px; border-radius: 18px; background: var(--surface); border: 1px solid var(--border, rgba(0,0,0,.08)); box-shadow: 0 6px 22px rgba(0,0,0,.07); }
+.activation-card { margin: 12px 16px 0; padding: 14px; border-radius: 18px; background: var(--surface); border: 1px solid var(--border, rgba(0,0,0,.08)); }
 .activation-card header { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
 .activation-card header strong { display: block; font-size: 15px; }
 .activation-card header small { color: var(--dim); font-size: 12.5px; }
@@ -4571,7 +4571,7 @@ select.ck-btn-sm { appearance: auto; width: auto; flex: 0 0 auto; }
 .client-doc-open-btn { display: inline-flex; align-items: center; justify-content: center; margin: 10px 0 2px; text-decoration: none; }
 /* Phase 2 (client link polish): server-rasterized pages sit in a floating
    document card; toolbar actions are compact icon+label buttons (~44px). */
-.client-doc-card { background: #fff; border: 1px solid color-mix(in srgb, var(--border) 45%, transparent); border-radius: 16px; box-shadow: 0 1px 2px rgba(23,26,28,.05), 0 10px 24px rgba(23,26,28,.06); padding: 10px; margin: 12px 0; }
+.client-doc-card { background: #fff; border: 1px solid color-mix(in srgb, var(--border) 45%, transparent); border-radius: 16px; padding: 10px; margin: 12px 0; }
 .client-doc-card .pdf-pages { margin: 0; gap: 10px; }
 .client-doc-card .pdf-pages img { width: 100%; height: auto; display: block; border: 1px solid var(--border); border-radius: 5px; cursor: zoom-in; }
 .client-doc-zoom-hint { margin: 8px 2px 0; text-align: center; color: var(--dim); font-size: 12px; }
@@ -5552,22 +5552,36 @@ body > .document-overlay.customize-overlay { z-index: 200; }
     --shadow-btn: 0 1px 2px rgba(0,0,0,.45), 0 4px 12px rgba(0,0,0,.35);
   }
 }
-/* Cards: articles in pages + any *-card surface (badges excluded).
-   Marketplace listing cards + the Featured Pro banner stay FLAT (Danny
-   2026-12-20, second report): the old .market-card{box-shadow:none} at
-   (0,1,0) silently lost to this rule — .page article is (0,1,1) and the
-   [class*=card] branch is (0,3,0) — so the cards kept var(--shadow-soft)
-   even after the shadow was "removed" from .market-card. The exclusions
-   below are wrapped in :where() so they add ZERO specificity: this rule
-   keeps exactly its old strength for every other surface (home cards,
-   client/invoice rows, doc-line cards, selected-bid articles, …), and
-   only the market-card family + champion banner drop out of it. */
-.page article:not(:where(.market-card)),
-[class*="card"]:not(.card-badges):not(.pa-card-head):not(:where([class*="market-card"])):not(:where(.market-champion-card)),
-.quote-chase-card,
-.ck-invoice-row,
-.client-row,
-.market-row{
+/* Cards: any *-card surface (badges excluded) gets the soft shadow —
+   EXCEPT the flat content-card families excluded below. Danny's standing
+   direction (2026-12-20 Marketplace, 2026-12-21 job screens): content
+   cards sit FLAT with hairline borders; shadows are only for floating
+   surfaces (sheets, dialogs, the FAB, the bottom nav).
+   History: 9e94e1d's .market-card{box-shadow:none} (0,1,0) silently lost
+   to this rule's (0,3,0). e2674e3 then excluded the market family via
+   :not(:where(...)) — correct in source, but the production bundle's
+   CSS pipeline merges this rule with the other shadow-soft rules and
+   DROPS :not(:where(...)) clauses: the shipped CSS (verified in dist,
+   Dec 21) had the bare pre-fix selector, so market cards were never
+   actually flat in production. The exclusions below therefore use
+   plain :not() / :not([class*=...]) forms, which survive the pipeline
+   (verified in the built bundle + computed-style probes, light + dark).
+   The old `.page article` branch and the .quote-chase-card /
+   .ck-invoice-row / .client-row / .market-row branches are GONE: every
+   page article and list row is a content surface and stays flat, and
+   .tool-records article.selected-bid keeps its own inset accent ring
+   (its (0,2,1) rule no longer competes with this one). Deliberately
+   NOT excluded, so they keep var(--shadow-soft) from this rule:
+   .doc-line-card (line cards inside the floating document editor
+   sheets) and .onboarding-card (centered modal-style card). Their own
+   bespoke shadows were also removed where a family went flat
+   (.photo-card, .custom-card, .home-summary-card, .activation-card,
+   .job-client-card, .client-doc-card, .card-payments-section, and the
+   .home-job-card/.home-summary-card/.invoice-line-card group rule) so
+   nothing resurfaces once the catch-all lets go. .quote-chase-card
+   and .automation-card fall back to their own bespoke 1px hairline
+   shadows (0 1px 2px at 8%) — border-grade, kept deliberately. */
+[class*="card"]:not(.card-badges):not(.pa-card-head):not(.card):not(.dispatch-day-cards):not([class*="market-card"]):not([class*="marketplace-card"]):not([class*="champion-card"]):not([class*="fin-card"]):not([class*="panel-card"]):not([class*="photo-card"]):not([class*="photo-pair-card"]):not([class*="crew-day-card"]):not([class*="crew-cards"]):not([class*="bid-card"]):not([class*="dispatch-card"]):not([class*="job-card"]):not([class*="job-client-card"]):not([class*="job-progress-card"]):not([class*="next-step-card"]):not([class*="home-summary-card"]):not([class*="home-attention-card"]):not([class*="home-invoice-card"]):not([class*="glance-card"]):not([class*="custom-card"]):not([class*="custom-default-card"]):not([class*="customize-preview-card"]):not([class*="auto-backup-card"]):not([class*="payments-connect-card"]):not([class*="billing-plan-card"]):not([class*="founding-card"]):not([class*="merge-client-card"]):not([class*="profit-card"]):not([class*="automation-card"]):not([class*="activation-card"]):not([class*="b06-money-card"]):not([class*="client-card"]):not([class*="client-doc-card"]):not([class*="completion-summary-card"]):not([class*="doc-month-card"]):not([class*="equipment-card"]):not([class*="po-card"]):not([class*="pro-feature-card"]):not([class*="quote-card"]):not([class*="quote-chase"]):not([class*="tool-card"]):not([class*="portal-v2"]):not([class*="pa-card"]):not([class*="outcome-card"]):not([class*="request-card"]):not([class*="onmyway-card"]):not([class*="celebration-card"]):not([class*="ck-compact-card"]):not([class*="document-preview-card"]):not([class*="card-payments"]):not([class*="card-brand"]):not([class*="card-fee"]):not([class*="invoice-line-card"]){
   box-shadow: var(--shadow-soft);
 }
 /* Sheets, modals, popups, dialogs lift off the page. */
@@ -5986,7 +6000,7 @@ a.portal-v2-doc-row:hover { border-color: var(--accent); }
    borders, 8px+ radius, orange accent — matches the app design language. */
 
 /* Point 3: merged client + job-info card (tap-to-expand). */
-.job-client-card { margin:12px 0 0; border:1px solid var(--border); border-radius:16px; background:var(--surface); box-shadow:0 5px 18px color-mix(in srgb,var(--text) 6%,transparent); overflow:hidden; }
+.job-client-card { margin:12px 0 0; border:1px solid var(--border); border-radius:16px; background:var(--surface); overflow:hidden; }
 .job-client-card-top { display:flex; align-items:stretch; }
 .job-client-pick { flex:1 1 auto; min-width:0; display:grid; gap:3px; padding:12px 4px 12px 14px; border:0; background:transparent; color:var(--text); text-align:left; cursor:pointer; }
 .job-client-pick strong { font-size:1rem; }
@@ -7040,7 +7054,7 @@ button.ba-tool-row > svg { flex: none; color: var(--dim); transform: rotate(180d
    sibling cards on the invoice screen, with the 3px navy left edge
    kept; flat brand marks and plain-text PRO. The rows are self-styled
    (.cp-row / .cp-fee-row) so no shared row styling can box them. */
-.card-payments-section { margin: 12px 0; padding: 10px 14px; border: 1px solid var(--border); border-left: 3px solid var(--navy-700); border-radius: 16px; background: var(--surface); box-shadow: 0 1px 2px rgba(23, 26, 28, .05), 0 8px 20px rgba(23, 26, 28, .05); overflow: hidden; }
+.card-payments-section { margin: 12px 0; padding: 10px 14px; border: 1px solid var(--border); border-left: 3px solid var(--navy-700); border-radius: 16px; background: var(--surface); overflow: hidden; }
 .cp-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: 52px; background: transparent; cursor: pointer; }
 .cp-fee-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 40px; font-size: 13.5px; color: var(--text); background: transparent; cursor: pointer; }
 button.card-payments-nav { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: 52px; background: none; border: none; padding: 6px 0; font: inherit; color: inherit; text-align: left; cursor: pointer; }
