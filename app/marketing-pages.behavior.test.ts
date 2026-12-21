@@ -824,3 +824,82 @@ describe("SEO Phase D4 — alternative pages (2026-12-20)", () => {
     });
   }
 });
+
+describe("SEO Phase E — structured data, hub, internal linking (2026-12-20)", () => {
+  const jsonBlocks = (page: string) =>
+    [...page.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)].map((m) => JSON.parse(m[1]));
+  const stripTags = (t: string) => t.replace(/<[^>]+>/g, "").trim();
+
+  test("homepage SoftwareApplication: 3 offers + Play downloadUrl, no ratings", () => {
+    const blocks = jsonBlocks(HOME);
+    const app = blocks.find((b) => b["@type"] === "SoftwareApplication");
+    expect(app).toBeTruthy();
+    expect(app.operatingSystem).toContain("Android");
+    expect(app.downloadUrl).toBe("https://play.google.com/store/apps/details?id=com.crewkat.app");
+    expect(app.offers.map((o: any) => `${o.name}:${o.price}`)).toEqual(["Free:0", "Premium:19", "Founding Member:149"]);
+    expect(JSON.stringify(app)).not.toContain("aggregateRating");
+    expect(JSON.stringify(app)).not.toContain("review");
+  });
+
+  test("homepage FAQPage matches the visible accordion exactly", () => {
+    const faq = jsonBlocks(HOME).find((b) => b["@type"] === "FAQPage");
+    expect(faq).toBeTruthy();
+    const qs = [...HOME.matchAll(/data-faq-button>([^<]+)<span/g)].map((m) => m[1].trim());
+    const ans = [...HOME.matchAll(/<div class="faq-answer"[^>]*><p>([\s\S]*?)<\/p>/g)].map((m) => stripTags(m[1]));
+    expect(qs.length).toBeGreaterThanOrEqual(4);
+    expect(faq.mainEntity.map((q: any) => q.name)).toEqual(qs);
+    expect(faq.mainEntity.map((q: any) => q.acceptedAnswer.text)).toEqual(ans);
+  });
+
+  for (const slug of SLUGS.filter((s) => s !== "pricing")) {
+    test(`/${slug}: FAQPage JSON-LD matches its visible faq-lite`, () => {
+      const page = html(slug);
+      const faq = jsonBlocks(page).find((b) => b["@type"] === "FAQPage");
+      expect(faq).toBeTruthy();
+      const lite = page.slice(page.indexOf('class="faq-lite"'));
+      const visible = [...lite.matchAll(/<h3>([\s\S]*?)<\/h3>\s*<p>([\s\S]*?)<\/p>/g)].map((m) => [stripTags(m[1]), stripTags(m[2])]);
+      expect(visible.length).toBeGreaterThanOrEqual(3);
+      expect(faq.mainEntity.map((q: any) => q.name)).toEqual(visible.map((v) => v[0]));
+      expect(faq.mainEntity.map((q: any) => q.acceptedAnswer.text)).toEqual(visible.map((v) => v[1]));
+    });
+  }
+
+  test("breadcrumbs ride the new page families", () => {
+    const samples: Array<[string, string]> = [
+      [readFileSync(join(MKT, "for", "landscaping.html"), "utf8"), "https://www.crewkat.com/for/landscaping"],
+      [readFileSync(join(MKT, "compare", "joist.html"), "utf8"), "https://www.crewkat.com/compare/joist"],
+      [readFileSync(join(MKT, "hourly-rate-calculator.html"), "utf8"), "https://www.crewkat.com/hourly-rate-calculator"],
+      [readFileSync(join(MKT, "templates", "invoice-template.html"), "utf8"), "https://www.crewkat.com/templates/invoice-template"],
+      [readFileSync(join(MKT, "free-tools.html"), "utf8"), "https://www.crewkat.com/free-tools"],
+    ];
+    for (const [page, url] of samples) {
+      const crumbs = jsonBlocks(page).find((b) => b["@type"] === "BreadcrumbList");
+      expect(crumbs).toBeTruthy();
+      const items = crumbs.itemListElement;
+      expect(items[0].item).toBe("https://www.crewkat.com/");
+      expect(items[items.length - 1].item).toBe(url);
+      expect(items.map((i: any) => i.position)).toEqual(items.map((_: any, i: number) => i + 1));
+    }
+  });
+
+  test("/free-tools hub: route, page, links to every tool and template", () => {
+    expect(SERVER).toContain('urlPath === "/free-tools"');
+    const page = readFileSync(join(MKT, "free-tools.html"), "utf8");
+    expect(page).toContain("<title>Free Contractor Tools — Calculators, Invoice Generator & Templates | Crewkat</title>");
+    expect(page.match(/<h1[\s>]/g)?.length).toBe(1);
+    expect(page).toContain('<link rel="canonical" href="https://www.crewkat.com/free-tools">');
+    expect(wordCount(page)).toBeGreaterThanOrEqual(520);
+    for (const href of ["/hourly-rate-calculator", "/markup-vs-margin-calculator", "/concrete-calculator",
+      "/paint-calculator", "/flooring-calculator", "/invoice-generator", "/templates/invoice-template",
+      "/templates/estimate-template", "/templates/change-order-template", "/templates/work-order-template", "/tools"]) {
+      expect(page).toContain(`href="${href}"`);
+    }
+    expect(SITEMAP).toContain("<loc>https://www.crewkat.com/free-tools</loc>");
+  });
+
+  test("every marketing footer links the free-tools hub", () => {
+    for (const slug of SLUGS) expect(html(slug)).toContain('href="/free-tools"');
+    expect(HOME).toContain('href="/free-tools"');
+    expect(html("pricing")).toContain('href="/free-tools"');
+  });
+});
