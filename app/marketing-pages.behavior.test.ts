@@ -120,7 +120,7 @@ describe("pricing page: real prices + schema that matches the page", () => {
     expect(page).toContain("<strong>$0</strong>");
     expect(page).toContain("<strong>$19</strong>");
     expect(page).toContain("<strong>$149</strong>");
-    expect(page).toContain("3 documents a month");
+    expect(page).toContain("3 active jobs and 5 invoices a month");
     expect(page).toContain("first 100");
     expect(page).toContain("compare-table");
   });
@@ -249,9 +249,9 @@ describe("office marketing page (2026-11-01)", () => {
     for (const stage of ["Scheduled", "In Progress", "Punch List", "Complete", "Paid in Full"]) {
       expect(OFFICE).toContain(stage);
     }
-    // Pay Now shipped 2026-11-01 and is sold here as the Pro feature it is —
+    // Pay Now shipped 2026-11-01 and is sold here as the Premium feature it is —
     // but the phase-1 claim guards still hold verbatim on this page too.
-    expect(OFFICE).toContain("(Pro feature, connects through Stripe.)");
+    expect(OFFICE).toContain("(Premium feature, connects through Stripe.)");
     expect(OFFICE).not.toContain("AI receptionist");
     expect(OFFICE).not.toContain("Google Play");
     expect(OFFICE).not.toContain("App Store");
@@ -412,7 +412,7 @@ describe("trade-solution pages /for/<trade> (Item 4, 2026-11-01)", () => {
     test(`/for/${slug}: sells Pay Now + the Item 6 pricing strip, guarantee on Office only`, () => {
       const page = tradeHtml(slug);
       expect(page).toContain("Pay Now");
-      expect(page).toContain("(Pro feature, connects through Stripe.)");
+      expect(page).toContain("(Premium feature, connects through Stripe.)");
       expect(page).toContain("<strong>$19</strong>");
       expect(page).toContain("Crewkat Office");
       expect(page).toContain("<strong>$49</strong>");
