@@ -316,9 +316,9 @@ function ArAgingPanel() {
       {d ? (<>
         <div className="mini-stats" style={{ gridTemplateColumns: "repeat(4, 1fr)", marginBottom: 12 }}>
           <div><span>Current</span><strong>{formatMoney(d.buckets.current)}</strong></div>
-          <div><span>31–60 days</span><strong>{formatMoney(d.buckets.days30)}</strong></div>
-          <div><span>61–90 days</span><strong>{formatMoney(d.buckets.days60)}</strong></div>
-          <div><span>90+ days</span><strong>{formatMoney(d.buckets.days90Plus)}</strong></div>
+          <div><span>1–30 days overdue</span><strong>{formatMoney(d.buckets.days30)}</strong></div>
+          <div><span>31–60 days overdue</span><strong>{formatMoney(d.buckets.days60)}</strong></div>
+          <div><span>61+ days overdue</span><strong>{formatMoney(d.buckets.days90Plus)}</strong></div>
         </div>
         {overdueRows.length === 0 ? <div className="empty-state small"><p>Nothing overdue.</p></div> : (
           <table className="data-table"><thead><tr><th className="check-cell"></th><th>Invoice</th><th>Client</th><th className="num">Balance</th><th>Due</th><th>Overdue</th></tr></thead>
