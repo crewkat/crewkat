@@ -144,14 +144,26 @@ h1, h2, h3 { margin: 0; color: var(--navy-900); }
 .shell { display: flex; min-height: 100vh; }
 .sidebar {
   width: 232px; flex: 0 0 232px; background: var(--navy-900); color: #dbe5ee;
-  display: flex; flex-direction: column; position: sticky; top: 0; height: 100vh;
+  display: flex; flex-direction: column; position: sticky; top: 0; height: 100vh; height: 100dvh;
+  /* The nav scrolls INSIDE the navy column (see .nav): without internal
+     scrolling, a tall nav (Dashboard group expanded) overflowed the 100vh
+     box and its lower items painted past the navy background onto the page
+     (Danny's Dec 21 photo: Safety/Settings/Team/Admin washed out on white). */
+  overflow: hidden;
 }
-.brand { display: flex; align-items: center; gap: 11px; padding: 20px 18px 16px; }
+.brand { display: flex; align-items: center; gap: 11px; padding: 20px 18px 16px; flex: 0 0 auto; }
 .brand-logo { width: 38px; height: 38px; border-radius: 9px; background: #fff; padding: 3px; }
 .brand-words { display: flex; flex-direction: column; line-height: 1.1; }
 .brand-name { font-size: 18px; font-weight: 800; color: #fff; letter-spacing: -0.01em; }
 .brand-sub { font-size: 10.5px; font-weight: 700; letter-spacing: 0.28em; color: var(--accent); }
-.nav { display: flex; flex-direction: column; gap: 2px; padding: 6px 12px; flex: 1; }
+.nav {
+  display: flex; flex-direction: column; gap: 2px; padding: 6px 12px;
+  flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+  scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, 0.25) transparent;
+}
+.nav::-webkit-scrollbar { width: 8px; }
+.nav::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.18); border-radius: 99px; }
+.nav::-webkit-scrollbar-track { background: transparent; }
 .nav-item {
   display: flex; align-items: center; gap: 10px; padding: 9px 10px;
   border: none; border-radius: var(--radius-sm); background: transparent;
@@ -171,7 +183,7 @@ h1, h2, h3 { margin: 0; color: var(--navy-900); }
   margin: 18px 10px 6px; font-size: 10.5px; font-weight: 700;
   letter-spacing: 0.16em; text-transform: uppercase; color: #8298ad;
 }
-.sidebar-foot { padding: 14px 18px; border-top: 1px solid rgba(255, 255, 255, 0.08); }
+.sidebar-foot { padding: 14px 18px; border-top: 1px solid rgba(255, 255, 255, 0.08); flex: 0 0 auto; }
 .sidebar-foot .muted { color: #8298ad; }
 
 .main-column { flex: 1; min-width: 0; display: flex; flex-direction: column; }
