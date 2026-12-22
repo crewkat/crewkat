@@ -415,6 +415,49 @@
     calc();
   }
 
+  /* ---------------- Gravel calculator (batch 3) ---------------- */
+  const gvRoot = $("gv-tool");
+  if (gvRoot) {
+    const ids = ["gv-length", "gv-width", "gv-depth", "gv-waste", "gv-density"];
+    const els = Object.fromEntries(ids.map((i) => [i, $(i)]));
+    const calc = () => {
+      const cuFtRaw = num(els["gv-length"]) * num(els["gv-width"]) * (num(els["gv-depth"], 4) / 12);
+      const cuFt = cuFtRaw * (1 + Math.max(num(els["gv-waste"], 10), 0) / 100);
+      const yards = cuFt / 27;
+      const tons = yards * Math.max(num(els["gv-density"], 1.4), 0);
+      $("gv-out-tons").textContent = plain(tons, 1) + " tons";
+      $("gv-out-yards").textContent = plain(yards, 2) + " yd³";
+      $("gv-out-cuft").textContent = plain(cuFt, 1) + " ft³";
+      $("gv-out-bags").textContent = plain(Math.ceil(cuFt / 0.5), 0) + " bags";
+    };
+    ids.forEach((i) => { on(els[i], "input", calc); on(els[i], "change", calc); });
+    calc();
+  }
+
+  /* ---------------- Drywall calculator (batch 3) ---------------- */
+  const dwRoot = $("dw-tool");
+  if (dwRoot) {
+    const ids = ["dw-length", "dw-width", "dw-height", "dw-doors", "dw-windows", "dw-sheet"];
+    const els = Object.fromEntries(ids.map((i) => [i, $(i)]));
+    const ceilEl = $("dw-ceiling");
+    const calc = () => {
+      const L = num(els["dw-length"]), W = num(els["dw-width"]), H = num(els["dw-height"], 8);
+      let area = 2 * (L + W) * H;
+      if (ceilEl && ceilEl.checked) area += L * W;
+      area -= num(els["dw-doors"]) * 21 + num(els["dw-windows"]) * 15;
+      area = Math.max(area, 0);
+      const sheet = Math.max(num(els["dw-sheet"], 32), 1);
+      $("dw-out-area").textContent = plain(area, 0) + " sq ft";
+      $("dw-out-sheets").textContent = plain(Math.ceil(area / sheet), 0) + " sheets";
+      $("dw-out-waste").textContent = plain(Math.ceil((area * 1.1) / sheet), 0) + " sheets";
+      $("dw-out-compound").textContent = plain(area / 100, 1) + " gal";
+      $("dw-out-screws").textContent = plain(area / 200, 1) + " lb";
+    };
+    ids.forEach((i) => { on(els[i], "input", calc); on(els[i], "change", calc); });
+    on(ceilEl, "change", calc);
+    calc();
+  }
+
   /* ---------------- Document tools (invoice generator + templates) ---------------- */
   document.querySelectorAll("[data-doc-tool]").forEach((root) => {
     const type = root.getAttribute("data-doc-tool");
