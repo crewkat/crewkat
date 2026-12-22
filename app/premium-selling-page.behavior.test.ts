@@ -79,7 +79,7 @@ check("old flat checkmark wall removed", !appTsx.includes('className="upgrade-fe
 // --- Free vs Premium comparison ----------------------------------------------
 check("comparison renders", screen.includes('className="upgrade-compare"') && screen.includes('className="upgrade-compare-row"'));
 check("comparison title (en)", screen.includes('"Free vs Premium"') || screen.includes("Free vs Premium"));
-for (const label of ["Active jobs", "Invoices per month", "Marketplace listings", "Pro tools"]) {
+for (const label of ["Active jobs", "Invoices per month", "Marketplace listings", "Premium tools"]) {
   check(`comparison row: ${label}`, screen.includes(`label: "${label}"`));
 }
 check("comparison keeps free limits truthful", screen.includes('free: "3"') && screen.includes('free: "5"') && screen.includes('free: "Locked"'));
