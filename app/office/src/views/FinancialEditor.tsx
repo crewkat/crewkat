@@ -82,7 +82,7 @@ export function FinancialEditor({
   const [depositValue, setDepositValue] = useState("0");
   const [footnote, setFootnote] = useState(doc?.footnote ?? "");
   const [materials, setMaterials] = useState<MaterialItem[]>(doc && "materials" in doc ? doc.materials : []);
-  const [expiryDate, setExpiryDate] = useState(target.mode === "edit" && target.kind === "quote" ? target.doc.expiryDate : isoPlusDays(30));
+  const [expiryDate, setExpiryDate] = useState(target.mode === "edit" && target.kind === "quote" ? target.doc.expiryDate : "");
   const [invoiceNumber, setInvoiceNumber] = useState(target.mode === "edit" && target.kind === "invoice" ? target.doc.invoiceNumber : "");
   const [issueDate, setIssueDate] = useState(target.mode === "edit" && target.kind === "invoice" ? target.doc.issueDate : todayIso());
   const [dueDate, setDueDate] = useState(target.mode === "edit" && target.kind === "invoice" ? target.doc.dueDate : "");

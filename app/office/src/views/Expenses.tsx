@@ -137,6 +137,7 @@ export function ExpensesView({ canDelete, canExport }: { canDelete: boolean; can
           onSaved={() => { setShowForm(false); invalidate(); }}
         />
       ) : null}
+      <MileagePanel jobs={jobs} />
     </div>
   );
 }
@@ -271,6 +272,35 @@ function JobReceiptsPanel({ jobId }: { jobId: number }) {
         </button>
         {error ? <p className="inline-error">{error}</p> : null}
       </div>
+    </section>
+  );
+}
+
+/* Feature 12: Mileage log — trips + this month's total (getGrowthToolkit). */
+function MileagePanel({ jobs }: { jobs: { id: number; label: string }[] }) {
+  const qc = useQueryClient();
+  const q = useQuery({ queryKey: ["growth-toolkit"], queryFn: () => api.getGrowthToolkit({}) });
+  const [form, setForm] = useState({ tripDate: todayIso(), fromLocation: "", toLocation: "", miles: "", jobId: null as number | null, purpose: "" });
+  const [error, setError] = useState("");
+  const save = useMutation({ mutationFn: () => api.saveMileageTrip({ id: null, ...form }), onSuccess: () => { setForm({ tripDate: todayIso(), fromLocation: "", toLocation: "", miles: "", jobId: null, purpose: "" }); void qc.invalidateQueries({ queryKey: ["growth-toolkit"] }); }, onError: (e) => setError(cleanError(e)) });
+  const del = useMutation({ mutationFn: (id: number) => api.deleteMileageTrip({ id }), onSuccess: () => void qc.invalidateQueries({ queryKey: ["growth-toolkit"] }) });
+  const trips = q.data?.mileage ?? [];
+  return (
+    <section className="panel" style={{ marginTop: 16 }}>
+      <div className="panel-head"><h2>Mileage log</h2><span className="muted">This month: {(q.data?.monthlyMileage ?? 0).toFixed(1)} miles</span></div>
+      {error ? <p className="inline-error">{error}</p> : null}
+      {trips.length === 0 ? <div className="empty-state small"><p>No trips logged yet.</p></div> : (
+        <ul className="feed-list">{trips.slice(0, 25).map((t) => (<li key={t.id} className="feed-item"><div className="feed-main"><span className="feed-title">{t.fromLocation || "—"} → {t.toLocation || "—"}</span><span className="feed-meta">{formatDate(t.tripDate)} · {t.purpose || "Trip"}{t.jobName ? ` · ${t.jobName}` : ""}</span></div><span className="feed-amount">{t.miles} mi</span><button type="button" className="link-btn" onClick={() => del.mutate(t.id)}>Delete</button></li>))}</ul>
+      )}
+      <div className="form-grid" style={{ marginTop: 10 }}>
+        <label className="field"><span>Date</span><input type="date" value={form.tripDate} onChange={(e) => setForm({ ...form, tripDate: e.target.value })} /></label>
+        <label className="field"><span>Miles</span><input value={form.miles} inputMode="decimal" onChange={(e) => setForm({ ...form, miles: e.target.value })} /></label>
+        <label className="field"><span>From</span><input value={form.fromLocation} onChange={(e) => setForm({ ...form, fromLocation: e.target.value })} /></label>
+        <label className="field"><span>To</span><input value={form.toLocation} onChange={(e) => setForm({ ...form, toLocation: e.target.value })} /></label>
+        <label className="field"><span>Job</span><select value={form.jobId ?? ""} onChange={(e) => setForm({ ...form, jobId: e.target.value ? Number(e.target.value) : null })}><option value="">General</option>{jobs.map((j) => <option key={j.id} value={j.id}>{j.label}</option>)}</select></label>
+        <label className="field"><span>Purpose</span><input value={form.purpose} onChange={(e) => setForm({ ...form, purpose: e.target.value })} /></label>
+      </div>
+      <div className="modal-actions"><button type="button" className="btn btn-primary btn-small" disabled={!form.miles.trim() || save.isPending} onClick={() => save.mutate()}>Log trip</button></div>
     </section>
   );
 }

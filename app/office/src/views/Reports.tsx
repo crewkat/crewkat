@@ -1,7 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { api } from "../api";
-import { downloadBase64, formatMoney } from "../utils";
+import { downloadBase64, formatMoney, todayIso } from "../utils";
+import { useTerms } from "../components/useTerms";
 
 /**
  * Reports home in Office (parity item 12). The phone's Reports screen
@@ -23,6 +24,11 @@ export function ReportsView() {
   const [year, setYear] = useState(now.getFullYear());
   const taxQuery = useQuery({ queryKey: ["tax-export", year], queryFn: () => api.getTaxExport({ year }) });
   const toolkitQuery = useQuery({ queryKey: ["growth-toolkit"], queryFn: () => api.getGrowthToolkit({}) });
+  const expansionQuery = useQuery({ queryKey: ["expansion"], queryFn: () => api.getExpansionSuite({ today: todayIso() }) });
+  const profitQuery = useQuery({ queryKey: ["profitability"], queryFn: () => api.getProfitabilityOverview({}), retry: false });
+  const clvQuery = useQuery({ queryKey: ["client-value"], queryFn: () => api.getClientValueReport({}), retry: false });
+  const terms = useTerms();
+  const lossLabels: Record<string, string> = { price: "Price", timing: "Timing", competitor: "Went with a competitor", no_response: "No response", other: "Other" };
   const rows: TaxRow[] = taxQuery.data?.rows ?? [];
   const estimateActual = toolkitQuery.data?.estimateActual ?? [];
 
@@ -54,7 +60,7 @@ export function ReportsView() {
       <div className="view-head">
         <div>
           <h1>Reports</h1>
-          <p className="view-sub">Tax summary and estimate-vs-actual — the reports the phone has carried, now on the desktop.</p>
+          <p className="view-sub">Tax summary, {terms.singular}-vs-actual, win/loss, profitability and client value.</p>
         </div>
         <div className="head-controls">
           <select value={year} onChange={(e) => setYear(Number(e.target.value))} aria-label="Tax year">
@@ -100,7 +106,7 @@ export function ReportsView() {
       </section>
 
       <section className="panel table-panel">
-        <h3 className="panel-title">Estimate vs actual</h3>
+        <h3 className="panel-title">{terms.Singular} vs actual</h3>
         {toolkitQuery.isLoading ? <div className="view-loading">Loading…</div> : null}
         {!toolkitQuery.isLoading && estimateActual.length === 0 ? <p className="muted">No jobs with estimates or invoices yet.</p> : null}
         {estimateActual.length > 0 ? (
@@ -121,6 +127,35 @@ export function ReportsView() {
               ))}
             </tbody>
           </table>
+        ) : null}
+      </section>
+      <section className="panel table-panel">
+        <h3 className="panel-title">Win / loss — lost {terms.plural} by reason</h3>
+        {expansionQuery.isLoading ? <div className="view-loading">Loading…</div> : null}
+        {(expansionQuery.data?.lossReport ?? []).every((r) => r.count === 0) && !expansionQuery.isLoading ? <div className="empty-state small"><p>No lost {terms.plural} recorded yet.</p></div> : null}
+        {(expansionQuery.data?.lossReport ?? []).some((r) => r.count > 0) ? (
+          <table className="data-table"><thead><tr><th>Reason</th><th className="num">Lost</th><th className="num">Value lost</th></tr></thead>
+          <tbody>{(expansionQuery.data?.lossReport ?? []).map((r) => (<tr key={r.reason}><td>{lossLabels[r.reason] ?? r.reason}</td><td className="num">{r.count}</td><td className="num">{formatMoney(r.value)}</td></tr>))}</tbody></table>
+        ) : null}
+      </section>
+
+      <section className="panel table-panel">
+        <h3 className="panel-title">Job profitability ranking</h3>
+        {profitQuery.isLoading ? <div className="view-loading">Loading…</div> : null}
+        {profitQuery.isError ? <div className="empty-state small"><p>Profitability ranking arrives with the server update.</p></div> : null}
+        {(profitQuery.data?.jobs ?? []).length > 0 ? (
+          <table className="data-table"><thead><tr><th>Job</th><th>Client</th><th className="num">Contract</th><th className="num">Costs</th><th className="num">Margin</th><th className="num">Margin %</th><th></th></tr></thead>
+          <tbody>{[...(profitQuery.data?.jobs ?? [])].sort((a, b) => a.marginPercent - b.marginPercent).map((j) => (<tr key={j.jobId}><td>{j.title}</td><td>{j.clientName}</td><td className="num">{formatMoney(j.contractTotal)}</td><td className="num">{formatMoney(j.costsTotal)}</td><td className="num">{formatMoney(j.margin)}</td><td className="num">{j.marginPercent.toFixed(1)}%</td><td>{j.costAlert ? <span className="status-pill overdue">Cost alert</span> : null}</td></tr>))}</tbody></table>
+        ) : null}
+      </section>
+
+      <section className="panel table-panel">
+        <h3 className="panel-title">Client lifetime value &amp; referrals</h3>
+        {clvQuery.isLoading ? <div className="view-loading">Loading…</div> : null}
+        {clvQuery.isError ? <div className="empty-state small"><p>Client value report arrives with the server update.</p></div> : null}
+        {(clvQuery.data?.clients ?? []).length > 0 ? (
+          <table className="data-table"><thead><tr><th>Client</th><th className="num">Revenue</th><th className="num">Jobs</th><th className="num">Invoices</th><th>Repeat</th><th>Referred by</th></tr></thead>
+          <tbody>{(clvQuery.data?.clients ?? []).map((c) => (<tr key={c.clientId}><td>{c.name}</td><td className="num">{formatMoney(c.revenue)}</td><td className="num">{c.jobsCount}</td><td className="num">{c.invoiceCount}</td><td>{c.repeat ? <span className="status-pill done">Repeat</span> : "—"}</td><td>{c.referredByName ?? "—"}</td></tr>))}</tbody></table>
         ) : null}
       </section>
     </div>

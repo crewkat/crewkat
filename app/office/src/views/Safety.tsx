@@ -10,7 +10,7 @@ import {
   type SafetySession,
   type SafetyTalk,
 } from "../types";
-import { cleanError, downloadBase64, fileToBase64, formatDate } from "../utils";
+import { cleanError, downloadBase64, fileToBase64, formatDate, todayIso } from "../utils";
 
 /**
  * Safety (0096, SimplySub steals Item 3 — OFFICE ONLY): toolbox-talk
@@ -53,6 +53,7 @@ export function SafetyView({ canManage }: { canManage: boolean }) {
 
   const talksQuery = useQuery({ queryKey: ["safety-talks"], queryFn: () => api.listSafetyTalks({}) });
   const dashboardQuery = useQuery({ queryKey: ["safety-dashboard"], queryFn: () => api.getSafetyDashboard({}) });
+  const fieldIntelQuery = useQuery({ queryKey: ["field-intel"], queryFn: () => api.getFieldIntelligence({ today: todayIso(), periodStart: todayIso(), periodEnd: todayIso() }), retry: false });
   const sessionsQuery = useQuery({
     queryKey: ["safety-sessions", jobFilter, memberFilter],
     queryFn: () => api.listSafetySessions({ jobId: jobFilter, memberUserId: memberFilter }),
@@ -152,6 +153,12 @@ export function SafetyView({ canManage }: { canManage: boolean }) {
             ))}
           </>
         ) : null}
+      </section>
+      <section className="panel" style={{ marginTop: 16 }}>
+        <div className="panel-head"><h2>Incident log</h2>{fieldIntelQuery.data ? <span className="muted">{fieldIntelQuery.data.safetyStreak} days since the last incident</span> : null}</div>
+        {fieldIntelQuery.isLoading ? <div className="view-loading">Loading incidents…</div> : null}
+        {(fieldIntelQuery.data?.incidents ?? []).length === 0 && !fieldIntelQuery.isLoading ? <div className="empty-state small"><p>No incidents recorded — keep the streak going.</p></div> : null}
+        <ul className="feed-list">{(fieldIntelQuery.data?.incidents ?? []).map((i) => (<li key={i.id} className="feed-item"><div className="feed-main"><span className="feed-title">{i.description}</span><span className="feed-meta">{formatDate(i.incidentDate)} · {i.jobLabel} · corrective action: {i.correctiveAction || "—"}</span></div><span className={`status-pill ${i.severity === "serious" ? "overdue" : i.severity === "minor" ? "viewed" : "sent"}`}>{i.severity.replace("_", " ")}</span></li>))}</ul>
       </section>
 
       {/* ---- Credentials ---- */}

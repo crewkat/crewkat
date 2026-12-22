@@ -1,7 +1,8 @@
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { api } from "../api";
-import { formatDate, formatMoney, parseMoney, todayIso } from "../utils";
+import { cleanError, formatDate, formatMoney, parseMoney, todayIso } from "../utils";
+import { useTerms } from "../components/useTerms";
 import type { DocSelection } from "./Documents";
 import { RecurringPanel } from "../components/RecurringPanel";
 
@@ -69,8 +70,13 @@ export function MoneyView({ onOpenDocument }: { onOpenDocument: (sel: DocSelecti
     return rows;
   }, [invoices]);
 
-  const openInvoices = invoices.filter((i) => i.status !== "paid" && parseMoney(i.balanceRemaining) > 0);
+  // Decision 1: Outstanding = SENT invoices only. Drafts are tracked
+  // separately with their own total and never merged into Outstanding.
+  const openInvoices = invoices.filter((i) => (i.status === "sent" || i.status === "overdue") && parseMoney(i.balanceRemaining) > 0);
   const toReceive = openInvoices.reduce((sum, i) => sum + parseMoney(i.balanceRemaining), 0);
+  const draftInvoices = invoices.filter((i) => i.status === "draft" && parseMoney(i.balanceRemaining) > 0);
+  const draftTotal = draftInvoices.reduce((sum, i) => sum + parseMoney(i.balanceRemaining), 0);
+  const terms = useTerms();
 
   const year = new Date().getFullYear();
   const inYear = (dateStr: string) => dateStr.slice(0, 4) === String(year);
@@ -134,7 +140,7 @@ export function MoneyView({ onOpenDocument }: { onOpenDocument: (sel: DocSelecti
       <div className="view-head">
         <div>
           <h1>Money</h1>
-          <p className="view-sub">Collected, invoiced, and still to be received — across every job and estimate. Your plan and billing history live in Settings now.</p>
+          <p className="view-sub">Collected, invoiced, and still to be received — across every job and {terms.singular}. Your plan and billing history live in Settings now.</p>
         </div>
       </div>
 
@@ -153,11 +159,12 @@ export function MoneyView({ onOpenDocument }: { onOpenDocument: (sel: DocSelecti
           </section>
 
           <div className="mini-stats money-stats">
-            <div><span>Open estimates</span><strong>{openQuotes.length} · {formatMoney(openQuotesTotal)}</strong></div>
+            <div><span>Open {terms.plural}</span><strong>{openQuotes.length} · {formatMoney(openQuotesTotal)}</strong></div>
             <div><span>Invoiced · {year}</span><strong>{formatMoney(ytdInvoiced)}</strong></div>
             <div><span>Collected · {year}</span><strong>{formatMoney(ytdCollected)}</strong></div>
             <div><span>To be received</span><strong>{openInvoices.length} open · {formatMoney(toReceive)}</strong></div>
             {totalCredit > 0 ? <div><span>Client credit</span><strong>{formatMoney(totalCredit)}</strong></div> : null}
+            <div><span>Draft invoices</span><strong>{draftInvoices.length} · {formatMoney(draftTotal)}</strong></div>
             <div><span>Active jobs</span><strong>{jobsQuery.isLoading ? "…" : `${activeJobs} of ${jobs.length}`}</strong></div>
           </div>
 
@@ -207,7 +214,7 @@ export function MoneyView({ onOpenDocument }: { onOpenDocument: (sel: DocSelecti
           <div className="money-grid">
             <section className="panel">
               <div className="panel-head"><h2>Open client balances ({openInvoices.length})</h2></div>
-              {loading ? <p className="muted">Loading invoices…</p> : null}
+              {loading ? <div className="view-loading">Loading invoices…</div> : null}
               {!loading && openInvoices.length === 0 ? <p className="muted">Nothing outstanding — every sent invoice is settled.</p> : null}
               {openInvoices.length > 0 ? (
                 <ul className="link-list">
@@ -225,6 +232,25 @@ export function MoneyView({ onOpenDocument }: { onOpenDocument: (sel: DocSelecti
                 </ul>
               ) : null}
             </section>
+
+            {draftInvoices.length > 0 ? (
+              <section className="panel">
+                <div className="panel-head"><h2>Draft invoices ({draftInvoices.length}) — not sent, not outstanding</h2></div>
+                <ul className="link-list">
+                  {draftInvoices.map((inv) => (
+                    <li key={inv.id}>
+                      <button type="button" onClick={() => onOpenDocument({ kind: "invoice", id: inv.id })}>
+                        <span>{inv.invoiceNumber} · {inv.clientName} <span className="status-pill draft">Draft</span></span>
+                        <span className="feed-meta">{`Balance ${formatMoney(inv.balanceRemaining)} of ${formatMoney(inv.total)}`}</span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+                <p className="muted small">Draft total {formatMoney(draftTotal)} — excluded from Outstanding until each invoice is sent.</p>
+              </section>
+            ) : null}
+
+            <ArAgingPanel />
 
             <section className="panel">
               <div className="panel-head"><h2>Payments received across invoices ({paymentsAcross.length})</h2></div>
@@ -267,5 +293,43 @@ export function MoneyView({ onOpenDocument }: { onOpenDocument: (sel: DocSelecti
         </>
       )}
     </div>
+  );
+}
+
+/* Feature 8: AR aging buckets + bulk overdue reminders. */
+function ArAgingPanel() {
+  const qc = useQueryClient();
+  const q = useQuery({ queryKey: ["ar-aging"], queryFn: () => api.getArAging({}), retry: false });
+  const [selected, setSelected] = useState<Set<number>>(new Set());
+  const [result, setResult] = useState("");
+  const send = useMutation({ mutationFn: () => api.sendBulkOverdueReminders({ invoiceIds: [...selected] }),
+    onSuccess: (r) => { setResult(`Sent ${r.sent} reminder${r.sent === 1 ? "" : "s"}${r.skipped.length ? ` · skipped ${r.skipped.length}: ${r.skipped.map((x) => x.reason).join("; ")}` : ""}`); setSelected(new Set()); void qc.invalidateQueries({ queryKey: ["ar-aging"] }); },
+    onError: (e) => setResult(cleanError(e)) });
+  const d = q.data;
+  const overdueRows = (d?.rows ?? []).filter((r) => r.daysOverdue > 0);
+  const toggle = (id: number) => setSelected((cur) => { const n = new Set(cur); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  return (
+    <section className="panel">
+      <div className="panel-head"><h2>AR aging</h2>{d ? <span className="muted small">As of {formatDate(d.asOf)}</span> : null}</div>
+      {q.isLoading ? <div className="view-loading">Loading aging…</div> : null}
+      {q.isError ? <div className="empty-state small"><p>AR aging arrives with the server update.</p></div> : null}
+      {d ? (<>
+        <div className="mini-stats" style={{ gridTemplateColumns: "repeat(4, 1fr)", marginBottom: 12 }}>
+          <div><span>Current</span><strong>{formatMoney(d.buckets.current)}</strong></div>
+          <div><span>31–60 days</span><strong>{formatMoney(d.buckets.days30)}</strong></div>
+          <div><span>61–90 days</span><strong>{formatMoney(d.buckets.days60)}</strong></div>
+          <div><span>90+ days</span><strong>{formatMoney(d.buckets.days90Plus)}</strong></div>
+        </div>
+        {overdueRows.length === 0 ? <div className="empty-state small"><p>Nothing overdue.</p></div> : (
+          <table className="data-table"><thead><tr><th className="check-cell"></th><th>Invoice</th><th>Client</th><th className="num">Balance</th><th>Due</th><th>Overdue</th></tr></thead>
+          <tbody>{overdueRows.map((r) => (<tr key={r.invoiceId}><td className="check-cell"><input type="checkbox" checked={selected.has(r.invoiceId)} onChange={() => toggle(r.invoiceId)} aria-label={`Select ${r.invoiceNumber}`} /></td>
+            <td className="doc-title-cell">{r.invoiceNumber}</td><td>{r.clientName}</td><td className="num">{formatMoney(r.balance)}</td><td>{formatDate(r.dueDate)}</td><td><span className="overdue">{r.daysOverdue}d</span></td></tr>))}</tbody></table>
+        )}
+        <div className="modal-actions">
+          {result ? <span className="inline-ok" style={{ marginRight: "auto" }}>{result}</span> : null}
+          <button type="button" className="btn btn-primary" disabled={selected.size === 0 || send.isPending} onClick={() => send.mutate()}>{send.isPending ? "Sending…" : `Send reminders (${selected.size})`}</button>
+        </div>
+      </>) : null}
+    </section>
   );
 }

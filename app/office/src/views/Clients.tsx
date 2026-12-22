@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useRef, useState } from "react";
 import { api } from "../api";
+import { useTerms } from "../components/useTerms";
 import type { Client } from "../types";
 import { cleanError, formatDate, formatMoney, initials, invoiceStatusLabel, quoteStatusLabel } from "../utils";
 import type { DocSelection } from "./Documents";
@@ -128,6 +129,7 @@ export function ClientsView({
 }
 
 function ClientDetail({ client, onClose, onOpenJob, onOpenDocument, onSelectClient }: { client: Client; onClose: () => void; onOpenJob: (jobId: number) => void; onOpenDocument: (sel: DocSelection) => void; onSelectClient: (id: number | null) => void }) {
+  const terms = useTerms();
   const queryClient = useQueryClient();
   const detailQuery = useQuery({
     queryKey: ["client", client.id],
@@ -416,8 +418,8 @@ function ClientDetail({ client, onClose, onOpenJob, onOpenDocument, onSelectClie
             {quotes.map((q) => (
               <li key={`quote-${q.id}`}>
                 <button type="button" onClick={() => onOpenDocument({ kind: "quote", id: q.id })}>
-                  <span>Estimate #{q.id}{q.jobType ? ` — ${q.jobType}` : ""}</span>
-                  <span className="feed-meta">Estimate · {quoteStatusLabel(q)} · {formatMoney(q.total)}</span>
+                  <span>{terms.Singular} #{q.id}{q.jobType ? ` — ${q.jobType}` : ""}</span>
+                  <span className="feed-meta">{terms.Singular} · {quoteStatusLabel(q)} · {formatMoney(q.total)}</span>
                 </button>
               </li>
             ))}

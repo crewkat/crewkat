@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { api } from "../api";
+import { useTerms } from "../components/useTerms";
 import type { LineItem } from "../types";
 import { cleanError, formatMoney, parseMoney } from "../utils";
 import { FinancialEditor, type FinancialEditorTarget } from "./FinancialEditor";
@@ -19,6 +20,7 @@ type Toolkit = Awaited<ReturnType<typeof api.getGrowthToolkit>>;
 type Template = Toolkit["templates"][number];
 
 export function TemplatesView({ canDelete, onOpenDocument }: { canDelete: boolean; onOpenDocument: (sel: DocSelection) => void }) {
+  const terms = useTerms();
   const queryClient = useQueryClient();
   const toolkitQuery = useQuery({ queryKey: ["growth-toolkit"], queryFn: () => api.getGrowthToolkit({}) });
   const templates = toolkitQuery.data?.templates ?? [];
@@ -37,7 +39,7 @@ export function TemplatesView({ canDelete, onOpenDocument }: { canDelete: boolea
     <div className="view">
       <div className="view-head">
         <div>
-          <h1>Estimate templates</h1>
+          <h1>{terms.Singular} templates</h1>
           <p className="view-sub">{templates.length} templates — start an estimate from one instead of retyping the standard lines.</p>
         </div>
         <div className="head-controls">

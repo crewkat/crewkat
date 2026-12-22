@@ -61,6 +61,8 @@ function normalizeDashboard(raw: unknown): OfficeDashboardData {
     invoicedMonth: num(r.invoicedMonth),
     collectedMonth: num(r.collectedMonth),
     outstanding: num(r.outstanding),
+    draftInvoiceTotal: num(r.draftInvoiceTotal),
+    draftInvoiceCount: num(r.draftInvoiceCount),
     overdueInvoices: asRecordArray(r.overdueInvoices),
     followUps: asRecordArray(r.followUps),
     recentActivity: asRecordArray(r.recentActivity),
@@ -94,6 +96,7 @@ export function DashboardView({ onGoPipeline, onGoFollowUps, onGoMoney }: { onGo
   // leadsByStage arrives as counts only, so stage dollar values for the
   // pipeline chart are summed from the lead list itself.
   const leadsQuery = useQuery({ queryKey: ["leads"], queryFn: () => api.listLeads({}) });
+  const profitQuery = useQuery({ queryKey: ["profitability"], queryFn: () => api.getProfitabilityOverview({}), retry: false });
   // Money overview (Danny 2026-11-09): the Money page's own numbers,
   // summarized here — the full page opens on click. Definitions mirror
   // Money.tsx exactly (Batch 2 numbers integrity) so the two never disagree.
@@ -134,7 +137,7 @@ export function DashboardView({ onGoPipeline, onGoFollowUps, onGoMoney }: { onGo
   const pipelineChart = stageBuckets.map((b) => ({ stage: STAGE_LABELS[b.stage], value: b.value, count: b.count, fill: STAGE_COLORS[b.stage] }));
   const cashChart = [{ name: "This month", Invoiced: d.invoicedMonth, Collected: d.collectedMonth }];
   const moneyInvoices = invoicesQuery.data?.invoices ?? [];
-  const moneyToReceive = moneyInvoices.filter((i) => i.status !== "paid" && parseMoney(i.balanceRemaining) > 0).reduce((sum, i) => sum + parseMoney(i.balanceRemaining), 0);
+  const moneyToReceive = moneyInvoices.filter((i) => (i.status === "sent" || i.status === "overdue") && parseMoney(i.balanceRemaining) > 0).reduce((sum, i) => sum + parseMoney(i.balanceRemaining), 0);
   const moneyYear = String(new Date().getFullYear());
   const moneyCollectedYtd = moneyInvoices.filter((i) => i.issueDate.slice(0, 4) === moneyYear).reduce((sum, i) => sum + parseMoney(i.paidApplied ?? i.paidToDate), 0);
   const moneyOpenQuotes = (quotesQuery.data?.quotes ?? []).filter((q) => q.sentAt !== "" && !q.accepted && q.automationStatus === "awaiting" && q.convertedToInvoiceId == null && !q.superseded);
@@ -155,7 +158,8 @@ export function DashboardView({ onGoPipeline, onGoFollowUps, onGoMoney }: { onGo
         <Kpi label="Active jobs" value={String(d.activeJobs)} />
         <Kpi label="Invoiced this month" value={formatMoney(d.invoicedMonth)} />
         <Kpi label="Collected this month" value={formatMoney(d.collectedMonth)} />
-        <Kpi label="Outstanding" value={formatMoney(d.outstanding)} sub="Unpaid invoice balance" />
+        <Kpi label="Outstanding" value={formatMoney(d.outstanding)} sub="Sent invoices only" />
+        <Kpi label="Draft invoices" value={formatMoney(d.draftInvoiceTotal ?? 0)} sub={`${d.draftInvoiceCount ?? 0} not sent`} />
       </div>
 
       <div className="chart-grid">
@@ -201,8 +205,8 @@ export function DashboardView({ onGoPipeline, onGoFollowUps, onGoMoney }: { onGo
                 <XAxis dataKey="name" tick={{ fontSize: 12, fill: "#5b6b7a" }} axisLine={false} tickLine={false} />
                 <YAxis tickFormatter={(v: number) => formatMoney(v)} tick={{ fontSize: 11, fill: "#5b6b7a" }} axisLine={false} tickLine={false} width={86} />
                 <Tooltip formatter={(v: unknown) => formatMoney(v as number)} cursor={{ fill: "rgba(10,34,57,0.04)" }} />
-                <Bar dataKey="Invoiced" fill="#0b2a44" radius={[6, 6, 0, 0]} maxBarSize={56} />
-                <Bar dataKey="Collected" fill="#f2762e" radius={[6, 6, 0, 0]} maxBarSize={56} />
+                <Bar dataKey="Invoiced" fill="#2f5fb3" radius={[6, 6, 0, 0]} maxBarSize={56} />
+                <Bar dataKey="Collected" fill="#1e7a46" radius={[6, 6, 0, 0]} maxBarSize={56} />
               </BarChart>
             </ResponsiveContainer>
           )}
@@ -232,6 +236,19 @@ export function DashboardView({ onGoPipeline, onGoFollowUps, onGoMoney }: { onGo
           </div>
         </div>
       </section>
+
+      {(profitQuery.data?.costAlerts.length ?? 0) > 0 ? (
+        <section className="panel" style={{ marginBottom: 16 }}>
+          <div className="panel-head"><h2>⚠ Cost alerts — jobs at {profitQuery.data!.costAlertPercent}%+ of contract</h2></div>
+          <ul className="feed-list">
+            {profitQuery.data!.costAlerts.map((j) => (
+              <li key={j.jobId} className="feed-item"><div className="feed-main"><span className="feed-title">{j.title} — {j.clientName}</span>
+              <span className="feed-meta">Contract {formatMoney(j.contractTotal)} · costs {formatMoney(j.costsTotal)} · margin {formatMoney(j.margin)} ({j.marginPercent.toFixed(1)}%)</span></div>
+              <span className="status-pill overdue">Cost alert</span></li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
 
       <div className="panel-grid">
         <section className="panel">

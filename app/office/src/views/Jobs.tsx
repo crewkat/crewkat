@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useRef, useState } from "react";
 import { api } from "../api";
+import { useTerms } from "../components/useTerms";
 import type { Job, JobPhoto, PhotoStage, ProductionStage } from "../types";
 import { PHOTO_STAGE_LABELS, PRODUCTION_STAGES, PRODUCTION_STAGE_LABELS } from "../types";
 import { cleanError, downloadUrl, fileToBase64, formatDate, formatDateTime, formatMoney, invoiceStatusLabel, parseMoney, quoteStatusLabel, todayIso } from "../utils";
@@ -9,6 +10,8 @@ import { PortalLinkPanel } from "../components/LinkPanel";
 import { WorkSummaryPanel } from "../components/WorkSummaryPanel";
 import { JobLoadsPanel } from "../components/JobLoadsPanel";
 import { DailyLogsPanel, ProgressPanel, PunchListPanel, ScansPanel } from "../components/JobOpsPanels";
+import { MilestonesPanel, PermitsPanel, SelectionsPanel } from "../components/JobNewPanels";
+import { PurchasingPanel } from "./Registers";
 import { ProductionBoard } from "./ProductionBoard";
 import { TimelineFeed } from "./Timeline";
 
@@ -220,7 +223,6 @@ export function JobsView({
                     <td className="num">{contractFor(j) > 0 ? formatMoney(contractFor(j)) : "—"}</td>
                     <td className="num">{balanceFor(j) > 0 ? <span className="overdue">{formatMoney(balanceFor(j))}</span> : formatMoney(0)}</td>
                     <td><span className={`stage-pill stage-${j.productionStage}`}>{PRODUCTION_STAGE_LABELS[j.productionStage]}</span></td>
-                    <td><span className={`status-pill${j.completedAt ? " done" : ""}`}>{j.completedAt ? "Completed" : "Active"}</span></td>
                   </tr>
                 ))}
               </tbody>
@@ -236,6 +238,7 @@ export function JobsView({
 }
 
 function JobDetail({ jobId, onClose, onOpenDocument, canDelete }: { jobId: number; onClose: () => void; onOpenDocument: (sel: DocSelection) => void; canDelete: boolean }) {
+  const terms = useTerms();
   const queryClient = useQueryClient();
   const detailQuery = useQuery({
     queryKey: ["job", jobId],
@@ -335,7 +338,7 @@ function JobDetail({ jobId, onClose, onOpenDocument, canDelete }: { jobId: numbe
       <div className="drawer-head">
         <div>
           <h2>{job ? (job.jobType || "Job") : "Job"}</h2>
-          <span className="drawer-sub">{job ? `${job.clientName} · ${job.completedAt ? "Completed" : "Active"}` : ""}</span>
+          <span className="drawer-sub">{job ? `${job.clientName} · ${PRODUCTION_STAGE_LABELS[job.productionStage] ?? job.productionStage}` : ""}</span>
         </div>
         <button type="button" className="icon-btn" onClick={onClose} aria-label="Close">✕</button>
       </div>
@@ -467,8 +470,8 @@ function JobDetail({ jobId, onClose, onOpenDocument, canDelete }: { jobId: numbe
                 {jobQuotes.map((q) => (
                   <li key={`quote-${q.id}`}>
                     <button type="button" onClick={() => onOpenDocument({ kind: "quote", id: q.id })}>
-                      <span>Estimate #{q.id}{q.jobType ? ` — ${q.jobType}` : ""}</span>
-                      <span className="feed-meta">Estimate · {quoteStatusLabel(q)} · {formatMoney(q.total)}</span>
+                      <span>{terms.Singular} #{q.id}{q.jobType ? ` — ${q.jobType}` : ""}</span>
+                      <span className="feed-meta">{terms.Singular} · {quoteStatusLabel(q)} · {formatMoney(q.total)}</span>
                     </button>
                   </li>
                 ))}
@@ -485,6 +488,8 @@ function JobDetail({ jobId, onClose, onOpenDocument, canDelete }: { jobId: numbe
 
           <JobLoadsPanel jobId={job.id} />
 
+          <PurchasingPanel />
+
           <section className="drawer-section">
             <h3>Timeline</h3>
             <TimelineFeed events={timelineQuery.data?.events ?? []} isLoading={timelineQuery.isLoading} />
@@ -497,6 +502,14 @@ function JobDetail({ jobId, onClose, onOpenDocument, canDelete }: { jobId: numbe
           <ProgressPanel jobId={job.id} canDelete={canDelete} />
 
           <ScansPanel jobId={job.id} />
+
+          <SelectionsPanel jobId={job.id} />
+
+          <MilestonesPanel jobId={job.id} />
+
+          <PermitsPanel jobId={job.id} />
+
+          {canDelete ? <JobDeleteZone jobId={job.id} jobLabel={`${job.clientName} · ${job.jobType}`} onDeleted={onClose} /> : null}
 
           <section className="drawer-section">
             <h3>Linked records</h3>
@@ -873,5 +886,31 @@ function NewJobModal({ onClose, onCreated }: { onClose: () => void; onCreated: (
         </div>
       </div>
     </div>
+  );
+}
+
+/* Job delete (audit A.24): phone parity — preview counts first, then an
+   explicit undo-warning confirmation. deleteJob/getJobDeletePreview exist server-side. */
+function JobDeleteZone({ jobId, jobLabel, onDeleted }: { jobId: number; jobLabel: string; onDeleted: () => void }) {
+  const qc = useQueryClient();
+  const [confirming, setConfirming] = useState(false);
+  const preview = useQuery({ queryKey: ["job-delete-preview", jobId], queryFn: () => api.getJobDeletePreview({ jobId }), enabled: confirming, retry: false });
+  const del = useMutation({ mutationFn: () => api.deleteJob({ jobId }), onSuccess: () => { void qc.invalidateQueries({ queryKey: ["jobs"] }); onDeleted(); } });
+  return (
+    <section className="drawer-section">
+      <h3>Delete job</h3>
+      {!confirming ? (
+        <div className="danger-zone"><button type="button" className="btn btn-danger-ghost btn-small" onClick={() => setConfirming(true)}>Delete this job…</button></div>
+      ) : (
+        <>
+          <p className="muted">Deleting <strong>{jobLabel}</strong> permanently removes {preview.data ? `${preview.data.documents} documents (${preview.data.signedDocuments} signed), ${preview.data.photos} photos, ${preview.data.files} files` : "its documents, photos and files"} and unlinks {preview.data ? `${preview.data.invoices} invoices and ${preview.data.estimates} estimates` : "its invoices and estimates"}. This can't be undone.</p>
+          {del.isError ? <p className="inline-error">{cleanError(del.error)}</p> : null}
+          <div className="drawer-actions">
+            <button type="button" className="btn btn-ghost btn-small" onClick={() => setConfirming(false)}>Keep job</button>
+            <button type="button" className="btn btn-primary btn-small" disabled={del.isPending} onClick={() => del.mutate()}>Delete permanently</button>
+          </div>
+        </>
+      )}
+    </section>
   );
 }

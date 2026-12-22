@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { api } from "../api";
+import { useTerms } from "../components/useTerms";
 import { DocumentLinkPanel, PortalLinkPanel } from "../components/LinkPanel";
 import { SignaturePad } from "../components/SignaturePad";
 import type { DocKind, Invoice, Job, Quote, SignableDocument } from "../types";
@@ -99,6 +100,7 @@ export function DocumentsView({
   const [financialTarget, setFinancialTarget] = useState<FinancialEditorTarget | null>(null);
   const [contractTarget, setContractTarget] = useState<ContractEditorTarget | null>(null);
 
+  const terms = useTerms();
   const quotesQuery = useQuery({ queryKey: ["quotes"], queryFn: () => api.listQuotes({}) });
   const analyticsQuery = useQuery({ queryKey: ["proposal-analytics"], queryFn: () => api.getProposalAnalytics({}) });
   const invoicesQuery = useQuery({ queryKey: ["invoices"], queryFn: () => api.listInvoices({}) });
@@ -122,7 +124,7 @@ export function DocumentsView({
       const s = quoteStatus(q);
       out.push({
         key: `quote-${q.id}`, kind: "quote", id: q.id,
-        title: `Estimate #${q.id}${q.jobType ? ` — ${q.jobType}` : ""}`,
+        title: `${terms.Singular} #${q.id}${q.jobType ? ` — ${q.jobType}` : ""}`,
         clientName: q.clientName, clientId: q.clientId, jobId: q.jobId, jobLabel: jobLabel(q.jobId),
         amount: q.total, amountMeta: q.accepted ? "Accepted" : q.superseded ? `v${q.versionNumber} · superseded` : `v${q.versionNumber}`,
         date: q.createdAt, statusLabel: s.label, statusCls: s.cls, statusGroup: s.group,
@@ -416,8 +418,9 @@ function DocDetail({
     onError: (e) => setActionError(cleanError(e)),
   });
 
+  const terms = useTerms();
   const heading = quote
-    ? `Estimate #${quote.id}`
+    ? `${terms.Singular} #${quote.id}`
     : invoice
       ? `Invoice ${invoice.invoiceNumber}`
       : signable
@@ -574,7 +577,7 @@ function DocDetail({
                 <button type="button" className="btn btn-danger-ghost btn-small" onClick={() => setConfirmDelete(true)}>Delete</button>
               ) : (
                 <>
-                  <span className="feed-meta">Delete this document?</span>
+                  <span className="feed-meta">Delete permanently? This document and its share links will be deleted. This can't be undone.</span>
                   <button type="button" className="btn btn-danger-ghost btn-small" disabled={deleteMutation.isPending} onClick={() => deleteMutation.mutate()}>
                     {deleteMutation.isPending ? "Deleting…" : "Yes, delete"}
                   </button>
@@ -634,6 +637,7 @@ function QuoteSummary({ quote, onOpenJob, onOpenClient, jobById }: { quote: Quot
 }
 
 function InvoiceSummary({ invoice, onOpenJob, onOpenClient }: { invoice: Invoice; onOpenJob: (id: number) => void; onOpenClient: (id: number) => void }) {
+  const terms = useTerms();
   return (
     <dl className="detail-list">
       <div><dt>Client</dt><dd>{invoice.clientId ? <button type="button" className="link-btn" onClick={() => onOpenClient(invoice.clientId!)}>{invoice.clientName}</button> : invoice.clientName}</dd></div>
@@ -641,7 +645,7 @@ function InvoiceSummary({ invoice, onOpenJob, onOpenClient }: { invoice: Invoice
       {invoice.jobAddress ? <div><dt>Address</dt><dd>{invoice.jobAddress}</dd></div> : null}
       <div><dt>Issued</dt><dd>{invoice.issueDate ? formatDate(invoice.issueDate) : "—"}</dd></div>
       <div><dt>Due</dt><dd>{invoice.dueDate ? formatDate(invoice.dueDate) : "—"}</dd></div>
-      {invoice.quoteId ? <div><dt>From estimate</dt><dd>Estimate #{invoice.quoteId}</dd></div> : null}
+      {invoice.quoteId ? <div><dt>From {terms.singular}</dt><dd>{terms.Singular} #{invoice.quoteId}</dd></div> : null}
     </dl>
   );
 }
@@ -720,7 +724,7 @@ function PaymentsSection({ invoice, onError, canDelete }: { invoice: Invoice; on
               <span>{formatMoney(p.amount)} · {formatDate(p.paymentDate)}{p.method ? ` · ${p.method}` : ""}</span>
               <span className="feed-meta">
                 {p.note && p.note !== "__paid_toggle__" ? `${p.note} · ` : ""}{formatDateTime(p.createdAt)}{canDelete ? (
-                  <> <button type="button" className="link-btn" onClick={() => deleteMutation.mutate(p.id)}>Remove</button></>
+                  <> <button type="button" className="link-btn" onClick={() => { if (window.confirm(`Delete this ${formatMoney(p.amount)} payment? This can't be undone.`)) deleteMutation.mutate(p.id); }}>Remove</button></>
                 ) : null}
               </span>
             </li>

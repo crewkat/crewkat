@@ -197,6 +197,7 @@ export function ScheduleView({ onOpenJob, canDelete }: { onOpenJob: (jobId: numb
                         <span className="feed-meta">
                           {[a.clientPhone, a.crewMember ? `Crew: ${a.crewMember}` : "", a.notes].filter(Boolean).join(" · ") || "—"}
                         </span>
+                        {a.exteriorWork ? <WeatherFlag appointmentId={a.id} /> : null}
                       </span>
                       <span className={`status-pill ${STATUS_CLS[a.status]}`}>{APPOINTMENT_STATUS_LABELS[a.status]}</span>
                     </button>
@@ -228,6 +229,7 @@ export function ScheduleView({ onOpenJob, canDelete }: { onOpenJob: (jobId: numb
         <AppointmentEditor
           target={editor}
           jobs={jobs}
+          allAppointments={apptsQuery.data?.appointments ?? []}
           onClose={() => setEditor(null)}
           onSaved={(key) => { setEditor(null); setSelected(key); setAnchor(key); }}
           canDelete={canDelete}
@@ -255,12 +257,14 @@ interface ApptForm {
 function AppointmentEditor({
   target,
   jobs,
+  allAppointments = [],
   onClose,
   onSaved,
   canDelete,
 }: {
   target: EditorTarget;
   jobs: Job[];
+  allAppointments?: Appointment[];
   onClose: () => void;
   onSaved: (dateKey: string) => void;
   canDelete: boolean;
@@ -295,6 +299,17 @@ function AppointmentEditor({
     void queryClient.invalidateQueries({ queryKey: ["appointments"] });
     void queryClient.invalidateQueries({ queryKey: ["office-dashboard"] });
   };
+
+  // Feature 11: crew double-booking warning — same crew member (name
+  // matched case-insensitively, trimmed) with an appointment starting
+  // within 2 hours on the same day.
+  const overlap = (() => {
+    const crew = form.crewMember.trim().toLowerCase();
+    if (!crew || !form.startsAt) return null;
+    const start = new Date(form.startsAt).getTime();
+    if (Number.isNaN(start)) return null;
+    return allAppointments.find((o) => o.id !== form.id && o.status !== "cancelled" && o.crewMember.trim().toLowerCase() === crew && Math.abs(new Date(o.startsAt).getTime() - start) < 2 * 3600_000) ?? null;
+  })();
 
   const parsedEta = form.status === "on_my_way" && form.etaMinutes.trim() !== ""
     ? Math.min(480, Math.max(1, Math.round(Number(form.etaMinutes) || 0)))
@@ -450,6 +465,7 @@ function AppointmentEditor({
           ) : null}
 
           {error ? <p className="inline-error">{error}</p> : null}
+          {overlap ? <p className="inline-notice">⚠ Double-booking: {form.crewMember} already has “{overlap.clientName}” at {apptTime(overlap.startsAt)} — saving anyway is allowed, but check the crew plan.</p> : null}
           <div className="modal-actions appt-actions">
             {form.id && canDelete ? (
               !confirmDelete ? (
@@ -474,4 +490,11 @@ function AppointmentEditor({
       </div>
     </div>
   );
+}
+
+/* Feature 11: rain flag for exterior appointments (getWeatherOutlook). */
+function WeatherFlag({ appointmentId }: { appointmentId: number }) {
+  const q = useQuery({ queryKey: ["weather", appointmentId], queryFn: () => api.getWeatherOutlook({ appointmentId }), retry: false, staleTime: 600_000 });
+  if (!q.data?.available) return null;
+  return <span className="feed-meta block">{q.data.rainLikely ? "🌧 Rain likely" : "☀ No rain expected"}{q.data.precipitationChance !== null ? ` · ${Math.round(q.data.precipitationChance)}% precip` : ""}{q.data.summary ? ` · ${q.data.summary}` : ""}</span>;
 }
