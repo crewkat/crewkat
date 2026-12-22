@@ -1087,7 +1087,7 @@ async function serveStatic(res, urlPath) {
     return sendFile(res, join(MARKETING_DIST, `${marketingPage[1]}.html`));
   }
   // Crawler + browser well-known files live at the root.
-  if (urlPath === "/robots.txt" || urlPath === "/sitemap.xml" || urlPath === "/favicon.ico") {
+  if (urlPath === "/robots.txt" || urlPath === "/sitemap.xml" || urlPath === "/llms.txt" || urlPath === "/favicon.ico") {
     const name = urlPath === "/favicon.ico" ? "favicon.png" : urlPath.slice(1);
     return sendFile(res, join(MARKETING_DIST, name));
   }
@@ -1191,7 +1191,18 @@ async function serveStatic(res, urlPath) {
     } catch {
       fileStat = null;
     }
-    if (fileStat && fileStat.isFile()) return sendFile(res, filePath);
+    if (fileStat && fileStat.isFile()) {
+      // Cache policy for marketing assets (2026-12-22): images rarely change
+      // (7 days), styles/scripts ship with deploys (1 hour so a fix is never
+      // stuck behind a stale cache for long). HTML is not served from here.
+      const ext = (filePath.match(/\.([a-z0-9]+)$/i)?.[1] ?? "").toLowerCase();
+      const assetCache = ["jpg", "jpeg", "png", "webp", "gif", "svg", "ico"].includes(ext)
+        ? "public, max-age=604800"
+        : ["css", "js"].includes(ext)
+          ? "public, max-age=3600"
+          : undefined;
+      return sendFile(res, filePath, assetCache);
+    }
     res.writeHead(404, { "x-content-type-options": "nosniff" });
     res.end();
     return;

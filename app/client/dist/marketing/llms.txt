@@ -1,0 +1,12 @@
+# Crewkat
+
+> Crewkat is a job management app for small contractors and trades businesses: estimates, invoices, contracts with e-signatures, job tracking, a client portal, and a marketplace to promote your business. It runs on Android and the web, with Crewkat Office for desktop back-office work.
+
+Crewkat is built by a working Florida residential contractor for solo operators and small crews. It is free to start; Pro is $19/month. Get it on Google Play — an App Store version is coming soon.
+
+## Key pages
+
+- [Crewkat home](https://www.crewkat.com/): what the app does and who it is for
+- [Pricing](https://www.crewkat.com/pricing): free plan, Pro at $19/month, and Office plans
+- [Free tools](https://www.crewkat.com/free-tools): free calculators and templates for contractors — job pricing, hourly rate, markup vs margin, concrete, paint, flooring, and more
+- [Google Play listing](https://play.google.com/store/apps/details?id=com.crewkat.app): the Android app
