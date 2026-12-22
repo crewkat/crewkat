@@ -125,10 +125,10 @@ h1 .hl, h2 .hl { color: var(--orange); }
 /* The hero phones carry REAL app screenshots (the privacy-cleaned demo
    captures from the Play listing set), tilted with the v2 listing
    treatment: main phone front, a second screen peeking behind. */
-.phone { position: relative; z-index: 1; width: min(292px, 84vw); height: 585px; padding: 9px; background: #060708; border: 1px solid #41434a; border-radius: 42px; box-shadow: 0 38px 90px rgba(0,0,0,.64), 0 0 90px rgba(238,118,35,.22), inset 0 0 0 2px #1f2125; transform: rotate(2.4deg); }
-.phone-shot { display: block; width: 100%; height: 100%; border-radius: 34px; object-fit: cover; object-position: top center; }
-.phone-back { position: absolute; z-index: 0; top: 34px; left: calc(50% + 26px); width: min(238px, 62vw); height: 480px; padding: 7px; overflow: hidden; background: #060708; border: 1px solid #33363d; border-radius: 38px; box-shadow: 0 30px 70px rgba(0,0,0,.55); transform: rotate(8deg); opacity: .92; }
-.phone-back img { display: block; width: 100%; height: 100%; border-radius: 31px; object-fit: cover; object-position: top center; }
+.phone { position: relative; z-index: 1; width: min(292px, 84vw); padding: 9px; background: #060708; border: 1px solid #41434a; border-radius: 42px; box-shadow: 0 38px 90px rgba(0,0,0,.64), 0 0 90px rgba(238,118,35,.22), inset 0 0 0 2px #1f2125; transform: rotate(2.4deg); }
+.phone-shot { display: block; width: 100%; height: auto; border-radius: 34px; }
+.phone-back { position: absolute; z-index: 0; top: 34px; left: calc(50% + 26px); width: min(238px, 62vw); padding: 7px; overflow: hidden; background: #060708; border: 1px solid #33363d; border-radius: 38px; box-shadow: 0 30px 70px rgba(0,0,0,.55); transform: rotate(8deg); opacity: .92; }
+.phone-back img { display: block; width: 100%; height: auto; border-radius: 31px; }
 
 /* App screenshot bands (Dec 21, 2026): the same real app captures as the
    Play listing set, one framed visual per content page, in the hero's
@@ -279,7 +279,7 @@ h2 { margin: 0; font-family: var(--display); font-size: clamp(34px, 8vw, 58px); 
   .phone-stage { min-height: 590px; }
   .hero-mascot { width: 225px; left: calc(50% - 252px); bottom: -14px; }
   .phone { width: 300px; transform: rotate(3.2deg); }
-  .phone-back { width: 252px; height: 512px; top: 30px; left: calc(50% + 44px); transform: rotate(8.5deg); }
+  .phone-back { width: 252px; top: 30px; left: calc(50% + 44px); transform: rotate(8.5deg); }
   .credibility-inner p { text-align: center; }
   .section { padding: 118px 0; }
   .feature-grid { grid-template-columns: repeat(3, 1fr); }
