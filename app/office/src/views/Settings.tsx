@@ -1,7 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { api } from "../api";
-import { cleanError, downloadBase64, formatCents, formatDate, formatDateTime, formatMoney } from "../utils";
+import { applyOfficeTheme, cleanError, downloadBase64, formatCents, formatDate, formatDateTime, formatMoney, loadAppearancePrefs, saveAppearancePrefs, type AppearancePrefs, type BgEffect, type BgTheme, type ThemeMode } from "../utils";
+import { BackgroundFx } from "../components/BackgroundFx";
 
 type SettingsData = Awaited<ReturnType<typeof api.getSettings>>;
 /** The full company settings record minus the logo/cover URLs (those are
@@ -54,6 +55,9 @@ export function SettingsView({ canManage = false, userName = "", seeMoney = fals
   const [draft, setDraft] = useState<SettingsRecord | null>(null);
   const [error, setError] = useState("");
   const [savedNote, setSavedNote] = useState(false);
+  const [tab, setTab] = useState<"general" | "appearance">("general");
+  const [prefs, setPrefs] = useState<AppearancePrefs>(() => loadAppearancePrefs());
+  const updatePrefs = (next: AppearancePrefs) => { setPrefs(next); saveAppearancePrefs(next); window.dispatchEvent(new CustomEvent("crewkat:appearance", { detail: next })); };
 
   useEffect(() => {
     const data = settingsQuery.data;
@@ -98,7 +102,67 @@ export function SettingsView({ canManage = false, userName = "", seeMoney = fals
         </div>
       </div>
 
-      <ProfileSection userName={userName} />
+      <div className="segmented" role="tablist" aria-label="Settings sections" style={{ marginBottom: 16 }}>
+        <button type="button" className={tab === "general" ? "active" : ""} onClick={() => setTab("general")}>General</button>
+        <button type="button" className={tab === "appearance" ? "active" : ""} onClick={() => setTab("appearance")}>Appearance</button>
+      </div>
+      {tab === "appearance" ? (
+        <>
+          <BackgroundFx effect={prefs.effect} />
+          <section className="panel settings-panel">
+            <div className="panel-head"><h2>Appearance</h2></div>
+            <p className="muted">Theme is one account setting shared by Office and the Crewkat phone app — there aren't separate themes per device. Picking Dark here turns Office dark right away, and the phone app follows the same setting. Background and effects below are Office-only and saved on this device.</p>
+            {draft ? (
+              <div className="form-grid">
+                <label className="field">
+                  <span>Theme — Office + phone app (account)</span>
+                  <select value={draft.themeMode} onChange={(e) => { const mode = e.target.value as ThemeMode; set("themeMode", mode as SettingsRecord["themeMode"]); applyOfficeTheme(mode); void api.updateAppearance({ themeMode: mode, uiAccent: draft.uiAccent }).catch(() => undefined); }}>
+                    <option value="light">Light</option>
+                    <option value="dark">Dark</option>
+                    <option value="system">Match device (System)</option>
+                  </select>
+                </label>
+                <label className="field">
+                  <span>App accent — phone app</span>
+                  <select value={draft.uiAccent} onChange={(e) => { const accent = e.target.value as SettingsRecord["uiAccent"]; set("uiAccent", accent); void api.updateAppearance({ themeMode: draft.themeMode, uiAccent: accent }).catch(() => undefined); }}>
+                    <option value="orange">Orange</option><option value="blue">Blue</option><option value="green">Green</option><option value="purple">Purple</option><option value="red">Red</option>
+                  </select>
+                </label>
+                <label className="field">
+                  <span>Background theme — Office only</span>
+                  <select value={prefs.bg} onChange={(e) => updatePrefs({ ...prefs, bg: e.target.value as BgTheme })}>
+                    <option value="none">None (plain)</option><option value="ocean">Ocean wash</option><option value="sunset">Sunset wash</option><option value="forest">Forest wash</option><option value="slate">Slate wash</option>
+                  </select>
+                </label>
+                <label className="field">
+                  <span>Animated background — Office only</span>
+                  <select value={prefs.effect} onChange={(e) => updatePrefs({ ...prefs, effect: e.target.value as BgEffect })}>
+                    <option value="none">Off</option><option value="snow">Snowfall</option><option value="rain">Rain</option><option value="clouds">Drifting clouds</option>
+                  </select>
+                </label>
+                <label className="field">
+                  <span>Document accent color</span>
+                  <span className="accent-input-row">
+                    <input type="color" value={draft.accentColor} onChange={(e) => set("accentColor", e.target.value)} aria-label="Document accent color picker" />
+                    <input value={draft.accentColor} onChange={(e) => set("accentColor", e.target.value)} aria-label="Document accent color hex" />
+                  </span>
+                </label>
+                <label className="field">
+                  <span>Language</span>
+                  <select value={draft.language} onChange={(e) => set("language", e.target.value as SettingsRecord["language"])}>
+                    <option value="en">English</option><option value="es">Español</option>
+                  </select>
+                </label>
+              </div>
+            ) : <p className="muted">Loading settings…</p>}
+            <div className="form-grid">
+              {draft ? <Toggle label="Simple mode — the streamlined phone layout" checked={draft.simpleMode} onChange={(v) => set("simpleMode", v)} /> : null}
+            </div>
+            <p className="muted small">Effects are very subtle, pause when this tab is hidden, and are automatically off when your device asks for reduced motion.</p>
+          </section>
+        </>
+      ) : null}
+      {tab === "general" ? <><ProfileSection userName={userName} />
 
       <BillingSection canManage={canManage} />
 
@@ -270,47 +334,7 @@ export function SettingsView({ canManage = false, userName = "", seeMoney = fals
             {saveButton("Save marketplace settings")}
           </section>
 
-          <section className="panel settings-panel">
-            <div className="panel-head"><h2>Appearance & software</h2></div>
-            <div className="form-grid">
-              <label className="field">
-                <span>Theme</span>
-                <select value={draft.themeMode} onChange={(e) => set("themeMode", e.target.value as SettingsRecord["themeMode"])}>
-                  <option value="light">Light</option>
-                  <option value="dark">Dark</option>
-                  <option value="system">Match device</option>
-                </select>
-              </label>
-              <label className="field">
-                <span>App accent</span>
-                <select value={draft.uiAccent} onChange={(e) => set("uiAccent", e.target.value as SettingsRecord["uiAccent"])}>
-                  <option value="orange">Orange</option>
-                  <option value="blue">Blue</option>
-                  <option value="green">Green</option>
-                  <option value="purple">Purple</option>
-                  <option value="red">Red</option>
-                </select>
-              </label>
-              <label className="field">
-                <span>Document accent color</span>
-                <span className="accent-input-row">
-                  <input type="color" value={draft.accentColor} onChange={(e) => set("accentColor", e.target.value)} aria-label="Document accent color picker" />
-                  <input value={draft.accentColor} onChange={(e) => set("accentColor", e.target.value)} aria-label="Document accent color hex" />
-                </span>
-              </label>
-              <label className="field">
-                <span>Language</span>
-                <select value={draft.language} onChange={(e) => set("language", e.target.value as SettingsRecord["language"])}>
-                  <option value="en">English</option>
-                  <option value="es">Español</option>
-                </select>
-              </label>
-            </div>
-            <div className="form-grid">
-              <Toggle label="Simple mode — the streamlined phone layout" checked={draft.simpleMode} onChange={(v) => set("simpleMode", v)} />
-            </div>
-            {saveButton("Save appearance")}
-          </section>
+
 
           {error ? <p className="inline-error">{error}</p> : null}
           {savedNote && !error ? <p className="inline-ok">Saved — the phone app will show the same settings.</p> : null}
@@ -325,7 +349,8 @@ export function SettingsView({ canManage = false, userName = "", seeMoney = fals
         </>
       ) : null}
 
-      <AutomationsSection canManage={canManage} />
+      </> : null}
+      {tab === "general" ? <AutomationsSection canManage={canManage} /> : null}
     </div>
   );
 }
@@ -444,7 +469,7 @@ function PaymentsSection({ canManage }: { canManage: boolean }) {
       {setup && setup.platformConfigured && !setup.proActive ? (
         <div className="empty-state small">
           <div className="empty-icon">▣</div>
-          <p><strong>Online payments are a Pro feature.</strong></p>
+          <p><strong>Online payments are a Premium feature.</strong></p>
           <p className="muted">Taking card and ACH payments from your invoice links requires an active Crewkat Premium plan — you're on the free plan, so Pay Now stays off even if a Stripe account is connected. Upgrade in the Crewkat app (Billing) and this is where you'll connect Stripe.</p>
           <a className="btn btn-primary" href="https://crewkat.com/app" target="_blank" rel="noopener noreferrer">Open the Crewkat app</a>
         </div>
@@ -652,7 +677,7 @@ function OfficePlanCard({ canManage }: { canManage: boolean }) {
         <div className="empty-state small">
           <div className="empty-icon">▣</div>
           <p><strong>Office billing isn't switched on for Crewkat yet.</strong></p>
-          <p className="muted">Crewkat Office is $49/mo flat with unlimited team logins ($490/yr, or $39/mo for life for the first 100 Office companies), with a 100-day money-back guarantee. Once the plan prices are configured, this is where you start and manage your company's Office subscription. Nothing to do here until then — Office is free in the meantime.</p>
+          <p className="muted">Crewkat Office is $49/mo flat with unlimited users ($490/yr, or $39/mo for life for the first 100 Office companies), with a 100-day money-back guarantee. Once the plan prices are configured, this is where you start and manage your company's Office subscription. Nothing to do here until then — Office is free in the meantime.</p>
         </div>
       ) : null}
       {office && office.configured && office.state === "none" ? (
@@ -662,15 +687,15 @@ function OfficePlanCard({ canManage }: { canManage: boolean }) {
               <p className="plan-name">Founding rate — $39/mo for life</p>
               <p className="muted small">
                 {office.grandfathered
-                  ? "Your company already uses Crewkat Office, so you're grandfathered into the founding rate — $39/mo for life instead of $49, with unlimited team logins."
-                  : `Your company qualifies for the founding rate — $39/mo for life instead of $49, with unlimited team logins. ${office.foundingGrantsUsed} of ${office.foundingGrantsTotal} founding spots are taken.`}
+                  ? "Your company already uses Crewkat Office, so you're grandfathered into the founding rate — $39/mo for life instead of $49, with unlimited users."
+                  : `Your company qualifies for the founding rate — $39/mo for life instead of $49, with unlimited users. ${office.foundingGrantsUsed} of ${office.foundingGrantsTotal} founding spots are taken.`}
                 {" "}100-day money-back guarantee.
               </p>
             </>
           ) : (
             <>
               <p className="plan-name">Crewkat Office — $49/mo</p>
-              <p className="muted small">Flat per company with unlimited team logins — no per-seat charges, ever. Or $490/yr (two months free). 100-day money-back guarantee.</p>
+              <p className="muted small">Flat per company with unlimited users — no per-seat charges, ever. Or $490/yr (two months free). 100-day money-back guarantee.</p>
             </>
           )}
           {!office.billingEnabled ? <p className="muted small">Billing isn't being enforced yet — Office is currently free for your company. Starting the plan now just gets your subscription in place for when it switches on.</p> : null}
@@ -679,7 +704,7 @@ function OfficePlanCard({ canManage }: { canManage: boolean }) {
             {canManage ? (
               office.qualifiesForFounding ? (
                 <button type="button" className="btn btn-primary" disabled={checkout.isPending} onClick={() => { setError(""); checkout.mutate("monthly"); }}>
-                  {checkout.isPending ? "Opening Stripe…" : "Start founding plan — $39/mo"}
+                  {checkout.isPending ? "Opening Stripe…" : "Start Office founding plan — $39/mo"}
                 </button>
               ) : (
                 <>
@@ -698,7 +723,7 @@ function OfficePlanCard({ canManage }: { canManage: boolean }) {
       {office && office.configured && office.state !== "none" ? (
         <>
           <p className="plan-name">
-            {office.state === "founding" ? "Founding plan — $39/mo for life" : office.state === "active" ? "Crewkat Office — current plan" : office.state === "past_due" ? "Crewkat Office — payment past due" : "Crewkat Office — canceled"}
+            {office.state === "founding" ? "Office founding plan — $39/mo for life" : office.state === "active" ? "Crewkat Office — current plan" : office.state === "past_due" ? "Crewkat Office — payment past due" : "Crewkat Office — canceled"}
           </p>
           <dl className="detail-list">
             <div><dt>Status</dt><dd>{office.state === "founding" ? "Founding (active)" : office.state}</dd></div>
@@ -724,7 +749,7 @@ function OfficePlanCard({ canManage }: { canManage: boolean }) {
             ) : null}
             {canManage && office.state === "canceled" ? (
               <button type="button" className="btn" disabled={checkout.isPending} onClick={() => { setError(""); checkout.mutate("monthly"); }}>
-                {checkout.isPending ? "Opening Stripe…" : office.foundingGranted ? "Restart founding plan — $39/mo" : "Restart plan"}
+                {checkout.isPending ? "Opening Stripe…" : office.foundingGranted ? "Restart Office founding plan — $39/mo" : "Restart plan"}
               </button>
             ) : null}
             {!canManage ? <span className="muted small">Only an admin can manage the Office plan.</span> : null}
@@ -740,7 +765,7 @@ function BillingSection({ canManage = false }: { canManage?: boolean }) {
   const billing = billingQuery.data;
   const plan = billing?.plan;
   const isFounder = plan?.status === "founder" || plan?.status === "founding_member";
-  const planLabel = !plan ? "" : isFounder ? "Founder plan" : plan.tier === "premium" ? "Crewkat Premium" : "Free plan";
+  const planLabel = !plan ? "" : isFounder ? "Founding Member" : plan.tier === "premium" ? "Crewkat Premium" : "Free plan";
   const periodEnd = plan?.currentPeriodEnd ? formatDate(plan.currentPeriodEnd) : null;
 
   return (

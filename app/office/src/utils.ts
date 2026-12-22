@@ -8,12 +8,6 @@ export function parseMoney(value: Money): number {
   return Number.isFinite(n) ? n : 0;
 }
 
-const moneyFmt = new Intl.NumberFormat("en-US", {
-  style: "currency",
-  currency: "USD",
-  minimumFractionDigits: 0,
-  maximumFractionDigits: 0,
-});
 const moneyFmtCents = new Intl.NumberFormat("en-US", {
   style: "currency",
   currency: "USD",
@@ -21,24 +15,23 @@ const moneyFmtCents = new Intl.NumberFormat("en-US", {
   maximumFractionDigits: 2,
 });
 
-/** Money is always shown in full, never truncated (house rule). */
+/** Money is always shown in full with two decimals, matching the phone/PDF (audit A.12/A.13). */
 export function formatMoney(value: Money): string {
-  const n = parseMoney(value);
-  return Number.isInteger(n) ? moneyFmt.format(n) : moneyFmtCents.format(n);
+  return moneyFmtCents.format(parseMoney(value));
 }
 
 export function formatDate(value: string | null | undefined): string {
   if (!value) return "—";
   const d = new Date(value.length <= 10 ? `${value}T12:00:00` : value);
-  if (Number.isNaN(d.getTime())) return value;
+  if (Number.isNaN(d.getTime())) return "—";
   return d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
 }
 
 export function formatDateTime(value: string | null | undefined): string {
   if (!value) return "—";
   const d = new Date(value);
-  if (Number.isNaN(d.getTime())) return value;
-  return `${d.toLocaleDateString("en-US", { month: "short", day: "numeric" })} · ${d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}`;
+  if (Number.isNaN(d.getTime())) return "—";
+  return `${d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })} · ${d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}`;
 }
 
 export function ageInDays(createdAt: string): number {
@@ -61,10 +54,10 @@ export function initials(name: string): string {
   return (first + second).toUpperCase();
 }
 
-/** Billing amounts arrive from the server as integer cents + a currency code. */
+/** Billing amounts arrive as integer cents; rendered via the same 2-decimal formatter. */
 export function formatCents(amountCents: number, currency: string): string {
   try {
-    return new Intl.NumberFormat("en-US", { style: "currency", currency: (currency || "usd").toUpperCase() }).format(amountCents / 100);
+    return new Intl.NumberFormat("en-US", { style: "currency", currency: (currency || "usd").toUpperCase(), minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(amountCents / 100);
   } catch {
     return `$${(amountCents / 100).toFixed(2)}`;
   }
@@ -193,12 +186,14 @@ export function quoteStatusLabel(q: Quote): string {
   return "Draft";
 }
 
+/** Local calendar day (matches the phone's localToday) — never UTC (audit A.16). */
 export function todayIso(): string {
-  return new Date().toISOString().slice(0, 10);
+  return new Date().toLocaleDateString("en-CA");
 }
 
 export function isoPlusDays(days: number): string {
-  return new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
+  const d = new Date(); d.setDate(d.getDate() + days);
+  return d.toLocaleDateString("en-CA");
 }
 
 /** Read a File as raw base64 (no data: prefix) — the actions' expected form. */
@@ -259,4 +254,44 @@ export function pickNumber(row: Record<string, unknown>, keys: string[]): number
 export function asRecordArray(value: unknown): Record<string, unknown>[] {
   if (!Array.isArray(value)) return [];
   return value.filter((v): v is Record<string, unknown> => !!v && typeof v === "object");
+}
+
+/* ---------- Estimate/Quote terminology (audit A.6) ---------- */
+export interface EstimateTerms { singular: string; plural: string; Singular: string; Plural: string; newDoc: string; saveDoc: string; }
+export function estimateTerms(convertToQuote: boolean | undefined): EstimateTerms {
+  const q = convertToQuote === true;
+  const singular = q ? "quote" : "estimate";
+  const plural = q ? "quotes" : "estimates";
+  const cap = (v: string) => v.charAt(0).toUpperCase() + v.slice(1);
+  return { singular, plural, Singular: cap(singular), Plural: cap(plural), newDoc: `New ${singular}`, saveDoc: `Save ${singular}` };
+}
+
+/* ---------- Appearance (Decision 3) ---------- */
+export type ThemeMode = "light" | "dark" | "system";
+export type BgTheme = "none" | "ocean" | "sunset" | "forest" | "slate";
+export type BgEffect = "none" | "snow" | "rain" | "clouds";
+export interface AppearancePrefs { bg: BgTheme; effect: BgEffect; }
+const APPEARANCE_KEY = "crewkat-office-appearance";
+export function loadAppearancePrefs(): AppearancePrefs {
+  try { const raw = JSON.parse(window.localStorage.getItem(APPEARANCE_KEY) ?? "{}") as Partial<AppearancePrefs>;
+    return { bg: (["none","ocean","sunset","forest","slate"] as const).includes(raw.bg as BgTheme) ? raw.bg as BgTheme : "none",
+             effect: (["none","snow","rain","clouds"] as const).includes(raw.effect as BgEffect) ? raw.effect as BgEffect : "none" };
+  } catch { return { bg: "none", effect: "none" }; }
+}
+export function saveAppearancePrefs(p: AppearancePrefs) { try { window.localStorage.setItem(APPEARANCE_KEY, JSON.stringify(p)); } catch {} }
+export function resolveTheme(mode: ThemeMode): "light" | "dark" {
+  if (mode === "dark") return "dark";
+  if (mode === "system" && typeof window !== "undefined" && window.matchMedia?.("(prefers-color-scheme: dark)").matches) return "dark";
+  return "light";
+}
+export function applyOfficeTheme(mode: ThemeMode) {
+  const resolved = resolveTheme(mode);
+  if (resolved === "dark") document.documentElement.dataset.theme = "dark"; else document.documentElement.removeAttribute("data-theme");
+  document.documentElement.style.colorScheme = resolved;
+  return resolved;
+}
+export function downloadText(text: string, filename: string, type = "text/csv") {
+  const url = URL.createObjectURL(new Blob([text], { type }));
+  const a = document.createElement("a"); a.href = url; a.download = filename; document.body.appendChild(a); a.click(); a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 4000);
 }

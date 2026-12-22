@@ -296,6 +296,8 @@ export interface OfficeDashboardData {
   invoicedMonth: number;
   collectedMonth: number;
   outstanding: number;
+  draftInvoiceTotal?: number;
+  draftInvoiceCount?: number;
   overdueInvoices: Record<string, unknown>[];
   followUps: Record<string, unknown>[];
   recentActivity: Record<string, unknown>[];
@@ -308,7 +310,7 @@ export interface OfficeSearchResults {
   jobs: { id: number; clientName: string; jobAddress: string; jobType: string }[];
 }
 
-export type ViewKey = "dashboard" | "pipeline" | "followups" | "clients" | "jobs" | "documents" | "schedule" | "marketplace" | "promotions" | "reputation" | "money" | "settings" | "team" | "admin" | "safety" | "expenses" | "payroll" | "reports" | "templates";
+export type ViewKey = "dashboard" | "pipeline" | "followups" | "clients" | "jobs" | "documents" | "schedule" | "marketplace" | "promotions" | "reputation" | "money" | "settings" | "team" | "admin" | "safety" | "expenses" | "payroll" | "reports" | "templates" | "pricebook" | "subs" | "equipment" | "warranties" | "production";
 
 /* ---------- Safety (0096): toolbox talks + member credentials ----------
    Mirrors the server payloads in server/src/actions.ts (safetyTalkSchema /
@@ -819,3 +821,14 @@ export interface DocSettings {
   defaultCustomizeJson: string;
   defaultFootnote: string;
 }
+
+/* ---------- Dec 21 build round: server contracts (parallel server work) ---------- */
+export interface ProfitJob { jobId: number; title: string; clientName: string; contractTotal: number; costsTotal: number; margin: number; marginPercent: number; costAlert: boolean; }
+export interface ProfitabilityOverview { jobs: ProfitJob[]; costAlerts: ProfitJob[]; costAlertPercent: number; }
+export interface SubCredential { id: number; kind: string; label: string; expiresAt: string; daysRemaining: number | null; }
+export interface SubHubRow { id: number; name: string; trade: string; agreedTotal: number; paidTotal: number; balance: number; credentials: SubCredential[]; paidByYear: Record<string, number>; }
+export interface ArAgingRow { invoiceId: number; invoiceNumber: string; clientId: number | null; clientName: string; jobId: number | null; total: number; paid: number; balance: number; dueDate: string; daysOverdue: number; bucket: string; }
+export interface ArAging { asOf: string; buckets: { current: number; days30: number; days60: number; days90Plus: number }; rows: ArAgingRow[]; }
+export interface ClientValueRow { clientId: number; name: string; revenue: number; jobsCount: number; invoiceCount: number; repeat: boolean; referredByName: string | null; }
+export interface JobPermit { id: number; jobId: number; permitNumber: string; jurisdiction: string; kind: string; status: "applied" | "issued" | "expired" | "closed"; appliedDate: string; issuedDate: string; expiryDate: string; notes: string; inspections: JobInspection[]; }
+export interface JobInspection { id: number; permitId: number; name: string; status: "scheduled" | "passed" | "failed" | "cancelled"; scheduledDate: string; completedDate: string; notes: string; }

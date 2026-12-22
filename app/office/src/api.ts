@@ -16,12 +16,17 @@
 import type { Actions } from "../../server/src/actions";
 import { createActionClient } from "@hatch/space-sdk/client";
 import type {
+  ArAging,
   AuthUser,
+  ClientValueRow,
+  JobPermit,
   Lead,
   LeadActivity,
   LeadStage,
   OfficeDashboardData,
   OfficeSearchResults,
+  ProfitabilityOverview,
+  SubHubRow,
 } from "./types";
 
 let activeSessionProof = "";
@@ -274,6 +279,19 @@ interface OfficeApiExtension {
   addLeadActivity: (args: { leadId: number; kind: string; body: string }) => Promise<{ id: number }>;
   convertLeadToJob: (args: { id: number }) => Promise<{ clientId: number; jobId: number }>;
   getOfficeDashboard: (args: Record<string, never>) => Promise<OfficeDashboardData>;
+  // Dec 21 contracts — implemented by the server agent in parallel; declared
+  // here until they land in the generated Actions type.
+  getProfitabilityOverview: (args: Record<string, never>) => Promise<ProfitabilityOverview>;
+  getSubcontractorHub: (args: Record<string, never>) => Promise<{ subs: SubHubRow[] }>;
+  exportSubcontractor1099: (args: { year: number }) => Promise<{ csv: string; filename: string }>;
+  getArAging: (args: Record<string, never>) => Promise<ArAging>;
+  sendBulkOverdueReminders: (args: { invoiceIds: number[] }) => Promise<{ sent: number; skipped: { invoiceId: number; reason: string }[] }>;
+  getClientValueReport: (args: Record<string, never>) => Promise<{ clients: ClientValueRow[] }>;
+  listJobPermits: (args: { jobId: number }) => Promise<{ permits: JobPermit[] }>;
+  saveJobPermit: (args: { id?: number | null; jobId: number; permitNumber: string; jurisdiction: string; kind: string; status: string; appliedDate: string; issuedDate: string; expiryDate: string; notes: string }) => Promise<{ id: number }>;
+  deleteJobPermit: (args: { id: number }) => Promise<{ ok: true }>;
+  saveJobInspection: (args: { id?: number | null; permitId: number; name: string; status: string; scheduledDate: string; completedDate: string; notes: string }) => Promise<{ id: number }>;
+  deleteJobInspection: (args: { id: number }) => Promise<{ ok: true }>;
   getOfficeSearch: (args: { query: string }) => Promise<OfficeSearchResults>;
 }
 

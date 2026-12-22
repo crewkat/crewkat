@@ -18,7 +18,10 @@ import {
 } from "./api";
 import type { AuthUser, DocKind, ViewKey } from "./types";
 import { STAGE_LABELS } from "./types";
-import { cleanError, initials } from "./utils";
+import { applyOfficeTheme, cleanError, estimateTerms, initials, loadAppearancePrefs, type AppearancePrefs, type ThemeMode } from "./utils";
+import { BackgroundFx } from "./components/BackgroundFx";
+import { NotificationBell } from "./components/NotificationBell";
+import { EquipmentView, PriceBookView, ProductionCalendarView, SubsView, WarrantiesView } from "./views/Registers";
 import { PasswordField } from "./components/PasswordField";
 import { AdminView, type PlatformRole } from "./views/Admin";
 import { ClientsView } from "./views/Clients";
@@ -80,6 +83,11 @@ const NAV: NavNode[] = [
     ],
   },
   { id: "schedule", key: "schedule", label: "Schedule", icon: "📅" },
+  { id: "production", key: "production", label: "Production calendar", icon: "🗓" },
+  { id: "pricebook", key: "pricebook", label: "Price Book", icon: "🏷" },
+  { id: "subs", key: "subs", label: "Subcontractors", icon: "🤝" },
+  { id: "equipment", key: "equipment", label: "Equipment", icon: "🧰" },
+  { id: "warranties", key: "warranties", label: "Warranties & plans", icon: "🛡" },
   { id: "marketplace", key: "marketplace", label: "Marketplace", icon: "🏪" },
   { id: "safety", key: "safety", label: "Safety", icon: "⛑" },
   { id: "settings", key: "settings", label: "Settings", icon: "⚙" },
@@ -252,6 +260,26 @@ export function App() {
     await restoreAdminSessionAfterImpersonation();
   }, []);
 
+  const [prefs, setPrefs] = useState<AppearancePrefs>(() => loadAppearancePrefs());
+  useEffect(() => {
+    const onPrefs = (e: Event) => setPrefs((e as CustomEvent<AppearancePrefs>).detail);
+    window.addEventListener("crewkat:appearance", onPrefs);
+    return () => window.removeEventListener("crewkat:appearance", onPrefs);
+  }, []);
+  const shellSettings = useQuery({ queryKey: ["settings-company"], queryFn: () => api.getSettings({}), enabled: !!user, staleTime: 60_000, retry: false });
+  useEffect(() => {
+    const mode = shellSettings.data?.themeMode as ThemeMode | undefined;
+    if (mode) applyOfficeTheme(mode);
+  }, [shellSettings.data?.themeMode]);
+  useEffect(() => {
+    if (shellSettings.data?.themeMode !== "system") return;
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    const onChange = () => applyOfficeTheme("system");
+    mq.addEventListener?.("change", onChange);
+    return () => mq.removeEventListener?.("change", onChange);
+  }, [shellSettings.data?.themeMode]);
+  const terms = estimateTerms(shellSettings.data?.convertToQuote);
+
   const openJob = useCallback((jobId: number) => { setSelectedJobId(jobId); setView("jobs"); }, []);
   const openClient = useCallback((clientId: number) => { setSelectedClientId(clientId); setView("clients"); }, []);
   const openDocument = useCallback((sel: DocSelection) => { setSelectedDoc(sel); setDocKind(""); setView("documents"); }, []);
@@ -272,7 +300,8 @@ export function App() {
   if (!user) return <LoginScreen onAuthenticated={setUser} />;
 
   return (
-    <div className="shell">
+    <div className="shell" data-bg={prefs.bg}>
+      <BackgroundFx effect={prefs.effect} />
       <aside className="sidebar">
         <div className="brand">
           <img src={crewkatC} alt="Crewkat" className="brand-logo" />
@@ -324,7 +353,7 @@ export function App() {
                         className={`nav-item nav-sub-item${childActive(child, view, docKind) ? " active" : ""}`}
                         onClick={() => { if (child.docKind !== undefined) setDocKind(child.docKind); setView(child.key); setOpenGroup(node.id); }}
                       >
-                        {child.label}
+                        {child.id === "estimates" ? terms.Plural : child.label}
                         {child.key === "followups" && followUpBadge > 0 ? <span className="nav-badge">{followUpBadge}</span> : null}
                       </button>
                     ))}
@@ -348,6 +377,7 @@ export function App() {
         ) : null}
         <header className="topbar">
           <GlobalSearch onOpenLead={openLead} onOpenClient={openClient} onOpenJob={openJob} />
+          <NotificationBell />
           <UserChip user={user} onSignOut={() => void signOut()} />
         </header>
         <main className="content">
@@ -388,6 +418,11 @@ export function App() {
           {view === "payroll" ? <PayrollView /> : null}
           {view === "reports" ? <ReportsView /> : null}
           {view === "templates" ? <TemplatesView canDelete={user.teamRole === "admin"} onOpenDocument={openDocument} /> : null}
+          {view === "pricebook" ? <PriceBookView /> : null}
+          {view === "subs" ? <SubsView /> : null}
+          {view === "equipment" ? <EquipmentView /> : null}
+          {view === "warranties" ? <WarrantiesView /> : null}
+          {view === "production" ? <ProductionCalendarView onOpenJob={openJob} /> : null}
           {view === "settings" ? <SettingsView canManage={user.teamRole === "admin"} userName={user.name} seeMoney={user.access.seeMoney} /> : null}
           {view === "team" && user.teamRole === "admin" ? <TeamView /> : null}
           {view === "admin" && canAdmin ? (
