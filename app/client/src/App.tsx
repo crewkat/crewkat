@@ -2020,6 +2020,33 @@ function localToday(): string {
   return new Date().toLocaleDateString("en-CA");
 }
 
+type QuoteStatusFields = { superseded?: boolean | null; accepted?: boolean | null; automationStatus?: string | null; convertedToInvoiceId?: number | null; sentAt?: string | null };
+type QuoteStatusWord = "draft" | "sent" | "accepted" | "lost" | "superseded" | "invoiced";
+/** Estimate status derivation mirroring Office's quoteStatus
+ *  (office Documents.tsx, audit 2026-12-21 §A.19): a superseded
+ *  version reads "Superseded" and a converted estimate reads
+ *  "Invoiced" — states the phone used to flatten into Sent/Draft. */
+function quoteStatusWordOf(q: QuoteStatusFields): QuoteStatusWord {
+  if (q.superseded) return "superseded";
+  if (q.accepted) return "accepted";
+  if (q.automationStatus === "lost") return "lost";
+  if (q.convertedToInvoiceId) return "invoiced";
+  if (q.automationStatus === "won") return "accepted";
+  if (q.sentAt) return "sent";
+  return "draft";
+}
+function quoteStatusLabel(status: QuoteStatusWord, lang: Lang): string {
+  if (status === "accepted") return lang === "es" ? "Aceptada" : "Accepted";
+  if (status === "lost") return lang === "es" ? "Perdida" : "Lost";
+  if (status === "superseded") return lang === "es" ? "Reemplazada" : "Superseded";
+  if (status === "invoiced") return lang === "es" ? "Facturada" : "Invoiced";
+  if (status === "sent") return lang === "es" ? "Enviada" : "Sent";
+  return lang === "es" ? "Borrador" : "Draft";
+}
+function quoteStatusPillClass(status: QuoteStatusWord): string {
+  return status === "accepted" ? "ck-pill-paid" : status === "lost" ? "ck-pill-overdue" : status === "sent" ? "ck-pill-pending" : status === "invoiced" ? "ck-pill-pending" : "ck-pill-draft";
+}
+
 // Estimate/Quote terminology — follows the Settings "Convert to Quote" toggle
 // so every user-facing label for quotes uses the same word the user chose.
 type EstimateTerms = { singular: string; plural: string; newDoc: string; saveDoc: string };
@@ -18347,8 +18374,7 @@ function QuotesScreen({
   // pills the Invoices list has (it had neither — a linked estimate wore
   // a green "Jobs" tag instead of its status).
   const [estStatus, setEstStatus] = useState<"all" | "draft" | "sent" | "accepted" | "lost">("all");
-  const quoteStatusOf = (q: NonNullable<typeof query.data>["quotes"][number]): "draft" | "sent" | "accepted" | "lost" =>
-    q.accepted || q.automationStatus === "won" ? "accepted" : q.automationStatus === "lost" ? "lost" : q.sentAt ? "sent" : "draft";
+  const quoteStatusOf = (q: NonNullable<typeof query.data>["quotes"][number]): QuoteStatusWord => quoteStatusWordOf(q);
   const visibleQuotes = (query.data?.quotes ?? []).filter((q) => estStatus === "all" || quoteStatusOf(q) === estStatus);
   return (
     <main className="page">
@@ -18382,7 +18408,7 @@ function QuotesScreen({
                 {q.sentAt ? `${t.sentDate}: ${formatDate(q.sentAt, lang)}` : ""}
               </small>
               <div>
-                <span className={`ck-pill ${quoteStatusOf(q) === "accepted" ? "ck-pill-paid" : quoteStatusOf(q) === "lost" ? "ck-pill-overdue" : quoteStatusOf(q) === "sent" ? "ck-pill-pending" : "ck-pill-draft"}`}>{quoteStatusOf(q) === "accepted" ? (lang === "es" ? "Aceptada" : "Accepted") : quoteStatusOf(q) === "lost" ? (lang === "es" ? "Perdida" : "Lost") : quoteStatusOf(q) === "sent" ? (lang === "es" ? "Enviada" : "Sent") : (lang === "es" ? "Borrador" : "Draft")}</span>
+                <span className={`ck-pill ${quoteStatusPillClass(quoteStatusOf(q))}`}>{quoteStatusLabel(quoteStatusOf(q), lang)}</span>
               </div>
             </div>
             <div className="row-actions" onClick={(e) => e.stopPropagation()}>
@@ -20699,7 +20725,8 @@ function QuotePreview({
   const filename = `${safeName(quote.clientName)}-estimate-${quote.id}.pdf`;
   const refresh=async()=>{await qc.invalidateQueries({queryKey:["quotes"]});await qc.invalidateQueries({queryKey:["quote-versions",quoteId]});};
   const acceptedNow = optimisticAccepted ?? quote.accepted;
-  const status = acceptedNow || quote.automationStatus === "won" ? (lang === "es" ? "Aceptada" : "Accepted") : quote.automationStatus === "lost" ? (lang === "es" ? "Perdida" : "Lost") : quote.sentAt ? (lang === "es" ? "Enviada" : "Sent") : (lang === "es" ? "Borrador" : "Draft");
+  const statusWord = quoteStatusWordOf({ ...quote, accepted: acceptedNow });
+  const status = quoteStatusLabel(statusWord, lang);
   const toggleAccepted = async () => {
     buzz(12);
     const next = !acceptedNow;
@@ -20735,7 +20762,7 @@ function QuotePreview({
         : { key: "paid", label: lang === "es" ? "Pago" : "Payment", state: "todo" as FlowStepState },
     ]} />
     <button className="document-preview-card" onClick={()=>setFullScreen(true)} aria-label={lang==="es"?"Abrir vista previa completa":"Open full-screen preview"}><PdfFrame blob={blob} title={`${APP_INFO.name} · ${lang==="es"?"Vista previa":"Preview"}`} /><span><span aria-hidden="true"><Icon><path d="M8 3H3v5M16 3h5v5M8 21H3v-5M16 21h5v-5"/></Icon></span>{lang==="es"?"Toca para ampliar":"Tap to enlarge"}</span></button>
-    <section className="document-detail-summary ck-quote-summary"><div className="ck-inv-head"><div className="ck-quote-total"><span className="ck-inv-label">{t.total}</span><strong>{usd(money(quote.total))}</strong></div><span className={`ck-pill ${acceptedNow ? "ck-pill-paid" : quote.automationStatus === "lost" ? "ck-pill-overdue" : quote.sentAt ? "ck-pill-pending" : "ck-pill-draft"}`}>{status}</span></div><div className="ck-quote-client-row"><button type="button" className="ck-quote-client" onClick={() => quote.clientId ? setScreen({ name: "client", clientId: quote.clientId }) : setScreen({ name: "clients" })}>{quote.clientName}</button><ViewedBadge lang={lang} kind="quote" id={quote.id} />{quote.jobId && <button type="button" className="ck-quote-job-link" onClick={() => setScreen({ name: "detail", jobId: quote.jobId as number })}>{lang === "es" ? "Ver trabajo" : "View job"}</button>}</div>{signature.data?.signature&&<small className="signed-label"><CheckIcon/>{`${lang==="es"?"Firmada por":"Signed by"} ${signature.data.signature.signerName}`}</small>}</section>
+    <section className="document-detail-summary ck-quote-summary"><div className="ck-inv-head"><div className="ck-quote-total"><span className="ck-inv-label">{t.total}</span><strong>{usd(money(quote.total))}</strong></div><span className={`ck-pill ${quoteStatusPillClass(statusWord)}`}>{status}</span></div><div className="ck-quote-client-row"><button type="button" className="ck-quote-client" onClick={() => quote.clientId ? setScreen({ name: "client", clientId: quote.clientId }) : setScreen({ name: "clients" })}>{quote.clientName}</button><ViewedBadge lang={lang} kind="quote" id={quote.id} />{quote.jobId && <button type="button" className="ck-quote-job-link" onClick={() => setScreen({ name: "detail", jobId: quote.jobId as number })}>{lang === "es" ? "Ver trabajo" : "View job"}</button>}</div>{signature.data?.signature&&<small className="signed-label"><CheckIcon/>{`${lang==="es"?"Firmada por":"Signed by"} ${signature.data.signature.signerName}`}</small>}</section>
     <DocumentLinkPanel lang={lang} kind="quote" id={quote.id} />
     <DocumentAttachmentsRow lang={lang} docType="quote" docId={quote.id} onOpen={() => setScreen({ name: "quoteAttachments", quoteId: quote.id })} />
     {/* Materials buy list (0075): the estimate's own synced checklist.
@@ -20873,8 +20900,7 @@ function InvoicesScreen({
   // filter, while the Invoices tab right beside it has one — round 1's
   // filter landed on the standalone QuotesScreen instead. Same one-word
   // statuses the rows already wear (Draft/Sent/Accepted/Lost).
-  const estStatusOf = (quote: (typeof sortedQuotes)[number]): "draft" | "sent" | "accepted" | "lost" =>
-    quote.accepted || quote.automationStatus === "won" ? "accepted" : quote.automationStatus === "lost" ? "lost" : quote.sentAt ? "sent" : "draft";
+  const estStatusOf = (quote: (typeof sortedQuotes)[number]): QuoteStatusWord => quoteStatusWordOf(quote);
   const searchedQuotes = sortedQuotes.filter((quote) =>
     (estStatus === "all" || estStatusOf(quote) === estStatus) &&
     (!estTerm || [quote.clientName, quote.jobType, String(quote.id)].some((v) => (v ?? "").toLocaleLowerCase(lang === "es" ? "es" : "en").includes(estTerm)))
@@ -21124,7 +21150,7 @@ function InvoicesScreen({
               <span className="ck-est-row-l2">{quote.jobType || capFirst(estTerms.plural)} · {usd(money(quote.total))}</span>
             </span>
             <span className="ck-est-row-side">
-              <span className={`ck-pill ${quote.accepted || quote.automationStatus === "won" ? "ck-pill-paid" : quote.automationStatus === "lost" ? "ck-pill-overdue" : quote.sentAt ? "ck-pill-pending" : "ck-pill-draft"}`}>{quote.accepted || quote.automationStatus === "won" ? (lang === "es" ? "Aceptada" : "Accepted") : quote.automationStatus === "lost" ? (lang === "es" ? "Perdida" : "Lost") : quote.sentAt ? (lang === "es" ? "Enviada" : "Sent") : (lang === "es" ? "Borrador" : "Draft")}</span>
+              <span className={`ck-pill ${quoteStatusPillClass(quoteStatusWordOf(quote))}`}>{quoteStatusLabel(quoteStatusWordOf(quote), lang)}</span>
               <span className="ck-est-row-ref">#{quote.id} · v{quote.versionNumber}{quote.expiryDate ? ` · ${formatDate(quote.expiryDate, lang)}` : ""}</span>
             </span>
             <button type="button" className={`ck-doc-chev${expanded ? " open" : ""}`} aria-label={expanded ? (lang === "es" ? "Ocultar acciones" : "Hide actions") : (lang === "es" ? "Mostrar acciones" : "Show actions")} aria-expanded={expanded} onClick={() => toggleExpand(rowKey)}><Icon size={15}><path d="m6 9 6 6 6-6" /></Icon></button>
