@@ -6797,7 +6797,7 @@ function UpgradeGateSheet({ lang, tool, onClose, onUpgrade }: { lang: Lang; tool
   return <div className="client-sheet-backdrop" role="presentation" onClick={onClose}>
     <section className="client-sheet pro-gate-sheet" role="dialog" aria-modal="true" aria-labelledby="pro-gate-title" onClick={(event) => event.stopPropagation()}>
       <div className="sheet-handle" />
-      <header><div><span className="pro-header-badge">PRO</span><h2 id="pro-gate-title">{tool.title}</h2></div><button type="button" aria-label={lang === "es" ? "Cerrar" : "Close"} onClick={onClose}>×</button></header>
+      <header><div><span className="pro-header-badge">PREMIUM</span><h2 id="pro-gate-title">{tool.title}</h2></div><button type="button" aria-label={lang === "es" ? "Cerrar" : "Close"} onClick={onClose}>×</button></header>
       <p>{lang === "es" ? "Esta herramienta está incluida con Crewkat Premium." : "This tool is included with Crewkat Premium."}</p>
       <button className="primary-button" type="button" onClick={onUpgrade}>{lang === "es" ? "Ver Premium" : "View Premium"}</button>
     </section>
@@ -6826,8 +6826,8 @@ function ProShowcase({ lang, isPremium, title, setScreen, children, className }:
         onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setShowGate(true); } }}
         aria-label={title}
       >
-        <span className="pro-badge is-locked pro-showcase-badge">PRO</span>
-        <p className="pro-showcase-note">{lang === "es" ? "Con Pro, este panel muestra el dinero real de cada trabajo: monto del contrato, saldo y margen, llenados desde tus estimados, facturas y costos vinculados." : "With Pro, this panel shows live money for every job \u2014 contract sum, balance, and margin, filled in from your linked estimates, invoices, and costs."}</p>
+        <span className="pro-badge is-locked pro-showcase-badge">PREMIUM</span>
+        <p className="pro-showcase-note">{lang === "es" ? "Con Premium, este panel muestra el dinero real de cada trabajo: monto del contrato, saldo y margen, llenados desde tus estimados, facturas y costos vinculados." : "With Premium, this panel shows live money for every job \u2014 contract sum, balance, and margin, filled in from your linked estimates, invoices, and costs."}</p>
         <div className="pro-showcase-inner" aria-hidden="true">{children}</div>
       </div>
       {showGate && (
@@ -6846,12 +6846,12 @@ function LimitReachedSheet({ lang, kind, onClose, onUpgrade }: { lang: Lang; kin
   useEscapeToClose(true, onClose);
   const title = lang === "es" ? "Límite del plan gratuito" : "Free plan limit";
   const body = kind === "job"
-    ? (lang === "es" ? "Tienes 3 trabajos activos, el máximo del plan gratuito. Completa un trabajo para liberar un espacio, o sube a Pro para trabajos ilimitados." : "You have 3 active jobs, the free plan maximum. Complete a job to free a slot, or upgrade to Pro for unlimited jobs.")
-    : (lang === "es" ? "Has creado 5 facturas este mes, el máximo del plan gratuito. Sube a Pro para facturación ilimitada." : "You've created 5 invoices this month, the free plan maximum. Upgrade to Pro for unlimited invoicing.");
+    ? (lang === "es" ? "Tienes 3 trabajos activos, el máximo del plan gratuito. Completa un trabajo para liberar un espacio, o sube a Premium para trabajos ilimitados." : "You have 3 active jobs, the free plan maximum. Complete a job to free a slot, or upgrade to Premium for unlimited jobs.")
+    : (lang === "es" ? "Has creado 5 facturas este mes, el máximo del plan gratuito. Sube a Premium para facturación ilimitada." : "You've created 5 invoices this month, the free plan maximum. Upgrade to Premium for unlimited invoicing.");
   return <div className="client-sheet-backdrop" role="presentation" onClick={onClose}>
     <section className="client-sheet pro-gate-sheet" role="dialog" aria-modal="true" aria-labelledby="limit-sheet-title" onClick={(event) => event.stopPropagation()}>
       <div className="sheet-handle" />
-      <header><div><span className="pro-header-badge">PRO</span><h2 id="limit-sheet-title">{title}</h2></div><button type="button" aria-label={lang === "es" ? "Cerrar" : "Close"} onClick={onClose}>×</button></header>
+      <header><div><span className="pro-header-badge">PREMIUM</span><h2 id="limit-sheet-title">{title}</h2></div><button type="button" aria-label={lang === "es" ? "Cerrar" : "Close"} onClick={onClose}>×</button></header>
       <p>{body}</p>
       <button className="primary-button" type="button" onClick={onUpgrade}>{lang === "es" ? "Ver Premium — $19/mes" : "View Premium — $19/mo"}</button>
     </section>
@@ -7578,7 +7578,7 @@ function ToolsScreen({ lang, setScreen, onBack }: { lang: Lang; setScreen: (scre
     return (
       <div key={key} className="tool-row" style={tile.accent ? { "--tile-accent": tile.accent, "--tile-tint": tile.tint } as CSSProperties : undefined}>
         <button type="button" className="tool-row-main" onClick={() => openTool(tile)}>
-          {tile.icon}<span><span className="tool-row-title"><strong>{tile.title}</strong>{isPro && <span className={`pro-badge${isPremium ? "" : " is-locked"}`}>PRO</span>}</span><small>{tile.description}</small>{status}</span><span className="tool-row-end"><BackIcon /></span>
+          {tile.icon}<span><span className="tool-row-title"><strong>{tile.title}</strong>{isPro && <span className={`pro-badge${isPremium ? "" : " is-locked"}`}>PREMIUM</span>}</span><small>{tile.description}</small>{status}</span><span className="tool-row-end"><BackIcon /></span>
         </button>
         {toolId && (
           <button type="button" className={`tool-pin-toggle${pinned ? " pinned" : ""}`} aria-pressed={pinned} aria-label={pinLabel} title={pinLabel} disabled={pinMutation.isPending} onClick={() => pinMutation.mutate(toolId)}>
@@ -7637,7 +7637,7 @@ function ToolsScreen({ lang, setScreen, onBack }: { lang: Lang; setScreen: (scre
             <span className="tool-group-title">
               <span className="tool-group-icon" aria-hidden="true">{group.icon}</span>
               <h2>{group.title}</h2>
-              {group.pro && <span className={`pro-badge pro-group-badge${isPremium ? "" : " is-locked"}`}>PRO</span>}
+              {group.pro && <span className={`pro-badge pro-group-badge${isPremium ? "" : " is-locked"}`}>PREMIUM</span>}
             </span>
             <span className="tool-group-pill"><span className="tool-group-count">{group.tiles.length}</span><span className="tool-group-chevron" aria-hidden="true">▾</span></span>
           </summary>
@@ -7806,25 +7806,25 @@ function UpgradeScreen({ lang, onBack }: { lang: Lang; onBack: () => void }) {
     ? [
         { title: "Consigue el trabajo", body: "El puntaje de prospectos destaca a tus clientes más listos para contratar, y las automatizaciones mantienen los seguimientos para que ningún prospecto se enfríe.", icon: <Icon><circle cx="12" cy="8" r="4" /><path d="M4 21c0-4 3-7 8-7s8 3 8 7" /></Icon> },
         { title: "Lleva cada trabajo", body: "Trabajos ilimitados, órdenes de compra y proveedores, equipo, mantenimiento y seguridad, nómina y herramientas de equipo, e informes avanzados.", icon: <Icon><path d="M4 7h16v13H4zM8 7V4h8v3M4 11h16" /></Icon> },
-        { title: "Cobra sin perseguir", body: "Facturas y estimados ilimitados, recordatorios de pago y seguimientos automáticos, y todas las herramientas Pro desbloqueadas.", icon: <Icon><path d="M12 3v18M7 7h7a2 2 0 0 1 0 4H9a2 2 0 0 0 0 4h8" /></Icon> },
+        { title: "Cobra sin perseguir", body: "Facturas y estimados ilimitados, recordatorios de pago y seguimientos automáticos, y todas las herramientas Premium desbloqueadas.", icon: <Icon><path d="M12 3v18M7 7h7a2 2 0 0 1 0 4H9a2 2 0 0 0 0 4h8" /></Icon> },
       ]
     : [
         { title: "Get the work", body: "Lead scoring surfaces your hottest prospects, and automations keep follow-ups going so no lead goes cold.", icon: <Icon><circle cx="12" cy="8" r="4" /><path d="M4 21c0-4 3-7 8-7s8 3 8 7" /></Icon> },
         { title: "Run every job", body: "Unlimited jobs, purchase orders and suppliers, equipment, upkeep and safety tracking, payroll and crew tools, and advanced reports.", icon: <Icon><path d="M4 7h16v13H4zM8 7V4h8v3M4 11h16" /></Icon> },
-        { title: "Get paid without the chase", body: "Unlimited invoices and estimates, payment reminders and follow-ups on autopilot, and every Pro tool unlocked.", icon: <Icon><path d="M12 3v18M7 7h7a2 2 0 0 1 0 4H9a2 2 0 0 0 0 4h8" /></Icon> },
+        { title: "Get paid without the chase", body: "Unlimited invoices and estimates, payment reminders and follow-ups on autopilot, and every Premium tool unlocked.", icon: <Icon><path d="M12 3v18M7 7h7a2 2 0 0 1 0 4H9a2 2 0 0 0 0 4h8" /></Icon> },
       ];
   const compareRows: Array<{ label: string; free: string; premium: string }> = lang === "es"
     ? [
         { label: "Trabajos activos", free: "3", premium: "Ilimitados" },
         { label: "Facturas al mes", free: "5", premium: "Ilimitadas" },
         { label: "Publicaciones en el mercado", free: "3", premium: "Ilimitadas" },
-        { label: "Herramientas Pro", free: "Bloqueadas", premium: "Todas desbloqueadas" },
+        { label: "Herramientas Premium", free: "Bloqueadas", premium: "Todas desbloqueadas" },
       ]
     : [
         { label: "Active jobs", free: "3", premium: "Unlimited" },
         { label: "Invoices per month", free: "5", premium: "Unlimited" },
         { label: "Marketplace listings", free: "3", premium: "Unlimited" },
-        { label: "Pro tools", free: "Locked", premium: "All unlocked" },
+        { label: "Premium tools", free: "Locked", premium: "All unlocked" },
       ];
   const faqs: Array<{ q: string; a: string }> = lang === "es"
     ? [
@@ -7843,8 +7843,8 @@ function UpgradeScreen({ lang, onBack }: { lang: Lang; onBack: () => void }) {
     <section className="upgrade-hero">
       <img className="upgrade-hero-mascot" src={mascotPremium} alt={lang === "es" ? "El gato de Crewkat con detalles dorados, señalando hacia arriba con una tableta Premium" : "Crewkat cat in gold-trim gear pointing up, holding a Premium tablet"} />
       <span className="premium-plan-mark">PREMIUM</span>
-      <h1>{isPremium ? (lang === "es" ? "Tu espacio Pro está activo" : "Your Pro workspace is active") : (lang === "es" ? "Todo el trabajo. Menos trabajo pesado." : "The whole operation. Less busywork.")}</h1>
-      <p>{lang === "es" ? "Gratis: 3 trabajos activos y 5 facturas al mes. Premium desbloquea límites ilimitados y todas las herramientas Pro." : "Free: 3 active jobs and 5 invoices per month. Premium unlocks unlimited limits and every Pro tool."}</p>
+      <h1>{isPremium ? (lang === "es" ? "Tu espacio Premium está activo" : "Your Premium workspace is active") : (lang === "es" ? "Todo el trabajo. Menos trabajo pesado." : "The whole operation. Less busywork.")}</h1>
+      <p>{lang === "es" ? "Gratis: 3 trabajos activos y 5 facturas al mes. Premium desbloquea límites ilimitados y todas las herramientas Premium." : "Free: 3 active jobs and 5 invoices per month. Premium unlocks unlimited limits and every Premium tool."}</p>
       {!isPremium && usageQuery.data && usageQuery.data.tier === "free" && (
         <p className="usage-line" role="status">
           {lang === "es"
@@ -7896,7 +7896,7 @@ function UpgradeScreen({ lang, onBack }: { lang: Lang; onBack: () => void }) {
             <span className="plan-option-badge">{lang === "es" ? "Primeros 100" : "First 100"}</span>
             <span className="plan-option-name">{lang === "es" ? "Miembro fundador" : "Founding member"}</span>
             <span className="plan-option-price"><strong>{playLifetimePriceLabel}</strong><small>{lang === "es" ? "pago único" : "one-time"}</small></span>
-            <span className="plan-option-note">{lang === "es" ? "Pro de por vida · Sin mensualidades" : "Pro for life · No monthly fees"}</span>
+            <span className="plan-option-note">{lang === "es" ? "Premium de por vida · Sin mensualidades" : "Premium for life · No monthly fees"}</span>
           </button>
         </div>
       )}
@@ -7938,7 +7938,7 @@ function UpgradeScreen({ lang, onBack }: { lang: Lang; onBack: () => void }) {
         <span className="plan-option-badge">{lang === "es" ? `QUEDAN ${foundingQuery.data.remaining}` : `${foundingQuery.data.remaining} LEFT`}</span>
         <h3>{lang === "es" ? "Miembro fundador" : "Founding member"}</h3>
         <p className="founding-price"><strong>$149</strong><span>{lang === "es" ? "pago único" : "one-time"}</span></p>
-        <p>{lang === "es" ? "Pro de por vida para los primeros 100. Sin mensualidades, para siempre." : "Lifetime Pro for the first 100. No monthly fees, ever."}</p>
+        <p>{lang === "es" ? "Premium de por vida para los primeros 100. Sin mensualidades, para siempre." : "Lifetime Premium for the first 100. No monthly fees, ever."}</p>
         <button className="primary-button" type="button" disabled={checkout.isPending} onClick={() => void checkout.mutateAsync("lifetime").then((r) => { if (r.checkoutUrl) window.location.href = r.checkoutUrl; })}>{checkout.isPending ? (lang === "es" ? "Abriendo Stripe…" : "Opening Stripe…") : (lang === "es" ? "Ser miembro fundador" : "Become a founding member")}</button>
       </div>
     )}
@@ -7951,19 +7951,19 @@ function UpgradeScreen({ lang, onBack }: { lang: Lang; onBack: () => void }) {
         <button className="primary-button upgrade-button" type="button" disabled={playBusy} onClick={() => void (playPlan === "lifetime" ? buyLifetimeWithPlay() : buyWithPlay())}>{playBusy ? (lang === "es" ? "Abriendo Google Play…" : "Opening Google Play…") : playPlan === "lifetime" ? (lang === "es" ? "Comprar de por vida con Google Play" : "Buy lifetime with Google Play") : (lang === "es" ? "Suscribirse con Google Play" : "Subscribe with Google Play")}</button>
       </>
     )}
-    {isPremium && <div className="active-plan-note" role="status"><strong>{lang === "es" ? "Premium activo" : "Premium active"}</strong><span>{subscription.data?.status === "founding_member" ? (lang === "es" ? "Miembro fundador · Pro de por vida" : "Founding member · Pro for life") : subscription.data?.provider === "play" ? (lang === "es" ? "Facturado por Google Play · adminístralo en la app Play Store." : "Billed through Google Play · manage it in the Play Store app.") : subscription.data?.status === "founder" ? (lang === "es" ? "Plan fundador" : "Founder plan") : subscription.data?.cancelAtPeriodEnd ? (lang === "es" ? "Activo hasta el final del período" : "Active through the end of the billing period") : (lang === "es" ? "Todas las herramientas Pro están desbloqueadas" : "All Pro tools are unlocked")}</span></div>}
+    {isPremium && <div className="active-plan-note" role="status"><strong>{lang === "es" ? "Premium activo" : "Premium active"}</strong><span>{subscription.data?.status === "founding_member" ? (lang === "es" ? "Miembro fundador · Premium de por vida" : "Founding member · Premium for life") : subscription.data?.provider === "play" ? (lang === "es" ? "Facturado por Google Play · adminístralo en la app Play Store." : "Billed through Google Play · manage it in the Play Store app.") : subscription.data?.status === "founder" ? (lang === "es" ? "Miembro fundador" : "Founding Member") : subscription.data?.cancelAtPeriodEnd ? (lang === "es" ? "Activo hasta el final del período" : "Active through the end of the billing period") : (lang === "es" ? "Todas las herramientas Premium están desbloqueadas" : "All Premium tools are unlocked")}</span></div>}
     <h2 className="upgrade-section-title">{lang === "es" ? "Preguntas" : "Questions"}</h2>
     <section className="upgrade-faq" aria-label={lang === "es" ? "Preguntas frecuentes" : "Frequently asked questions"}>
       {faqs.map((faq) => (
         <div key={faq.q}><strong>{faq.q}</strong><p>{faq.a}</p></div>
       ))}
     </section>
-    <p className="upgrade-fine-print">{playOffered && !isPremium ? (playPlan === "lifetime" ? (lang === "es" ? "Pago único a través de Google Play. Pro permanece activo de por vida: sin renovaciones ni mensualidades." : "One-time payment through Google Play. Pro stays active for life — no renewals, no monthly fees.") : playPlan === "yearly" ? (lang === "es" ? "Pago anual a través de Google Play. Cancela cuando quieras en la app Play Store; Premium permanece activo hasta el final del período pagado." : "Yearly billing through Google Play. Cancel anytime in the Play Store app; Premium remains active through the paid billing period.") : (lang === "es" ? "Pago mensual a través de Google Play. Cancela cuando quieras en la app Play Store; Premium permanece activo hasta el final del período pagado." : "Monthly billing through Google Play. Cancel anytime in the Play Store app; Premium remains active through the paid billing period.")) : (lang === "es" ? "Pago mensual o anual. Cancela cuando quieras; Premium permanece activo hasta el final del período pagado." : "Monthly or annual billing. Cancel anytime; Premium remains active through the paid billing period.")}</p>
+    <p className="upgrade-fine-print">{playOffered && !isPremium ? (playPlan === "lifetime" ? (lang === "es" ? "Pago único a través de Google Play. Premium permanece activo de por vida: sin renovaciones ni mensualidades." : "One-time payment through Google Play. Premium stays active for life — no renewals, no monthly fees.") : playPlan === "yearly" ? (lang === "es" ? "Pago anual a través de Google Play. Cancela cuando quieras en la app Play Store; Premium permanece activo hasta el final del período pagado." : "Yearly billing through Google Play. Cancel anytime in the Play Store app; Premium remains active through the paid billing period.") : (lang === "es" ? "Pago mensual a través de Google Play. Cancela cuando quieras en la app Play Store; Premium permanece activo hasta el final del período pagado." : "Monthly billing through Google Play. Cancel anytime in the Play Store app; Premium remains active through the paid billing period.")) : (lang === "es" ? "Pago mensual o anual. Cancela cuando quieras; Premium permanece activo hasta el final del período pagado." : "Monthly or annual billing. Cancel anytime; Premium remains active through the paid billing period.")}</p>
     {showStickyBar && (
       <div className="upgrade-sticky-bar">
         <div className="sticky-plan">
           <strong>{playOffered ? (playPlan === "lifetime" ? playLifetimePriceLabel : playPlan === "yearly" ? `${playYearlyPriceLabel}${lang === "es" ? "/año" : "/yr"}` : `${playPriceLabel}${lang === "es" ? "/mes" : "/mo"}`) : plan === "annual" ? (lang === "es" ? "$189/año" : "$189/yr") : (lang === "es" ? "$19/mes" : "$19/mo")}</strong>
-          <span>{playOffered ? (playPlan === "lifetime" ? (lang === "es" ? "Pago único · Pro de por vida" : "One-time · Pro for life") : (lang === "es" ? "Facturado por Google Play" : "Billed through Google Play")) : plan === "annual" ? (lang === "es" ? "$15.75/mes · Cancela cuando quieras" : "$15.75/mo · Cancel anytime") : (lang === "es" ? "Cancela cuando quieras" : "Cancel anytime")}</span>
+          <span>{playOffered ? (playPlan === "lifetime" ? (lang === "es" ? "Pago único · Premium de por vida" : "One-time · Premium for life") : (lang === "es" ? "Facturado por Google Play" : "Billed through Google Play")) : plan === "annual" ? (lang === "es" ? "$15.75/mes · Cancela cuando quieras" : "$15.75/mo · Cancel anytime") : (lang === "es" ? "Cancela cuando quieras" : "Cancel anytime")}</span>
         </div>
         {playOffered ? (
           <button className="primary-button" type="button" disabled={playBusy} onClick={() => void (playPlan === "lifetime" ? buyLifetimeWithPlay() : buyWithPlay())}>{playBusy ? (lang === "es" ? "Abriendo Google Play…" : "Opening Google Play…") : playPlan === "lifetime" ? (lang === "es" ? "De por vida" : "Go lifetime") : (lang === "es" ? "Suscribirse" : "Subscribe")}</button>
@@ -8006,7 +8006,7 @@ function TakePaymentsSettingsEntry({ lang, setScreen }: { lang: Lang; setScreen:
     else if (data.status === "onboarding" || data.status === "connected") subtitle = lang === "es" ? "Configuración incompleta" : "Setup incomplete";
     else subtitle = lang === "es" ? "Sin conectar" : "Not connected";
   } else if (data?.platformConfigured && !data.proActive) {
-    subtitle = lang === "es" ? "Función Pro con Premium" : "Pro feature with Premium";
+    subtitle = lang === "es" ? "Función Premium" : "Premium feature";
   }
   return (
     <button type="button" className="market-profile-shortcut" onClick={() => setScreen({ name: "takePayments" })}>
@@ -8079,7 +8079,7 @@ function PaymentsConnectCard({ lang, setScreen }: { lang: Lang; setScreen: (scre
   const text = lang === "es" ? {
     title: "Cobros con tarjeta",
     platformNote: "Los pagos en línea aún no están activados en Crewkat. Cuando lo estén, aquí podrás conectar tu cuenta de Stripe para que tus clientes paguen facturas con tarjeta o ACH desde el enlace de la factura.",
-    proCopy: "Los pagos en línea son una función Pro. Con Premium, tus clientes pagan tus facturas con tarjeta o transferencia ACH desde el enlace de la factura, y el dinero llega directo a tu cuenta de Stripe.",
+    proCopy: "Los pagos en línea son una función Premium. Con Premium, tus clientes pagan tus facturas con tarjeta o transferencia ACH desde el enlace de la factura, y el dinero llega directo a tu cuenta de Stripe.",
     viewPlans: "Ver planes Premium",
     connectCopy: "Conecta tu cuenta de Stripe (unos minutos: datos del negocio y cuenta bancaria). Cuando esté lista, cada enlace de factura que envíes tendrá un botón de pago automáticamente.",
     connect: "Conectar Stripe", continueSetup: "Continuar la configuración de Stripe", opening: "Abriendo Stripe…",
@@ -8093,7 +8093,7 @@ function PaymentsConnectCard({ lang, setScreen }: { lang: Lang; setScreen: (scre
   } : {
     title: "Get paid by card",
     platformNote: "Online payments aren't switched on for Crewkat yet. Once they are, this is where you'll connect your own Stripe account so clients can pay invoices by card or bank transfer (ACH) straight from the invoice link.",
-    proCopy: "Online payments are a Pro feature. With Premium, your clients pay invoices by card or ACH transfer from the invoice link, and the money lands in your own Stripe account.",
+    proCopy: "Online payments are a Premium feature. With Premium, your clients pay invoices by card or ACH transfer from the invoice link, and the money lands in your own Stripe account.",
     viewPlans: "See Premium plans",
     connectCopy: "Connect your Stripe account (a few minutes: business details + bank account). When it's ready, every invoice link you send gets a Pay button automatically.",
     connect: "Connect Stripe", continueSetup: "Continue Stripe setup", opening: "Opening Stripe…",
@@ -8223,7 +8223,7 @@ function InvoiceCardPaymentsSection({ lang, invoice, setScreen, onChanged }: { l
       <span className="card-brand-discover">Discover®</span>
     </span>
   );
-  const proText = <span>PRO</span>;
+  const proText = <span>PREMIUM</span>;
   const apply = async (next: { cardPaymentsEnabled?: boolean; cardFeeEnabled?: boolean }) => {
     setBusy(true);
     try { await api.setInvoiceCardOptions({ id: invoice.id, ...next }); onChanged(); } finally { setBusy(false); }
@@ -8275,13 +8275,13 @@ function InvoicePayLinkNote({ lang, balance, status }: { lang: Lang; balance: nu
 function BillingScreen({ lang, onBack, setScreen }: { lang: Lang; onBack: () => void; setScreen: (screen: Screen) => void }) {
   const text = lang === "es" ? {
     title: "Facturación",
-    planPremium: "Crewkat Premium", planFree: "Plan gratuito", planFounder: "Plan fundador",
+    planPremium: "Crewkat Premium", planFree: "Plan gratuito", planFounder: "Miembro fundador",
     renews: "Se renueva el", ends: "Termina el",
-    activeLine: "Todas las herramientas Pro están desbloqueadas",
+    activeLine: "Todas las herramientas Premium están desbloqueadas",
     freeLine: "Estás en el plan gratuito.",
     billedStripe: "Facturado por Stripe",
     billedPlay: "Facturado por Google Play · adminístralo en la app Play Store.",
-    founderNoBilling: "Plan fundador — sin facturación.",
+    founderNoBilling: "Miembro fundador — sin facturación.",
     manualNote: "Tu plan fue configurado por el equipo de Crewkat.",
     manage: "Administrar suscripción", opening: "Abriendo…",
     viewPlans: "Ver planes Premium",
@@ -8294,13 +8294,13 @@ function BillingScreen({ lang, onBack, setScreen }: { lang: Lang; onBack: () => 
     statusOpen: "Pendiente", statusVoid: "Anulado", statusUncollectible: "Incobrable",
   } : {
     title: "Billing",
-    planPremium: "Crewkat Premium", planFree: "Free plan", planFounder: "Founder plan",
+    planPremium: "Crewkat Premium", planFree: "Free plan", planFounder: "Founding Member",
     renews: "Renews", ends: "Ends",
-    activeLine: "All Pro tools are unlocked",
+    activeLine: "All Premium tools are unlocked",
     freeLine: "You're on the free plan.",
     billedStripe: "Billed through Stripe",
     billedPlay: "Billed through Google Play · manage it in the Play Store app.",
-    founderNoBilling: "Founder plan — no billing.",
+    founderNoBilling: "Founding Member — no billing.",
     manualNote: "Your plan was set up by the Crewkat team.",
     manage: "Manage subscription", opening: "Opening…",
     viewPlans: "See Premium plans",
@@ -13881,10 +13881,10 @@ const WHATS_NEW_ENTRIES: WhatsNewEntry[] = [
     date: "2026-12-18",
     features: {
       en: [
-        "Yearly Pro plan in the app: Premium for $190 a year — two months free versus monthly, billed through Google Play",
+        "Yearly Premium plan in the app: Premium for $190 a year — two months free versus monthly, billed through Google Play",
       ],
       es: [
-        "Plan Pro anual en la app: Premium por $190 al año — dos meses gratis frente al mensual, facturado por Google Play",
+        "Plan Premium anual en la app: Premium por $190 al año — dos meses gratis frente al mensual, facturado por Google Play",
       ],
     },
     bugFixes: 0,
@@ -13947,13 +13947,13 @@ const WHATS_NEW_ENTRIES: WhatsNewEntry[] = [
     date: "2026-11-01",
     features: {
       en: [
-        "Get paid by card or bank transfer: clients can now pay right from the invoice link you send — connect Stripe in Settings → Take payments (Pro feature)",
+        "Get paid by card or bank transfer: clients can now pay right from the invoice link you send — connect Stripe in Settings → Take payments (Premium feature)",
         "Payments record themselves: when a client pays online, the invoice updates on its own",
         "New in Crewkat Office: send promotions to past clients and old estimates, sync with QuickBooks, and get alerted when a client opens your proposal twice",
         "In Office, you can now fix a client's phone, email, or address right from the job — and renaming a client updates all their jobs and documents",
       ],
       es: [
-        "Cobra con tarjeta o transferencia: tus clientes ya pueden pagar desde el enlace de la factura que les envías — conecta Stripe en Ajustes → Recibir pagos (función Pro)",
+        "Cobra con tarjeta o transferencia: tus clientes ya pueden pagar desde el enlace de la factura que les envías — conecta Stripe en Ajustes → Recibir pagos (función Premium)",
         "Los pagos se registran solos: cuando un cliente paga en línea, la factura se actualiza automáticamente",
         "Nuevo en Crewkat Office: envía promociones a clientes anteriores y estimados viejos, sincroniza con QuickBooks y recibe un aviso cuando un cliente abre tu propuesta dos veces",
         "En Office ya puedes corregir el teléfono, correo o dirección de un cliente desde el trabajo — y al renombrar un cliente se actualizan todos sus trabajos y documentos",
@@ -17307,8 +17307,8 @@ function PABroadcastsTab({ lang }: { lang: Lang }) {
   const [error, setError] = useState("");
   const [sentNote, setSentNote] = useState("");
   const t = lang === "es"
-    ? { compose: "Nueva difusión", title: "Título", body: "Mensaje", segment: "Segmento", all: "Todos", pro: "Solo Pro", free: "Solo gratis", send: "Enviar difusión", sending: "Enviando…", sent: "Difusión enviada", delivered: "entregadas", of: "de", history: "Historial", loading: "Cargando…", empty: "Sin difusiones todavía.", loadError: "No se pudo cargar.", retry: "Reintentar", prev: "Anterior", next: "Siguiente", needBoth: "Escribe un título y un mensaje." }
-    : { compose: "New broadcast", title: "Title", body: "Message", segment: "Segment", all: "Everyone", pro: "Pro only", free: "Free only", send: "Send broadcast", sending: "Sending…", sent: "Broadcast sent", delivered: "delivered", of: "of", history: "History", loading: "Loading…", empty: "No broadcasts yet.", loadError: "Could not load.", retry: "Retry", prev: "Previous", next: "Next", needBoth: "Write a title and a message first." };
+    ? { compose: "Nueva difusión", title: "Título", body: "Mensaje", segment: "Segmento", all: "Todos", pro: "Solo Premium", free: "Solo gratis", send: "Enviar difusión", sending: "Enviando…", sent: "Difusión enviada", delivered: "entregadas", of: "de", history: "Historial", loading: "Cargando…", empty: "Sin difusiones todavía.", loadError: "No se pudo cargar.", retry: "Reintentar", prev: "Anterior", next: "Siguiente", needBoth: "Escribe un título y un mensaje." }
+    : { compose: "New broadcast", title: "Title", body: "Message", segment: "Segment", all: "Everyone", pro: "Premium only", free: "Free only", send: "Send broadcast", sending: "Sending…", sent: "Broadcast sent", delivered: "delivered", of: "of", history: "History", loading: "Loading…", empty: "No broadcasts yet.", loadError: "Could not load.", retry: "Retry", prev: "Previous", next: "Next", needBoth: "Write a title and a message first." };
   const history = useQuery({ queryKey: ["pa-broadcasts", page], queryFn: () => api.adminBroadcastHistory({ page, pageSize: 15 }) });
   const send = useMutation({
     mutationFn: () => {
@@ -21840,7 +21840,7 @@ function InvoicePreview({
       <button className="secondary-button payment-record-button" onClick={openPaymentSheet}>{t.recordPayment}</button>
     </section>
     <DocumentAttachmentsRow lang={lang} docType="invoice" docId={invoice.id} onOpen={() => setScreen({ name: "invoiceAttachments", invoiceId: invoice.id })} />
-    <details className="action-details document-details"><summary><span className="doc-chip" aria-hidden="true"><GlyphRefresh /></span><span>{t.recurring}</span>{isPremium ? null : <span className="pro-badge">PRO</span>}</summary>{isPremium ? <><div className="recurring-subsection"><h4>{lang==="es"?"Manual":"Manual"}</h4><div className="payment-summary compact"><div><span>{t.paidToDate}</span><strong>{usd(Number(invoice.paidApplied ?? invoice.paidToDate))}</strong></div><div><span>{t.balanceRemaining}</span><strong>{usd(Number(invoice.balanceRemaining))}</strong></div></div><div className="compact-form"><label><span>{t.frequency}</span><select value={frequency} onChange={(e)=>setFrequency(e.target.value as typeof frequency)}><option value="none">{t.none}</option><option value="daily">{lang==="es"?"Diaria":"Daily"}</option><option value="weekly">{t.weekly}</option><option value="monthly">{t.monthly}</option><option value="quarterly">{lang==="es"?"Trimestral":"Quarterly"}</option></select></label>{frequency!=="none"&&<><label><span>{t.nextDue}</span><input type="date" value={nextDue} onChange={(e)=>setNextDue(e.target.value)}/></label><label><span>{lang==="es"?"Termina":"Ends"}</span><input type="date" value={recurringEnd} onChange={(e)=>setRecurringEnd(e.target.value)}/></label></>}<button className="secondary-button" onClick={async()=>{await api.updateInvoiceRecurrence({id:invoice.id,recurringFrequency:frequency,nextDueDate:nextDue,recurringEndDate:recurringEnd});await refresh();}}>{t.save}</button></div></div><div className="recurring-subsection"><h4>{lang==="es"?"Automática":"Automatic"}</h4><div className="compact-form">{invoiceSchedules.length>0?invoiceSchedules.map((s)=><div className="payment-row" key={s.id}><span><strong>{s.frequency==="weekly"?(lang==="es"?"Semanal":"Weekly"):(lang==="es"?"Mensual":"Monthly")}</strong><small>{lang==="es"?"Próxima":"Next"}: {formatDate(s.nextRunDate,lang)}</small></span><button className="danger-button" disabled={cancelSchedule.isPending} onClick={()=>cancelSchedule.mutate(s.id)}>{lang==="es"?"Cancelar":"Cancel"}</button></div>):<><label><span>{t.frequency}</span><select value={scheduleFrequency} onChange={(e)=>setScheduleFrequency(e.target.value as "weekly"|"monthly")}><option value="weekly">{lang==="es"?"Semanal":"Weekly"}</option><option value="monthly">{lang==="es"?"Mensual":"Monthly"}</option></select></label><p className="privacy-note">{lang==="es"?"Se creará automáticamente una nueva factura con los mismos conceptos en cada ciclo.":"A new invoice with the same line items will be created automatically each cycle."}</p><button className="secondary-button" disabled={startSchedule.isPending} onClick={()=>startSchedule.mutate()}>{lang==="es"?"Activar recurrencia":"Make recurring"}</button></>}</div></div></> : <p className="privacy-note">{lang==="es"?"Las facturas recurrentes son una función Pro.":"Recurring invoices are a Pro feature."} <button type="button" className="text-button" onClick={()=>setScreen({name:"upgrade"})}>{lang==="es"?"Ver planes":"See plans"}</button></p>}</details>
+    <details className="action-details document-details"><summary><span className="doc-chip" aria-hidden="true"><GlyphRefresh /></span><span>{t.recurring}</span>{isPremium ? null : <span className="pro-badge">PREMIUM</span>}</summary>{isPremium ? <><div className="recurring-subsection"><h4>{lang==="es"?"Manual":"Manual"}</h4><div className="payment-summary compact"><div><span>{t.paidToDate}</span><strong>{usd(Number(invoice.paidApplied ?? invoice.paidToDate))}</strong></div><div><span>{t.balanceRemaining}</span><strong>{usd(Number(invoice.balanceRemaining))}</strong></div></div><div className="compact-form"><label><span>{t.frequency}</span><select value={frequency} onChange={(e)=>setFrequency(e.target.value as typeof frequency)}><option value="none">{t.none}</option><option value="daily">{lang==="es"?"Diaria":"Daily"}</option><option value="weekly">{t.weekly}</option><option value="monthly">{t.monthly}</option><option value="quarterly">{lang==="es"?"Trimestral":"Quarterly"}</option></select></label>{frequency!=="none"&&<><label><span>{t.nextDue}</span><input type="date" value={nextDue} onChange={(e)=>setNextDue(e.target.value)}/></label><label><span>{lang==="es"?"Termina":"Ends"}</span><input type="date" value={recurringEnd} onChange={(e)=>setRecurringEnd(e.target.value)}/></label></>}<button className="secondary-button" onClick={async()=>{await api.updateInvoiceRecurrence({id:invoice.id,recurringFrequency:frequency,nextDueDate:nextDue,recurringEndDate:recurringEnd});await refresh();}}>{t.save}</button></div></div><div className="recurring-subsection"><h4>{lang==="es"?"Automática":"Automatic"}</h4><div className="compact-form">{invoiceSchedules.length>0?invoiceSchedules.map((s)=><div className="payment-row" key={s.id}><span><strong>{s.frequency==="weekly"?(lang==="es"?"Semanal":"Weekly"):(lang==="es"?"Mensual":"Monthly")}</strong><small>{lang==="es"?"Próxima":"Next"}: {formatDate(s.nextRunDate,lang)}</small></span><button className="danger-button" disabled={cancelSchedule.isPending} onClick={()=>cancelSchedule.mutate(s.id)}>{lang==="es"?"Cancelar":"Cancel"}</button></div>):<><label><span>{t.frequency}</span><select value={scheduleFrequency} onChange={(e)=>setScheduleFrequency(e.target.value as "weekly"|"monthly")}><option value="weekly">{lang==="es"?"Semanal":"Weekly"}</option><option value="monthly">{lang==="es"?"Mensual":"Monthly"}</option></select></label><p className="privacy-note">{lang==="es"?"Se creará automáticamente una nueva factura con los mismos conceptos en cada ciclo.":"A new invoice with the same line items will be created automatically each cycle."}</p><button className="secondary-button" disabled={startSchedule.isPending} onClick={()=>startSchedule.mutate()}>{lang==="es"?"Activar recurrencia":"Make recurring"}</button></>}</div></div></> : <p className="privacy-note">{lang==="es"?"Las facturas recurrentes son una función Premium.":"Recurring invoices are a Premium feature."} <button type="button" className="text-button" onClick={()=>setScreen({name:"upgrade"})}>{lang==="es"?"Ver planes":"See plans"}</button></p>}</details>
     {/* Phase 1: per-document activity timeline. */}
     <DocumentTimeline lang={lang} kind="invoice" id={invoice.id} />
     <InvoiceCardPaymentsSection lang={lang} invoice={invoice} setScreen={setScreen} onChanged={() => void refresh()} />
@@ -27676,7 +27676,7 @@ function TodayScreen({
       {isPremium ? (
         fieldIntel && (
           proAttentionCount > 0 ? <section className="today-field-strip">
-            <div className="section-heading"><div><span>PRO</span><h2>{lang === "es" ? "Operaciones que necesitan atención" : "Operations needing attention"}</h2></div><button onClick={() => setScreen({ name: "fieldIntelligence" })}>{lang === "es" ? "Abrir" : "Open"}<BackIcon /></button></div>
+            <div className="section-heading"><div><span>PREMIUM</span><h2>{lang === "es" ? "Operaciones que necesitan atención" : "Operations needing attention"}</h2></div><button onClick={() => setScreen({ name: "fieldIntelligence" })}>{lang === "es" ? "Abrir" : "Open"}<BackIcon /></button></div>
             <div className="today-field-counts">
               {fieldIntel.today.poAwaiting > 0 && <button onClick={() => setScreen({ name: "fieldIntelligence", tab: "purchasing" })}><Icon><path d="M5 4h14v16H5zM8 8h8M8 12h8" /></Icon><strong>{fieldIntel.today.poAwaiting}</strong>{lang === "es" ? "Pedidos esperando al proveedor" : "Orders waiting on suppliers"}</button>}
               {fieldIntel.today.maintenanceDue > 0 && <button onClick={() => setScreen({ name: "fieldIntelligence", tab: "equipment" })}><Icon><path d="M14 6a4 4 0 0 0-5 5L4 16l4 4 5-5a4 4 0 0 0 5-5l-3 3-4-4z" /></Icon><strong>{fieldIntel.today.maintenanceDue}</strong>{lang === "es" ? "Cuidado del equipo" : "Equipment upkeep"}</button>}
@@ -27684,7 +27684,7 @@ function TodayScreen({
               {fieldIntel.today.costAlerts > 0 && <button onClick={() => setScreen({ name: "reports" })}><Icon><path d="M4 19V9M10 19V5M16 19v-8M22 19H2" /></Icon><strong>{fieldIntel.today.costAlerts}</strong>{lang === "es" ? "Alertas de presupuesto" : "Budget alerts"}</button>}
               {fieldIntel.today.hotLeads > 0 && <button onClick={() => setScreen({ name: "operations", tab: "leads" })}><Icon><path d="M5 5h14M7 10h10M9 15h6M11 20h2" /></Icon><strong>{fieldIntel.today.hotLeads}</strong>{lang === "es" ? "Mejores prospectos" : "Best leads"}</button>}
             </div>
-          </section> : <button className="today-pro-clear" type="button" onClick={() => setScreen({ name: "tools" })}><span><strong>PRO</strong>{lang === "es" ? "Operaciones al día" : "Operations are all caught up"}</span><BackIcon /></button>
+          </section> : <button className="today-pro-clear" type="button" onClick={() => setScreen({ name: "tools" })}><span><strong>PREMIUM</strong>{lang === "es" ? "Operaciones al día" : "Operations are all caught up"}</span><BackIcon /></button>
         )
       ) : (
         <ProShowcase lang={lang} isPremium={false} title={lang === "es" ? "Inteligencia de campo" : "Field Intelligence"} setScreen={setScreen}>

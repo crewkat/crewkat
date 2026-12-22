@@ -259,7 +259,7 @@ check("root routes the billing screen", appSrc.includes('screen.name === "billin
 check("settings has a Billing entry that opens the screen", appSrc.includes('? "Facturación" : "Billing"') && appSrc.includes('setScreen({ name: "billing" })'));
 const billingSlice = appSrc.slice(appSrc.indexOf("function BillingScreen"), appSrc.indexOf("function JobsScreen"));
 check("billing screen reads the overview + portal actions", billingSlice.includes("api.getBillingOverview") && billingSlice.includes("api.createBillingPortalSession"));
-check("plan states: founder line EN+ES", billingSlice.includes("Founder plan — no billing.") && billingSlice.includes("Plan fundador — sin facturación."));
+check("plan states: founder line EN+ES", billingSlice.includes("Founding Member — no billing.") && billingSlice.includes("Miembro fundador — sin facturación."));
 check("plan states: renews/ends from cancelAtPeriodEnd", billingSlice.includes("cancelAtPeriodEnd") && billingSlice.includes("Renews") && billingSlice.includes("Se renueva el") && billingSlice.includes("Ends"));
 check("plan states: free upsell routes to the Premium screen", billingSlice.includes('setScreen({ name: "upgrade" })') && billingSlice.includes("See Premium plans") && billingSlice.includes("Ver planes Premium"));
 check("manage: stripe portal button + typed portal errors", billingSlice.includes("Manage subscription") && billingSlice.includes("portal_not_configured") && billingSlice.includes("The billing portal isn't set up yet."));

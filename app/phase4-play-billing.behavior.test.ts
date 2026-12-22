@@ -420,8 +420,8 @@ check("refreshPlaySubscription: lifetime token kept while unverifiable", (await 
 const appSource = await readFile(join("client", "src", "App.tsx"), "utf8");
 const playBillingSource = await readFile(join("client", "src", "playBilling.ts"), "utf8");
 check("client: Upgrade screen verifies lifetime purchases", appSource.includes("verifyPlayLifetimePurchase"));
-check("client: founding-member lifetime offer copy (EN)", appSource.includes("Founding member") && appSource.includes("Pro for life"));
-check("client: founding-member lifetime offer copy (ES)", appSource.includes("Miembro fundador") && appSource.includes("Pro de por vida"));
+check("client: founding-member lifetime offer copy (EN)", appSource.includes("Founding member") && appSource.includes("Premium for life"));
+check("client: founding-member lifetime offer copy (ES)", appSource.includes("Miembro fundador") && appSource.includes("Premium de por vida"));
 check("client: lifetime restore uses owned purchases (listPurchases)", playBillingSource.includes("listPurchases") && playBillingSource.includes("getOwnedPlayPurchaseToken"));
 check("client: Upgrade screen restores an owned lifetime purchase", appSource.includes("getOwnedPlayPurchaseToken"));
 
