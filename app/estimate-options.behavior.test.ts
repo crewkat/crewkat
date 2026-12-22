@@ -175,7 +175,11 @@ await checkThrows("a doc link for another quote cannot save this selection", () 
 
 // --- 9. Portal flow: same action via the job portal token -------------------------
 const job = await A.createJob.handler(ctx, { clientName: "Portal Client", clientPhone: "", clientEmail: "", jobAddress: "2 Portal Ct", jobType: "Bathroom remodel", notes: "", jobDate: "2026-10-20", appointmentAt: "", amountDue: "", dueDate: "", depositAmount: "", paymentNotes: "" });
-const portalQuoteSaved = await A.saveQuote.handler(ctx, { ...quoteArgs, ...quoteTotalArgs, jobId: job.id, lineItems: [baseLine, optSealer, optWarmer] });
+// The portal quote is SENT (sentAt set): since Danny's Dec 21, 2026 rule,
+// a never-sent estimate does not appear in the client portal at all, so
+// the option-picking flow is exercised on a sent estimate — the real
+// sequence (contractor sends, client opens the portal, picks options).
+const portalQuoteSaved = await A.saveQuote.handler(ctx, { ...quoteArgs, ...quoteTotalArgs, sentAt: "2026-10-20", jobId: job.id, lineItems: [baseLine, optSealer, optWarmer] });
 const portal = await A.createPortalLink.handler(ctx, { jobId: job.id, expiresInDays: 90 });
 const portalData1 = await A.getPortalData.handler(ctx, { token: portal.token });
 const portalEstimate = portalData1.estimates.find((e: any) => e.id === portalQuoteSaved.id);

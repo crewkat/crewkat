@@ -7,6 +7,10 @@
 // minted by the portal — hrefs come only from document_links rows the
 // owner already created.
 //
+// Estimate visibility amended by Danny on Dec 21, 2026 (reversing the
+// Oct 20 pin): an estimate that has neither been sent nor marked as
+// sent (sentAt "") does not appear in the portal at all.
+//
 // Covers:
 //  1. Signed contract appears with clientSignedAt + /d/ href; unsigned
 //     contract appears with null date + null href; a contract whose
@@ -90,11 +94,11 @@ const docFields = {
   footnote: "", theme: "classic", font: "helvetica", accentColor: "#1f5a4a",
 };
 const line = [{ name: "Paneling", description: "Walnut-look wall paneling", amount: "1000.00", quantity: 1 }];
-async function makeQuote(jobId: number): Promise<number> {
+async function makeQuote(jobId: number, sentAt = "2026-10-20"): Promise<number> {
   const q = await A.saveQuote.handler(ctx, {
     ...docFields, jobId, clientId: null, clientName: "Anthony Porreca", jobAddress: "2337 Eastwood Dr",
     lineItems: line, subtotal: "1000.00", total: "1000.00",
-    expiryDate: "", sentAt: "", depositType: "none", depositValue: "0", materials: [],
+    expiryDate: "", sentAt, depositType: "none", depositValue: "0", materials: [],
   });
   return q.id as number;
 }
@@ -125,6 +129,9 @@ const coLink = await A.createDocumentLink.handler(ctx, { kind: "change_order", i
 const quoteLinked = await makeQuote(jobA);
 const quoteLink = await A.createDocumentLink.handler(ctx, { kind: "quote", id: quoteLinked });
 const quotePlain = await makeQuote(jobA);
+// Never sent and never marked as sent: Danny's Dec 21, 2026 rule keeps
+// it out of the client portal entirely (see the estimate checks below).
+const quoteUnsent = await makeQuote(jobA, "");
 
 const invLinked = await makeInvoice(jobA);
 const invLink = await A.createDocumentLink.handler(ctx, { kind: "invoice", id: invLinked });
@@ -168,6 +175,11 @@ const estRowLinked = dataA.estimates.find((e: any) => e.id === quoteLinked);
 const estRowPlain = dataA.estimates.find((e: any) => e.id === quotePlain);
 check("estimate with a link carries its /d/ href", estRowLinked?.href === `/d/${quoteLink.shortCode}`, estRowLinked?.href);
 check("estimate without a link carries no href", estRowPlain?.href === null, JSON.stringify(estRowPlain?.href));
+// Danny (Dec 21, 2026) REVERSED the Oct 20 pin that listed unsent
+// estimates in the portal: "If its an estimate which i haven't sent or
+// marked as sent it should not appear inside client link." The unsent
+// quote is seeded on this job but must not appear in the payload.
+check("unsent estimate is NOT listed in the portal (Dec 21 rule)", !dataA.estimates.some((e: any) => e.id === quoteUnsent));
 check("estimates/invoices themselves are unchanged in count", dataA.invoices.length === 3 && dataA.estimates.length === 2);
 
 // --- 4. Hrefs resolve through the real document machinery --------------------------------

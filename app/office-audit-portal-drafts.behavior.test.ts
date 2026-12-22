@@ -10,7 +10,9 @@
 //
 // Fix: the portal payload filters out draft invoices and draft
 // documents; createPortalInvoicePayment refuses draft invoices.
-// (Unsent estimates stay listed — pinned Oct 20 design, see below.)
+// (Unsent estimates were originally left listed under the pinned
+// Oct 20 design; Danny reversed that on Dec 21, 2026 — see the
+// estimate checks below.)
 //
 // Run from app/:  bun office-audit-portal-drafts.behavior.test.ts
 import { mkdtemp } from "node:fs/promises";
@@ -116,10 +118,20 @@ check("portal hides the DRAFT invoice", !invIds.includes(draftInv), JSON.stringi
 
 const estIds = data.estimates.map((e: any) => e.id);
 check("portal shows the sent estimate", estIds.includes(sentQuote));
-// NOTE: unsent estimates (sentAt "") remain in the portal payload — that is
-// the pinned Oct 20 portal-documents design (portal-documents.behavior.test
-// counts them), so it is flagged for Danny in the audit report, not changed.
-check("portal lists estimates for the job", estIds.includes(unsentQuote), JSON.stringify(estIds));
+// Danny's rule (Dec 21, 2026, reversing the pinned Oct 20 design): "If
+// its an estimate which i haven't sent or marked as sent it should not
+// appear inside client link." A never-sent estimate (sentAt "") is now
+// hidden from the portal payload, like the draft invoices/documents.
+check("portal hides the UNSENT estimate", !estIds.includes(unsentQuote), JSON.stringify(estIds));
+
+// Marking the unsent estimate as sent through the real mark-as-sent path
+// (sendQuoteVersion — the same action the phone's SendSheet runs before
+// every send) makes it appear in the portal.
+await A.sendQuoteVersion.handler(ctx, { id: unsentQuote });
+const dataAfterMark = await A.getPortalData.handler(ctx, { token: link.token });
+check("portal shows the estimate after mark-as-sent (sendQuoteVersion)",
+  dataAfterMark.estimates.map((e: any) => e.id).includes(unsentQuote),
+  JSON.stringify(dataAfterMark.estimates.map((e: any) => e.id)));
 
 const coIds = data.changeOrders.map((c: any) => c.id);
 check("portal shows the signed change order", coIds.includes(signedCo));
