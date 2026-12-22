@@ -486,6 +486,13 @@ export const payments = sqliteTable("payments", {
   paymentDate: text("payment_date").notNull(),
   method: text("method").notNull().default(""),
   note: text("note").notNull().default(""),
+  // 0108: set only on the "__paid_toggle__" auto-payment — the invoice
+  // status as it was immediately before toggleInvoicePaid marked the
+  // invoice paid, so un-marking can restore it exactly (a draft that was
+  // marked paid returns to draft). Null on every real payment and on
+  // toggle rows written before this column existed (restore falls back
+  // to deriving the status from the remaining payments).
+  priorStatus: text("prior_status"),
   // Wave 2 (0093): set only for online (Stripe Connect) payments; the
   // unique index makes webhook payment recording idempotent.
   stripePaymentIntentId: text("stripe_payment_intent_id"),

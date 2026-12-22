@@ -750,6 +750,13 @@
       "when": 1791739900000,
       "tag": "0107_settings_company_unique",
       "breakpoints": true
+    },
+    {
+      "idx": 107,
+      "version": "6",
+      "when": 1791740000000,
+      "tag": "0108_paid_toggle_prior_status",
+      "breakpoints": true
     }
   ]
 }

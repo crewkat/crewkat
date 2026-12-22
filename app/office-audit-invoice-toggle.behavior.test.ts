@@ -11,6 +11,11 @@
 // still covered -> "paid"; any balance left -> "sent" (overdue re-derives
 // from dueDate via isInvoiceOverdue).
 //
+// Extension (0108, same audit §D.4): the toggle row now records the exact
+// pre-toggle status in payments.prior_status, and un-marking restores it
+// verbatim (draft -> paid -> draft). The derived behavior above remains
+// only as the fallback for legacy toggle rows with no record.
+//
 // Run from app/:  bun office-audit-invoice-toggle.behavior.test.ts
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -133,6 +138,37 @@ const toggle = (id: number, paid: boolean) =>
   check("overdue: dashboard lists it as overdue again",
     dash.overdueInvoices.some((inv: any) => inv.id === id),
     JSON.stringify(dash.overdueInvoices.map((i: any) => i.id)));
+}
+
+// --- 5. exact restore (0108): the toggle row records the prior status ---------
+{
+  const id = await makeInvoice({ status: "draft" });
+  await toggle(id, true);
+  check("draft: mark paid sets paid", (await statusOf(id)) === "paid");
+  const auto = (await paymentsOf(id)).find((p) => p.note === "__paid_toggle__");
+  check("draft: toggle row records priorStatus=draft", auto?.priorStatus === "draft", String(auto?.priorStatus));
+  check("draft: toggle note stays exactly __paid_toggle__", auto?.note === "__paid_toggle__", auto?.note);
+  await toggle(id, false);
+  check("draft: un-mark restores draft exactly", (await statusOf(id)) === "draft", await statusOf(id));
+}
+{
+  const id = await makeInvoice({ status: "sent" });
+  await toggle(id, true);
+  const auto = (await paymentsOf(id)).find((p) => p.note === "__paid_toggle__");
+  check("sent: toggle row records priorStatus=sent", auto?.priorStatus === "sent", String(auto?.priorStatus));
+  await toggle(id, false);
+  check("sent: un-mark restores sent exactly", (await statusOf(id)) === "sent", await statusOf(id));
+}
+{
+  // Legacy toggle row (pre-0108, priorStatus null): derived fallback applies.
+  const id = await makeInvoice({ status: "sent" });
+  await db.insert(schema.payments).values({
+    invoiceId: id, amount: "1000.00", paymentDate: TODAY, method: "Marked paid",
+    note: "__paid_toggle__", priorStatus: null, createdAt: new Date(),
+  });
+  await db.update(schema.invoices).set({ status: "paid" }).where(eq(schema.invoices.id, id));
+  await toggle(id, false);
+  check("legacy: un-mark falls back to derived sent", (await statusOf(id)) === "sent", await statusOf(id));
 }
 
 console.log(failures === 0 ? "\nALL PASS" : `\n${failures} FAILURE(S)`);

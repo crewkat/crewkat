@@ -47,7 +47,7 @@ const journal = await import("./drizzle/meta/_journal.json");
 const entries = journal.entries;
 const last = entries[entries.length - 1];
 const prev = entries[entries.length - 2];
-check("newest migration tag is 0107_settings_company_unique", last.tag === "0107_settings_company_unique", last.tag);
+check("newest migration tag is 0108_paid_toggle_prior_status", last.tag === "0108_paid_toggle_prior_status", last.tag);
 check("0058 when is strictly newer than 0057 (drizzle skips older)", last.when > prev.when, `${last.when} vs ${prev.when}`);
 
 // --- 3. Tables accept inserts --------------------------------------------------
