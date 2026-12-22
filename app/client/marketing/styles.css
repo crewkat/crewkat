@@ -339,10 +339,13 @@ h2 { margin: 0; font-family: var(--display); font-size: clamp(34px, 8vw, 58px); 
 
 .related { background: var(--bg-soft); border-block: 1px solid var(--border); }
 .related-grid { display: grid; gap: 14px; }
-.related-card { display: block; padding: 22px 25px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-md); text-decoration: none; }
+.related-card { position: relative; display: block; padding: 22px 25px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-md); text-decoration: none; }
 .related-card:hover { border-color: #4a4d53; }
-.related-card span { display: block; margin-bottom: 6px; color: #fb914f; font-size: 12px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
-.related-card strong { display: block; font-size: 19px; letter-spacing: -.02em; }
+.related-card .related-name { display: block; margin-bottom: 6px; color: #fb914f; font-size: 12px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
+.related-card .related-line { display: block; font-size: 19px; font-weight: 700; letter-spacing: -.02em; }
+.related-link { color: inherit; text-decoration: none; }
+.related-link::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
+.related-link:focus-visible::after { outline: 2px solid #fb914f; outline-offset: 3px; }
 .related-card p { margin: 7px 0 0; color: var(--muted); line-height: 1.55; font-size: 15px; }
 
 .table-scroll { overflow-x: auto; border: 1px solid var(--border); border-radius: var(--radius-md); }
