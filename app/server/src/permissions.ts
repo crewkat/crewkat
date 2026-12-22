@@ -164,6 +164,13 @@ export const OFFICE_ACTIONS: ReadonlySet<string> = new Set([
   // audience previews, creative upload, and duplicate-to-draft.
   "listCampaigns", "getCampaign", "saveCampaign", "duplicateCampaign",
   "generateCampaignContent", "previewCampaignRecipients", "uploadCampaignImage",
+  // Office build round (Dec 21, 2026): cross-job money aggregates —
+  // profitability + cost alerts, the subcontractor hub + 1099 export,
+  // AR aging with bulk overdue reminders, and the client value report.
+  // Back-office money surface, same tier as getJobOperations /
+  // listSubcontractors above.
+  "getProfitabilityOverview", "getSubcontractorHub", "exportSubcontractor1099",
+  "getArAging", "sendBulkOverdueReminders", "getClientValueReport",
   // Wave 2 Item 6: Pay Now setup state, status refresh, and the
   // online-payment attempts list (Money visibility). The Stripe
   // dashboard door (2026-12-05) sits with them: it only mints a login
@@ -413,7 +420,7 @@ export const RECORD_PAYMENT_ACTIONS: ReadonlySet<string> = new Set([
 // their effective access is always all-on).
 export const MONEY_EXPORT_ACTIONS: ReadonlySet<string> = new Set([
   "exportExpensesCsv", "exportInvoicesCsv", "exportInvoicesPdfZip",
-  "exportPaymentsCsv",
+  "exportPaymentsCsv", "exportSubcontractor1099",
   // Import previews carry invoice totals + paid amounts and the run
   // writes financial records, so the Invoice Fly import gates on the
   // same switch as the exports it reverses.
