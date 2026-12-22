@@ -1023,6 +1023,13 @@ async function serveStatic(res, urlPath) {
   if (tradePage) {
     return sendFile(res, join(MARKETING_DIST, "for", `${tradePage[1]}.html`));
   }
+  // Trade pages batch 3 (2026-12-22): tile, drywall, excavation. A
+  // separate pattern on purpose — the batch-1 alternation above stays
+  // exactly as pinned by the marketing suites.
+  const tradePage3 = /^\/for\/(tile|drywall|excavation)\/?$/.exec(urlPath);
+  if (tradePage3) {
+    return sendFile(res, join(MARKETING_DIST, "for", `${tradePage3[1]}.html`));
+  }
   // Free-tool pages (2026-12-20, SEO Phase A + D): static calculators and
   // document tools in the marketing dir. Separate patterns on purpose —
   // the phase-1 alternation below stays exactly as pinned. NOTE: /tools
@@ -1032,11 +1039,23 @@ async function serveStatic(res, urlPath) {
   if (toolPage) {
     return sendFile(res, join(MARKETING_DIST, `${toolPage[1]}.html`));
   }
+  // Free-tool pages batch 3 (2026-12-22): gravel + drywall calculators.
+  // Separate pattern, same reason as the trade batch above.
+  const toolPage3 = /^\/(gravel-calculator|drywall-calculator)\/?$/.exec(urlPath);
+  if (toolPage3) {
+    return sendFile(res, join(MARKETING_DIST, `${toolPage3[1]}.html`));
+  }
   // Comparison pages (2026-12-20, SEO Phase B + D): /compare/<slug> and
   // the /<competitor>-alternative pages, all static marketing files.
   const comparePage = /^\/compare\/(joist|housecall-pro|jobber)\/?$/.exec(urlPath);
   if (comparePage) {
     return sendFile(res, join(MARKETING_DIST, "compare", `${comparePage[1]}.html`));
+  }
+  // Comparison batch 3 (2026-12-22): FieldPulse. Separate pattern, same
+  // reason as above.
+  const comparePage3 = /^\/compare\/(fieldpulse)\/?$/.exec(urlPath);
+  if (comparePage3) {
+    return sendFile(res, join(MARKETING_DIST, "compare", `${comparePage3[1]}.html`));
   }
   const altPage = /^\/(joist-alternative|housecall-pro-alternative)\/?$/.exec(urlPath);
   if (altPage) {
@@ -1047,6 +1066,12 @@ async function serveStatic(res, urlPath) {
   const templatePage = /^\/templates\/(invoice-template|estimate-template|change-order-template|work-order-template)\/?$/.exec(urlPath);
   if (templatePage) {
     return sendFile(res, join(MARKETING_DIST, "templates", `${templatePage[1]}.html`));
+  }
+  // Template library batch 3 (2026-12-22): punch list + subcontractor
+  // agreement. Separate pattern, same reason as above.
+  const templatePage3 = /^\/templates\/(punch-list-template|subcontractor-agreement-template)\/?$/.exec(urlPath);
+  if (templatePage3) {
+    return sendFile(res, join(MARKETING_DIST, "templates", `${templatePage3[1]}.html`));
   }
   // Free-tools hub (2026-12-20, SEO Phase E): one index of every public
   // calculator, generator, and template. /tools itself stays the app's.

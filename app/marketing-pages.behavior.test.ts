@@ -1056,3 +1056,213 @@ describe("SEO tools batch 2 — pricing, materials, estimate, lien (2026-12-20)"
     }
   });
 });
+
+describe("SEO batch 3 — calculators, templates, trades, FieldPulse (2026-12-22)", () => {
+  // The 11 batch-1/2 trade slugs, restated for the batch-3 interlink checks.
+  const TRADE_SLUGS_ALL = ["roofing", "plumbing", "electrical", "hvac", "painting", "concrete", "handyman", "remodeling", "landscaping", "flooring", "general-contracting"];
+  const jsonBlocks = (page: string) =>
+    [...page.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)].map((m) => JSON.parse(m[1]));
+  const faqMatch = (page: string, min: number) => {
+    const faq = jsonBlocks(page).find((b) => b["@type"] === "FAQPage");
+    expect(faq).toBeTruthy();
+    const lite = page.slice(page.indexOf('class="faq-lite"'));
+    const visible = [...lite.matchAll(/<h3>([^<]+)<\/h3>\s*<p>([^<]+)<\/p>/g)].map((m) => [m[1].trim(), m[2].trim()]);
+    expect(visible.length).toBeGreaterThanOrEqual(min);
+    expect(faq.mainEntity.map((q: any) => q.name)).toEqual(visible.map((v) => v[0]));
+    expect(faq.mainEntity.map((q: any) => q.acceptedAnswer.text)).toEqual(visible.map((v) => v[1]));
+  };
+  const chrome = (page: string) => {
+    for (const other of SLUGS) expect(page).toContain(`href="/${other}"`);
+    expect(page).toContain('href="/office-tour"');
+    expect(page).toContain('href="/privacy"');
+    expect(page).toContain('href="/tools"');
+    expect(page).toContain('href="/app"');
+    expect(page).toContain("Start free");
+    expect(page).not.toContain("mascot");
+  };
+
+  test("server.mjs routes batch 3 on its own patterns; the pinned alternations stay untouched", () => {
+    expect(SERVER).toContain("(tile|drywall|excavation)");
+    expect(SERVER).toContain("`${tradePage3[1]}.html`");
+    expect(SERVER).toContain("(gravel-calculator|drywall-calculator)");
+    expect(SERVER).toContain("`${toolPage3[1]}.html`");
+    expect(SERVER).toContain("(punch-list-template|subcontractor-agreement-template)");
+    expect(SERVER).toContain("`${templatePage3[1]}.html`");
+    expect(SERVER).toContain("(fieldpulse)");
+    expect(SERVER).toContain("`${comparePage3[1]}.html`");
+    expect(SERVER).toContain("(roofing|plumbing|electrical|hvac|painting|concrete|handyman|remodeling|landscaping|flooring|general-contracting)");
+    expect(SERVER).toContain("(joist|housecall-pro|jobber)");
+    expect(SERVER).toContain("(invoice-template|estimate-template|change-order-template|work-order-template)");
+  });
+
+  const B3_TOOLS: Record<string, { title: string; h1: string; ids: string[]; anchors: string[] }> = {
+    "gravel-calculator": {
+      title: "Gravel Calculator — Cubic Yards &amp; Tons for Driveways &amp; Bases | Crewkat",
+      h1: "How much gravel does the job actually take?",
+      ids: ["gv-length", "gv-width", "gv-depth", "gv-waste", "gv-density", "gv-out-tons", "gv-out-yards", "gv-out-cuft", "gv-out-bags"],
+      anchors: ["2.72 cubic yards", "3.8 tons", "147 of the half-cubic-foot bags"],
+    },
+    "drywall-calculator": {
+      title: "Drywall Calculator — Sheets, Compound &amp; Screws by Room Size | Crewkat",
+      h1: "How many sheets does the room really take?",
+      ids: ["dw-length", "dw-width", "dw-height", "dw-doors", "dw-windows", "dw-sheet", "dw-ceiling", "dw-out-area", "dw-out-sheets", "dw-out-waste", "dw-out-compound", "dw-out-screws"],
+      anchors: ["512 square feet", "16 sheets of 4×8", "5.1 gallons"],
+    },
+  };
+  for (const slug of Object.keys(B3_TOOLS)) {
+    test(`/${slug}: title, H1, meta, canonical, OG, tools.js, ids, worked example, FAQ match`, () => {
+      const page = readFileSync(join(MKT, `${slug}.html`), "utf8");
+      expect(page).toContain(`<title>${B3_TOOLS[slug].title}</title>`);
+      expect(page.match(/<h1[\s>]/g)?.length).toBe(1);
+      expect(page).toContain(`<h1>${B3_TOOLS[slug].h1}</h1>`);
+      const desc = /<meta name="description" content="([^"]+)"/.exec(page)?.[1] ?? "";
+      expect(desc.length).toBeGreaterThanOrEqual(80);
+      expect(desc.length).toBeLessThanOrEqual(170);
+      expect(page).toContain(`<link rel="canonical" href="https://www.crewkat.com/${slug}">`);
+      expect(page).toContain('property="og:image" content="https://www.crewkat.com/marketing/og-image.jpg"');
+      expect(page).toContain('src="/marketing/tools.js"');
+      for (const id of B3_TOOLS[slug].ids) expect(page).toContain(`id="${id}"`);
+      for (const a of B3_TOOLS[slug].anchors) expect(page).toContain(a);
+      expect(wordCount(page)).toBeGreaterThanOrEqual(520);
+      chrome(page);
+      expect(SITEMAP).toContain(`<loc>https://www.crewkat.com/${slug}</loc>`);
+      const crumbs = jsonBlocks(page).find((b) => b["@type"] === "BreadcrumbList");
+      expect(crumbs.itemListElement[crumbs.itemListElement.length - 1].item).toBe(`https://www.crewkat.com/${slug}`);
+      faqMatch(page, 3);
+    });
+  }
+
+  test("tools.js carries the batch-3 engines", () => {
+    const js = readFileSync(join(MKT, "tools.js"), "utf8");
+    for (const marker of ["gv-tool", "dw-tool", "gv-out-tons", "dw-out-waste"]) expect(js).toContain(marker);
+  });
+
+  const B3_TEMPLATES: Record<string, { title: string; h1: string; doc: string }> = {
+    "punch-list-template": {
+      title: "Free Punch List Template for Contractors — Fill In &amp; Print | Crewkat",
+      h1: "The punch list, closed out in writing.",
+      doc: "punch-list-template",
+    },
+    "subcontractor-agreement-template": {
+      title: "Free Subcontractor Agreement Template — Fill In &amp; Print | Crewkat",
+      h1: "The subcontract, written down before the work starts.",
+      doc: "subcontractor-agreement-template",
+    },
+  };
+  for (const slug of Object.keys(B3_TEMPLATES)) {
+    test(`/templates/${slug}: title, H1, doc tool, FAQ match, sitemap`, () => {
+      const page = readFileSync(join(MKT, "templates", `${slug}.html`), "utf8");
+      expect(page).toContain(`<title>${B3_TEMPLATES[slug].title}</title>`);
+      expect(page.match(/<h1[\s>]/g)?.length).toBe(1);
+      expect(page).toContain(`<h1>${B3_TEMPLATES[slug].h1}</h1>`);
+      expect(page).toContain(`<link rel="canonical" href="https://www.crewkat.com/templates/${slug}">`);
+      expect(page).toContain(`data-doc-tool="${B3_TEMPLATES[slug].doc}"`);
+      expect(page).toContain("data-items");
+      expect(page).toContain("Nothing you type here leaves your device");
+      expect(page).toContain('src="/marketing/tools.js"');
+      expect(wordCount(page)).toBeGreaterThanOrEqual(520);
+      chrome(page);
+      expect(SITEMAP).toContain(`<loc>https://www.crewkat.com/templates/${slug}</loc>`);
+      faqMatch(page, 4);
+    });
+  }
+
+  test("punch list runs price-free; the subcontract carries its total and the not-legal-advice line", () => {
+    const punch = readFileSync(join(MKT, "templates", "punch-list-template.html"), "utf8");
+    expect(punch).toContain('data-prices="off"');
+    const sub = readFileSync(join(MKT, "templates", "subcontractor-agreement-template.html"), "utf8");
+    expect(sub).toContain('data-total="grand"');
+    expect(sub).toContain("not legal advice");
+    expect(sub).toContain("attorney in your state");
+  });
+
+  const B3_TRADES: Record<string, { title: string; h1: string }> = {
+    tile: {
+      title: "Tile Contractor Software — Layouts, Materials &amp; Invoicing | Crewkat",
+      h1: "Every layout, every cut, on one job record.",
+    },
+    drywall: {
+      title: "Drywall Contractor Software — Sheets, Stages &amp; Invoicing | Crewkat",
+      h1: "Hung, taped, finished — and invoiced.",
+    },
+    excavation: {
+      title: "Excavation Contractor Software — Bids, Loads &amp; Invoicing | Crewkat",
+      h1: "Dirt moved, loads counted, invoices sent.",
+    },
+  };
+  const ALL_TRADES = [...TRADE_SLUGS_ALL, ...Object.keys(B3_TRADES)];
+  for (const slug of Object.keys(B3_TRADES)) {
+    test(`/for/${slug}: title, H1, meta, canonical, chrome, all-trade interlinks, pricing strip, FAQ match`, () => {
+      const page = readFileSync(join(MKT, "for", `${slug}.html`), "utf8");
+      expect(page).toContain(`<title>${B3_TRADES[slug].title}</title>`);
+      expect(page.match(/<h1[\s>]/g)?.length).toBe(1);
+      expect(page).toContain(`<h1>${B3_TRADES[slug].h1}</h1>`);
+      const desc = /<meta name="description" content="([^"]+)"/.exec(page)?.[1] ?? "";
+      expect(desc.length).toBeGreaterThanOrEqual(80);
+      expect(desc.length).toBeLessThanOrEqual(170);
+      expect(page).toContain(`<link rel="canonical" href="https://www.crewkat.com/for/${slug}">`);
+      expect(page).toContain('href="/marketing/styles.css"');
+      expect(wordCount(page)).toBeGreaterThanOrEqual(520);
+      chrome(page);
+      for (const trade of ALL_TRADES) expect(page).toContain(`href="/for/${trade}"`);
+      expect(page).toContain("For your trade");
+      expect(page).toContain("Pay Now");
+      expect(page).toContain("(Premium feature, connects through Stripe.)");
+      expect(page).toContain("<strong>$19</strong>");
+      expect(page).toContain("Crewkat Office");
+      expect(page).toContain("<strong>$49</strong>");
+      expect(page).toContain("Office founding rate: the first 100 companies lock $39/month for life");
+      expect(page).toContain("$490/year");
+      expect(page.match(/100-day money-back guarantee/g)?.length).toBe(1);
+      expect(page).toContain('class="board"');
+      expect(page).toContain("generic labels only");
+      expect(page).toContain("Sample");
+      expect(page).not.toContain("AI receptionist");
+      expect(page).not.toContain("Google Play");
+      expect(page).not.toContain("App Store");
+      expect(page).not.toMatch(/testimonial/i);
+      expect(SITEMAP).toContain(`<loc>https://www.crewkat.com/for/${slug}</loc>`);
+      faqMatch(page, 3);
+    });
+  }
+
+  test("existing trade pages and the homepage link the three new trades", () => {
+    for (const slug of Object.keys(B3_TRADES)) {
+      expect(HOME).toContain(`href="/for/${slug}"`);
+      for (const old of TRADE_SLUGS_ALL) {
+        expect(readFileSync(join(MKT, "for", `${old}.html`), "utf8")).toContain(`href="/for/${slug}"`);
+      }
+    }
+  });
+
+  test("/compare/fieldpulse: title, H1, date stamp, quote-only facts, FAQ match, sitemap", () => {
+    const page = readFileSync(join(MKT, "compare", "fieldpulse.html"), "utf8");
+    expect(page).toContain("<title>Crewkat vs FieldPulse — Pricing and Features Compared (Dec 2026) | Crewkat</title>");
+    expect(page.match(/<h1[\s>]/g)?.length).toBe(1);
+    expect(page).toContain("<h1>Crewkat vs FieldPulse, side by side.</h1>");
+    expect(page).toContain('<link rel="canonical" href="https://www.crewkat.com/compare/fieldpulse">');
+    expect(page).toContain("Prices checked December 2026");
+    expect(wordCount(page)).toBeGreaterThanOrEqual(520);
+    // FieldPulse publishes no prices (its own pricing page + FAQ, checked
+    // Dec 2026): the page must state the quote model, never a figure.
+    expect(page).toContain("custom quote");
+    expect(page).toContain("seat-based");
+    expect(page).toContain("No free trial, by its own FAQ");
+    expect(page).toContain("Engage");
+    expect(page).toContain("Operator AI");
+    // The figures third-party sites attach to FieldPulse ($65/$90/$115 per
+    // user) must never appear — FieldPulse itself calls them unverified.
+    for (const fig of ["$65", "$90", "$115"]) expect(page).not.toContain(fig);
+    expect(page).toContain("FieldPulse does not publish a price");
+    chrome(page);
+    expect(SITEMAP).toContain("<loc>https://www.crewkat.com/compare/fieldpulse</loc>");
+    faqMatch(page, 4);
+  });
+
+  test("free-tools hub links every batch-3 tool and template", () => {
+    const hub = readFileSync(join(MKT, "free-tools.html"), "utf8");
+    for (const href of ["/gravel-calculator", "/drywall-calculator", "/templates/punch-list-template", "/templates/subcontractor-agreement-template"]) {
+      expect(hub).toContain(`href="${href}"`);
+    }
+  });
+});

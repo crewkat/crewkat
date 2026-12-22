@@ -101,6 +101,21 @@
     <priority>0.8</priority>
   </url>
   <url>
+    <loc>https://www.crewkat.com/for/tile</loc>
+    <changefreq>monthly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://www.crewkat.com/for/drywall</loc>
+    <changefreq>monthly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://www.crewkat.com/for/excavation</loc>
+    <changefreq>monthly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
     <loc>https://www.crewkat.com/paperwork</loc>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
@@ -246,6 +261,11 @@
     <priority>0.8</priority>
   </url>
   <url>
+    <loc>https://www.crewkat.com/compare/fieldpulse</loc>
+    <changefreq>monthly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
     <loc>https://www.crewkat.com/templates/invoice-template</loc>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
@@ -262,6 +282,16 @@
   </url>
   <url>
     <loc>https://www.crewkat.com/templates/work-order-template</loc>
+    <changefreq>monthly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://www.crewkat.com/templates/punch-list-template</loc>
+    <changefreq>monthly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://www.crewkat.com/templates/subcontractor-agreement-template</loc>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
@@ -332,6 +362,16 @@
   </url>
   <url>
     <loc>https://www.crewkat.com/florida-lien-deadline-calculator</loc>
+    <changefreq>monthly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
+    <loc>https://www.crewkat.com/gravel-calculator</loc>
+    <changefreq>monthly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
+    <loc>https://www.crewkat.com/drywall-calculator</loc>
     <changefreq>monthly</changefreq>
     <priority>0.7</priority>
   </url>
