@@ -35,7 +35,7 @@ function check(name: string, cond: boolean, detail = "") {
 const journal = JSON.parse(await readFile(join("drizzle", "meta", "_journal.json"), "utf8"));
 const entries: Array<{ idx: number; when: number; tag: string }> = journal.entries;
 const last = entries[entries.length - 1]!;
-check("journal newest entry is 0109_job_permits_inspections", last.tag === "0109_job_permits_inspections", last.tag);
+check("journal newest entry is 0110_bid_board_request_fk_repair", last.tag === "0110_bid_board_request_fk_repair", last.tag);
 
 // --- 2. Scratch DB + in-memory blob store --------------------------------------
 const dir = await mkdtemp(join(tmpdir(), "crewkat-office-1b-"));

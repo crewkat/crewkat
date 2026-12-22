@@ -69,8 +69,8 @@ check("journal when values are non-decreasing", nonDecreasing);
 const last = entries[entries.length - 1]!;
 const maxBefore = Math.max(...entries.slice(0, -1).map((e) => e.when));
 check("newest migration when is strictly greater than every earlier entry", last.when > maxBefore, `last=${last.when} maxBefore=${maxBefore}`);
-check("newest migration tag is 0109_job_permits_inspections", last.tag === "0109_job_permits_inspections", last.tag);
-check("newest migration idx is 108", last.idx === 108, String(last.idx));
+check("newest migration tag is 0110_bid_board_request_fk_repair", last.tag === "0110_bid_board_request_fk_repair", last.tag);
+check("newest migration idx is 109", last.idx === 109, String(last.idx));
 
 // --- 2. Scratch DB + migrations --------------------------------------------------
 const dir = await mkdtemp(join(tmpdir(), "crewkat-office-1c-"));

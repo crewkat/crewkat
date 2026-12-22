@@ -56,7 +56,7 @@ for (let i = 1; i < entries.length; i++) {
 }
 check("journal when values are non-decreasing", nonDecreasing);
 const last = entries[entries.length - 1]!;
-check("newest migration tag is 0109_job_permits_inspections", last.tag === "0109_job_permits_inspections", last.tag);
+check("newest migration tag is 0110_bid_board_request_fk_repair", last.tag === "0110_bid_board_request_fk_repair", last.tag);
 
 const dir = await mkdtemp(join(tmpdir(), "crewkat-build05-"));
 const dbPath = join(dir, "app.db");
