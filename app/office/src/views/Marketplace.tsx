@@ -32,7 +32,8 @@ function moderationLabel(status: MarketplaceListing["moderationStatus"]): string
 }
 
 export function MarketplaceView() {
-  const [tab, setTab] = useState<Tab>("mine");
+  // Marketplace home opens on Explore (Danny, Dec 21) — not My listings.
+  const [tab, setTab] = useState<Tab>("explore");
   const [search, setSearch] = useState("");
   const [debounced, setDebounced] = useState("");
   const [category, setCategory] = useState<MarketplaceCategory | null>(null);
