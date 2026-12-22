@@ -67,7 +67,7 @@ describe("Office grouped sidebar (Danny 2026-11-09)", () => {
   test("the dashboard carries the Money overview with the Money page's own definitions", () => {
     expect(DASH).toContain('className="panel money-overview"');
     expect(DASH).toContain("moneyToReceive");
-    expect(DASH).toContain("i.status !== \"paid\" && parseMoney(i.balanceRemaining) > 0");
+    expect(DASH).toContain("(i.status === \"sent\" || i.status === \"overdue\") && parseMoney(i.balanceRemaining) > 0");
     expect(DASH).toContain("parseMoney(i.paidApplied ?? i.paidToDate)");
     expect(DASH).toContain("Open money →");
   });
