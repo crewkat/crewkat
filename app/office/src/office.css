@@ -15,6 +15,10 @@
      the dark block only deepens --sidebar-bg. */
   --sidebar-bg: #0a2239;
   --nav-badge-ink: #0a2239;
+  /* Login gradient mid-stop: --navy-800 flips in the dark block too, so
+     the login page (a navy brand surface in BOTH themes) paints its
+     gradient from --sidebar-bg into this non-flipping mid-stop. */
+  --login-grad-mid: #0b2a44;
   --ink: #16232e;
   --ink-2: #43536a;
   --muted: #5d6d7d;
@@ -130,7 +134,7 @@ h1, h2, h3 { margin: 0; color: var(--navy-900); }
 /* ---------- login ---------- */
 .login-page {
   min-height: 100vh; display: flex; align-items: center; justify-content: center;
-  background: linear-gradient(160deg, var(--navy-900) 0%, var(--navy-800) 55%, #174a75 100%);
+  background: linear-gradient(160deg, var(--sidebar-bg) 0%, var(--login-grad-mid) 55%, #174a75 100%);
   padding: 24px;
 }
 .login-card {
@@ -909,7 +913,7 @@ h1, h2, h3 { margin: 0; color: var(--navy-900); }
 .crew-code-card p { margin: 0; max-width: 640px; }
 .crew-code {
   font-size: 26px; font-weight: 800; letter-spacing: 3px; white-space: nowrap;
-  background: var(--navy-900, #0a2239); color: #fff; border-radius: var(--radius-sm);
+  background: var(--sidebar-bg); color: #fff; border-radius: var(--radius-sm);
   padding: 10px 18px;
 }
 .tier-upgrade { margin-bottom: 16px; border-left: 4px solid var(--accent); }
