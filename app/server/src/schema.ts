@@ -965,6 +965,17 @@ export const subcontractors = sqliteTable("subcontractors", {
   companyId: integer("company_id").notNull().default(1),
   id: integer("id").primaryKey({ autoIncrement: true }), jobId: integer("job_id").notNull().references(() => jobs.id, { onDelete: "cascade" }), name: text("name").notNull(), trade: text("trade").notNull().default(""), phone: text("phone").notNull().default(""), agreedAmount: text("agreed_amount").notNull().default("0"), paidToDate: text("paid_to_date").notNull().default("0"), createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()), updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
 });
+// Permit & inspection tracker (0109, Office build round 2026-12-21):
+// one permit row per filing on a job, with its inspections nested under
+// it. Dates are YYYY-MM-DD text keys like the rest of the schema.
+export const jobPermits = sqliteTable("job_permits", {
+  companyId: integer("company_id").notNull().default(1),
+  id: integer("id").primaryKey({ autoIncrement: true }), jobId: integer("job_id").notNull().references(() => jobs.id, { onDelete: "cascade" }), permitNumber: text("permit_number").notNull().default(""), jurisdiction: text("jurisdiction").notNull().default(""), kind: text("kind").notNull().default(""), status: text("status", { enum: ["applied", "issued", "expired", "closed"] }).notNull().default("applied"), appliedDate: text("applied_date").notNull().default(""), issuedDate: text("issued_date").notNull().default(""), expiryDate: text("expiry_date").notNull().default(""), notes: text("notes").notNull().default(""), createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()), updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
+});
+export const jobInspections = sqliteTable("job_inspections", {
+  companyId: integer("company_id").notNull().default(1),
+  id: integer("id").primaryKey({ autoIncrement: true }), permitId: integer("permit_id").notNull().references(() => jobPermits.id, { onDelete: "cascade" }), jobId: integer("job_id").notNull().references(() => jobs.id, { onDelete: "cascade" }), name: text("name").notNull().default(""), status: text("status", { enum: ["scheduled", "passed", "failed", "cancelled"] }).notNull().default("scheduled"), scheduledDate: text("scheduled_date").notNull().default(""), completedDate: text("completed_date").notNull().default(""), notes: text("notes").notNull().default(""), createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()), updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
+});
 export const shareImages = sqliteTable("share_images", {
   companyId: integer("company_id").notNull().default(1),
   id: integer("id").primaryKey({ autoIncrement: true }), jobId: integer("job_id").notNull().references(() => jobs.id, { onDelete: "cascade" }), beforePhotoId: integer("before_photo_id").notNull(), afterPhotoId: integer("after_photo_id").notNull(), branded: integer("branded", { mode: "boolean" }).notNull().default(true), blobKey: text("blob_key").notNull(), filename: text("filename").notNull(), createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),

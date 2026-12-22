@@ -80,6 +80,10 @@ export const ADMIN_ACTIONS: ReadonlySet<string> = new Set([
   // getJobDeletePreview exists only to feed its confirm dialog, so
   // the whole delete flow is Admin-only end to end.
   "deleteJob", "getJobDeletePreview",
+  // Permit tracker (0109): permit/inspection deletes are record
+  // deletes — Admin-only like every other delete; the reads and saves
+  // are Office (below).
+  "deleteJobPermit", "deleteJobInspection",
   "deleteJobFile", "deleteMarketplaceAlert", "deleteMarketplaceListing",
   "deletePayment", "deletePhoto", "deletePhotoPair",
   "deleteProgressUpdate", "deletePunchItem", "deleteQuote",
@@ -171,6 +175,9 @@ export const OFFICE_ACTIONS: ReadonlySet<string> = new Set([
   // listSubcontractors above.
   "getProfitabilityOverview", "getSubcontractorHub", "exportSubcontractor1099",
   "getArAging", "sendBulkOverdueReminders", "getClientValueReport",
+  // Permit tracker (0109): permit/inspection reads + saves are Office
+  // working surface; deletes are Admin-only (above).
+  "listJobPermits", "saveJobPermit", "saveJobInspection",
   // Wave 2 Item 6: Pay Now setup state, status refresh, and the
   // online-payment attempts list (Money visibility). The Stripe
   // dashboard door (2026-12-05) sits with them: it only mints a login
