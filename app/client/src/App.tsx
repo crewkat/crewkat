@@ -172,7 +172,7 @@ const HELP_CONTENT = {
       [
         "Leads",
         "How does the lead pipeline work?",
-        "Move each lead through New, Contacted, Estimated, Won, or Lost. The pipeline keeps the next sales step visible and calculates your win rate.",
+        "Move each lead through New, Contacted, Estimate Sent, Won, or Lost. The pipeline keeps the next sales step visible and calculates your win rate.",
       ],
       [
         "Payments",
@@ -3507,7 +3507,7 @@ function CrewDayScreen({ lang, onBack, setScreen }: { lang: Lang; onBack: () => 
                 <h2>{lang === "es" ? "Facturas vencidas" : "Overdue invoices"} <span className="count-badge alert">{day.data.overdueInvoices.length}</span></h2>
                 {day.data.overdueInvoices.map((inv) => (
                   <button key={inv.id} type="button" className="crew-day-card overdue" onClick={() => setScreen({ name: "invoicePreview", invoiceId: inv.id })}>
-                    <span><strong>{inv.invoiceNumber} · {inv.clientName}</strong><small>{lang === "es" ? "Venció" : "Due"} {inv.dueDate} · {usd(money(inv.total))}</small></span>
+                    <span><strong>{inv.invoiceNumber} · {inv.clientName}</strong><small>{lang === "es" ? "Venció" : "Due"} {formatDate(inv.dueDate, lang)} · {usd(money(inv.total))}</small></span>
                     <BackIcon />
                   </button>
                 ))}
@@ -8934,17 +8934,20 @@ const emptyJob = (today: string) => ({
 });
 // Round 2 UX item 3: the job status shown in the New/Edit Job forms and
 // as a label on the job — the productionStage values the data model
-// already carries (scheduled reads as "Not started" before work begins).
+// already carries. Wording matches the server + Office exactly (audit
+// 2026-12-21 §A.17): Scheduled / In Progress / Punch List / Complete /
+// Paid in Full — the server writes these into job timelines, so the job
+// screen must read the same.
 const jobStageLabel = (stage: string, lang: Lang) =>
   stage === "in_progress"
-    ? lang === "es" ? "En progreso" : "In progress"
+    ? lang === "es" ? "En progreso" : "In Progress"
     : stage === "punch_list"
-      ? lang === "es" ? "Lista de pendientes" : "Punch list"
+      ? lang === "es" ? "Lista de pendientes" : "Punch List"
       : stage === "complete"
-        ? lang === "es" ? "Completado" : "Completed"
+        ? lang === "es" ? "Completo" : "Complete"
         : stage === "paid_in_full"
-          ? lang === "es" ? "Pagado en su totalidad" : "Paid in full"
-          : lang === "es" ? "No iniciado" : "Not started";
+          ? lang === "es" ? "Pagado en su totalidad" : "Paid in Full"
+          : lang === "es" ? "Programado" : "Scheduled";
 // Round 2 UX item 10: line-item price inputs reformat on blur to the
 // same comma-grouped currency the totals show (money() strips commas
 // when parsing, so the stored value stays valid either way).
@@ -30597,7 +30600,7 @@ function OperationsScreen({
             {stages.map((stage) => (
               <div className="kanban-column" key={stage}>
                 <h2>
-                  <span>{stageLabel(stage, lang)}</span>
+                  <span>{stageLabel(stage, lang, settings)}</span>
                   <small>
                     {leads.data?.leads.filter((l) => l.stage === stage)
                       .length ?? 0}
@@ -30632,7 +30635,7 @@ function OperationsScreen({
                       </small>
                       {l.notes && <p>{l.notes}</p>}
                       <select
-                        aria-label={`${l.name} ${stageLabel(stage, lang)}`}
+                        aria-label={`${l.name} ${stageLabel(stage, lang, settings)}`}
                         value={l.stage}
                         onChange={async (e) => {
                           await api.updateLeadStage({
@@ -30645,7 +30648,7 @@ function OperationsScreen({
                       >
                         {stages.map((s) => (
                           <option value={s} key={s}>
-                            {stageLabel(s, lang)}
+                            {stageLabel(s, lang, settings)}
                           </option>
                         ))}
                       </select>
@@ -30677,18 +30680,29 @@ function OperationsScreen({
 function stageLabel(
   stage: "new" | "contacted" | "quoted" | "won" | "lost",
   lang: Lang,
+  settings?: Settings | null,
 ) {
+  // The `quoted` stage reads "Estimate Sent" (Office's wording, audit
+  // 2026-12-21 §A.9) and follows the user's Quote/Estimate wording
+  // setting: with Convert to Quote on, it reads "Quote Sent".
+  const terms = estimateTerms(lang, settings ?? null);
+  const quoted =
+    lang === "es"
+      ? settings?.convertToQuote === true
+        ? "Cotización enviada"
+        : "Estimado enviado"
+      : `${capFirst(terms.singular)} Sent`;
   const en = {
     new: "New",
     contacted: "Contacted",
-    quoted: "Estimated",
+    quoted,
     won: "Won",
     lost: "Lost",
   };
   const es = {
     new: "Nuevo",
     contacted: "Contactado",
-    quoted: "Estimado",
+    quoted,
     won: "Ganado",
     lost: "Perdido",
   };
