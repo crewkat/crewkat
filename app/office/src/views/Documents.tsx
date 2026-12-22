@@ -185,7 +185,7 @@ export function DocumentsView({
           <p className="view-sub">{rows.length} documents — the same records the phone app works with.</p>
         </div>
         <div className="head-controls">
-          <button type="button" className="btn btn-primary" onClick={() => setFinancialTarget({ mode: "create", kind: "quote" })}>+ New estimate</button>
+          <button type="button" className="btn btn-primary" onClick={() => setFinancialTarget({ mode: "create", kind: "quote" })}>+ New {terms.singular}</button>
           <button type="button" className="btn btn-primary" onClick={() => setFinancialTarget({ mode: "create", kind: "invoice" })}>+ New invoice</button>
           <button type="button" className="btn btn-ghost" onClick={() => setContractTarget({ mode: "create", kind: "contract" })}>+ New contract</button>
           <button type="button" className="btn btn-ghost" onClick={() => setContractTarget({ mode: "create", kind: "change_order" })}>+ Change order</button>
@@ -216,7 +216,7 @@ export function DocumentsView({
         <div className="segmented" role="group" aria-label="Type filter">
           {(["", "quote", "invoice", "contract", "change_order"] as const).map((k) => (
             <button key={k || "all"} type="button" className={kindFilter === k ? "active" : ""} onClick={() => setKindFilter(k)}>
-              {k === "" ? "All" : `${DOC_KIND_LABELS[k]}s`}
+              {k === "" ? "All" : k === "quote" ? `${terms.Singular}s` : `${DOC_KIND_LABELS[k]}s`}
             </button>
           ))}
         </div>

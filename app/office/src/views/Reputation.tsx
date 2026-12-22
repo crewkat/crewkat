@@ -126,7 +126,7 @@ export function ReputationView({ canDelete = false }: { canDelete?: boolean }) {
           <h2>Review requests</h2>
           {requests.length ? <span className="muted small">{`${postedCount} of ${requests.length} posted`}</span> : null}
         </div>
-        {inboxQuery.isLoading ? <p className="muted">Loading…</p> : null}
+        {inboxQuery.isLoading ? <div className="view-loading">Loading…</div> : null}
         {!inboxQuery.isLoading && requests.length === 0 ? (
           <p className="muted">No review requests yet. They appear here when a job completes or when you send one from the job's detail panel.</p>
         ) : null}

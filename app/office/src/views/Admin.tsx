@@ -186,7 +186,7 @@ function OverviewTab() {
       <div className="panel-grid admin-panels">
         <section className="panel">
           <div className="panel-head"><h2>Revenue (Stripe)</h2></div>
-          {revenueQuery.isLoading ? <p className="muted">Loading…</p> : null}
+          {revenueQuery.isLoading ? <div className="view-loading">Loading…</div> : null}
           {revenueQuery.isError ? <p className="inline-error">Couldn't load Stripe revenue.</p> : null}
           {r && !r.configured ? <p className="muted">Stripe isn't configured in this environment, so live revenue is unavailable. Local premium accounts: <strong>{r.localActivePremium}</strong>.</p> : null}
           {r && r.configured ? (
@@ -203,7 +203,7 @@ function OverviewTab() {
 
         <section className="panel">
           <div className="panel-head"><h2>Growth & health</h2></div>
-          {growthQuery.isLoading ? <p className="muted">Loading…</p> : null}
+          {growthQuery.isLoading ? <div className="view-loading">Loading…</div> : null}
           {growthQuery.isError ? <p className="inline-error">Couldn't load growth metrics.</p> : null}
           {g ? (
             <dl className="detail-list">
@@ -231,7 +231,7 @@ function OverviewTab() {
 
         <section className="panel">
           <div className="panel-head"><h2>Client-link loop</h2></div>
-          {loopQuery.isLoading ? <p className="muted">Loading…</p> : null}
+          {loopQuery.isLoading ? <div className="view-loading">Loading…</div> : null}
           {loopQuery.isError ? <p className="inline-error">Couldn't load the client-link loop stats.</p> : null}
           {loop ? (
             <dl className="detail-list">
@@ -254,7 +254,7 @@ function OverviewTab() {
 
         <section className="panel">
           <div className="panel-head"><h2>Recent activity</h2></div>
-          {activityQuery.isLoading ? <p className="muted">Loading…</p> : null}
+          {activityQuery.isLoading ? <div className="view-loading">Loading…</div> : null}
           {act && act.signups.length === 0 && act.events.length === 0 ? (
             <div className="empty-state small"><div className="empty-icon">↻</div><p>No signups or subscription events yet.</p></div>
           ) : null}

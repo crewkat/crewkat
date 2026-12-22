@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { api } from "../api";
+import { useTerms } from "../components/useTerms";
 import type { DocSettings, Invoice, LineItem, MaterialItem, Quote } from "../types";
 import { cleanError, financialTotals, formatDate, formatMoney, isoPlusDays, lineTotal, moneyOf, moneyString, todayIso } from "../utils";
 
@@ -53,6 +54,7 @@ export function FinancialEditor({
   const clients = useMemo(() => clientsQuery.data?.clients ?? [], [clientsQuery.data]);
   const jobs = useMemo(() => jobsQuery.data?.jobs ?? [], [jobsQuery.data]);
 
+  const terms = useTerms();
   const [clientId, setClientId] = useState<number | null>(
     target.mode === "edit" ? target.doc.clientId : (target.presetClientId ?? null),
   );
@@ -249,8 +251,8 @@ export function FinancialEditor({
   };
 
   const title = isEdit
-    ? kind === "quote" ? `Edit estimate #${(doc as Quote).id}` : `Edit invoice ${(doc as Invoice).invoiceNumber}`
-    : kind === "quote" ? "New estimate" : "New invoice";
+    ? kind === "quote" ? `Edit ${terms.singular} #${(doc as Quote).id}` : `Edit invoice ${(doc as Invoice).invoiceNumber}`
+    : kind === "quote" ? `New ${terms.singular}` : "New invoice";
 
   return (
     <div className="modal-backdrop" role="presentation" onClick={onClose}>
@@ -508,14 +510,14 @@ export function FinancialEditor({
           </>
         ) : null}
         {kind === "quote" && isEdit && materials.length > 0 ? (
-          <p className="feed-meta">This estimate carries a materials list ({materials.length} item{materials.length === 1 ? "" : "s"}) — it is kept as saved; materials are set when the estimate is created.</p>
+          <p className="feed-meta">This {terms.singular} carries a materials list ({materials.length} item{materials.length === 1 ? "" : "s"}) — it is kept as saved; materials are set when the document is created.</p>
         ) : null}
 
         {error ? <p className="inline-error">{error}</p> : null}
         <div className="modal-actions">
           <button type="button" className="btn btn-ghost" onClick={onClose}>Cancel</button>
           <button type="button" className="btn btn-primary" disabled={saveMutation.isPending} onClick={() => saveMutation.mutate()}>
-            {saveMutation.isPending ? "Saving…" : isEdit ? "Save changes" : kind === "quote" ? "Create estimate" : "Create invoice"}
+            {saveMutation.isPending ? "Saving…" : isEdit ? "Save changes" : kind === "quote" ? `Create ${terms.singular}` : "Create invoice"}
           </button>
         </div>
       </div>

@@ -163,7 +163,7 @@ export function ProductionCalendarView({ onOpenJob }: { onOpenJob: (id: number) 
             </div>
           ))}
         </div>
-        {board.isLoading || appts.isLoading ? <p className="muted">Loading…</p> : null}
+        {board.isLoading || appts.isLoading ? <div className="view-loading">Loading…</div> : null}
       </div>
     </div>
   );

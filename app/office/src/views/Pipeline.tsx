@@ -443,7 +443,7 @@ function LeadDrawer({
 
           <section className="drawer-section">
             <h3>Communication log</h3>
-            {activitiesQuery.isLoading ? <p className="muted">Loading…</p> : null}
+            {activitiesQuery.isLoading ? <div className="view-loading">Loading…</div> : null}
             {activitiesQuery.isError ? <p className="muted">Couldn't load the log for this lead.</p> : null}
             {activitiesQuery.data && activitiesQuery.data.length === 0 ? (
               <div className="empty-state small">

@@ -379,7 +379,7 @@ function ClientDetail({ client, onClose, onOpenJob, onOpenDocument, onSelectClie
 
       <section className="drawer-section">
         <h3>Jobs ({jobs.length})</h3>
-        {detailQuery.isLoading ? <p className="muted">Loading…</p> : null}
+        {detailQuery.isLoading ? <div className="view-loading">Loading…</div> : null}
         {!detailQuery.isLoading && jobs.length === 0 ? <p className="muted">No jobs for this client yet.</p> : null}
         <ul className="link-list">
           {jobs.map((j) => (
