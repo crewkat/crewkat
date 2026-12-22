@@ -1995,15 +1995,25 @@ function formatDate(value: string, lang: Lang) {
 }
 // The user's calendar day in their own timezone (YYYY-MM-DD). Pass as `today`
 // to server actions that stamp user-visible dates so they never use UTC.
+type InvoiceStatusFields = { status: string; dueDate?: string | null; balanceRemaining?: string | number | null };
+/** Office's derived-overdue rule (office Documents.tsx invoiceStatus,
+ *  audit 2026-12-21 §A.18): an invoice reads "Overdue" when the stored
+ *  status says so, OR when it is still "sent", its dueDate is before
+ *  today (local), and a balance is still owed — the stored status alone
+ *  never moves on its own. */
+function invoiceOverdueDerived(inv: InvoiceStatusFields): boolean {
+  return inv.status === "overdue" || (inv.status === "sent" && Boolean(inv.dueDate) && (inv.dueDate as string) < localToday() && money(String(inv.balanceRemaining ?? "0")) > 0);
+}
 /** The settled one-word invoice status vocabulary (theme item 5) for
  *  surfaces that would otherwise print the raw stored status —
- *  "draft" in the Crew Log timeline, the Financials invoice rows. */
-function invoiceStatusWord(status: string, lang: Lang): string {
-  if (status === "paid") return lang === "es" ? "Pagada" : "Paid";
-  if (status === "overdue") return lang === "es" ? "Vencida" : "Overdue";
-  if (status === "sent") return lang === "es" ? "Enviada" : "Sent";
-  if (status === "draft") return lang === "es" ? "Borrador" : "Draft";
-  return status;
+ *  "draft" in the Crew Log timeline, the Financials invoice rows.
+ *  Takes the invoice so "Overdue" derives the way Office derives it. */
+function invoiceStatusWord(inv: InvoiceStatusFields, lang: Lang): string {
+  if (inv.status === "paid") return lang === "es" ? "Pagada" : "Paid";
+  if (invoiceOverdueDerived(inv)) return lang === "es" ? "Vencida" : "Overdue";
+  if (inv.status === "sent") return lang === "es" ? "Enviada" : "Sent";
+  if (inv.status === "draft") return lang === "es" ? "Borrador" : "Draft";
+  return inv.status;
 }
 
 function localToday(): string {
@@ -11312,7 +11322,7 @@ function WorkspaceFinancialsPanel({ lang, jobId, job, photos, invoices, quotes, 
                 <li key={i.id}>
                   <button type="button" className="fin-invoice-row" onClick={() => setScreen({ name: "invoicePreview", invoiceId: i.id })}>
                     <strong>{i.invoiceNumber} · {usd(money(i.totalWithLateFee || i.total))}</strong>
-                    <span className={`status-chip ${i.status}`}>{invoiceStatusWord(i.status, lang)}</span>
+                    <span className={`status-chip ${invoiceOverdueDerived(i) ? "overdue" : i.status}`}>{invoiceStatusWord(i, lang)}</span>
                   </button>
                   {onUnlinkInvoice && (
                     <button type="button" className="unlink-button" onClick={() => onUnlinkInvoice(i.id)}>
@@ -11820,7 +11830,7 @@ function JobTimelineCard({ lang, job, quotes, invoices, documents, operations }:
   quotes.filter((x) => x.jobId === job.id).forEach((x) =>
     push(x.createdAt, lang === "es" ? "Presupuesto" : "Estimate", `${usd(money(x.total))}${x.accepted ? (lang === "es" ? " \u00b7 Aceptado" : " \u00b7 Accepted") : ""}`));
   invoices.filter((x) => x.jobId === job.id).forEach((x) =>
-    push(x.createdAt, lang === "es" ? "Factura" : "Invoice", `${x.invoiceNumber} \u00b7 ${usd(money(x.totalWithLateFee || x.total))} \u00b7 ${invoiceStatusWord(x.status, lang)}`));
+    push(x.createdAt, lang === "es" ? "Factura" : "Invoice", `${x.invoiceNumber} \u00b7 ${usd(money(x.totalWithLateFee || x.total))} \u00b7 ${invoiceStatusWord(x, lang)}`));
   documents.filter((x) => x.jobId === job.id).forEach((x) =>
     push(x.signedAt, x.kind === "contract" ? (lang === "es" ? "Contrato" : "Contract") : (lang === "es" ? "Orden de cambio" : "Change order"), x.title));
   (operations?.dailyLogs ?? []).forEach((l) =>
@@ -20854,7 +20864,7 @@ function InvoicesScreen({
   const sortedInvoices = sortDocuments(query.data?.invoices ?? []);
   const invTerm = invSearch.trim().toLocaleLowerCase(lang === "es" ? "es" : "en");
   const searchedInvoices = sortedInvoices.filter((invoice) =>
-    (invStatus === "all" || invoice.status === invStatus) &&
+    (invStatus === "all" || invoice.status === invStatus || (invStatus === "overdue" && invoiceOverdueDerived(invoice))) &&
     (!invTerm || [invoice.clientName, invoice.invoiceNumber, invoice.jobType, String(invoice.id)].some((v) => v.toLocaleLowerCase(lang === "es" ? "es" : "en").includes(invTerm)))
   );
   const sortedQuotes = sortDocuments((quotes.data?.quotes ?? []).map((quote) => ({ ...quote, dueDate: quote.expiryDate })));
@@ -21087,7 +21097,7 @@ function InvoicesScreen({
             </span>
             <span className="ck-invoice-row-side">
               <strong className="ck-invoice-row-amount">{usd(money(invoice.totalWithLateFee))}</strong>
-              <span className={`ck-pill ${invoice.status === "paid" ? "ck-pill-paid" : invoice.status === "overdue" ? "ck-pill-overdue" : invoice.status === "draft" ? "ck-pill-draft" : "ck-pill-pending"}`}>{invoice.status === "paid" ? t.paid : invoice.status === "overdue" ? t.overdueStatus : invoice.status === "draft" ? t.draft : (lang === "es" ? "Enviada" : "Sent")}</span>
+              <span className={`ck-pill ${invoice.status === "paid" ? "ck-pill-paid" : invoiceOverdueDerived(invoice) ? "ck-pill-overdue" : invoice.status === "draft" ? "ck-pill-draft" : "ck-pill-pending"}`}>{invoiceStatusWord(invoice, lang)}</span>
             </span>
             <button type="button" className={`ck-doc-chev${expanded ? " open" : ""}`} aria-label={expanded ? (lang === "es" ? "Ocultar acciones" : "Hide actions") : (lang === "es" ? "Mostrar acciones" : "Show actions")} aria-expanded={expanded} onClick={() => toggleExpand(rowKey)}><Icon size={15}><path d="m6 9 6 6 6-6" /></Icon></button>
             {expanded && <span className="ck-invoice-actions">
@@ -21721,7 +21731,7 @@ function InvoicePreview({
   const invoiceSchedules=(schedulesQuery.data?.schedules??[]).filter((s)=>s.invoiceId===invoiceId&&s.active);
   if(!invoice)return <main className="page"><PageHeader lang={lang} title={t.invoices} onBack={onBack}/>{query.isError?<div className="empty-state"><p>{lang === "es" ? "Esta factura ya no existe." : "This invoice no longer exists."}</p><button className="secondary-button" type="button" onClick={onBack}>{t.back}</button></div>:<div className="loading-block"/>}</main>;
   const filename=`${safeName(invoice.clientName)}-invoice-${invoice.id}.pdf`;
-  const statusLabel=invoice.status==="paid"?t.paid:invoice.status==="overdue"?t.overdueStatus:invoice.status==="sent"?(lang==="es"?"Enviada":"Sent"):t.draft;
+  const statusLabel=invoiceStatusWord(invoice,lang);
   // Payment actions now go through the payment sheet (details + history).
   // Build 0.4 (item 3): Send opens the send-options sheet; each option marks
   // the invoice sent first, then performs its action.
