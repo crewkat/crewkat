@@ -9,6 +9,12 @@
   --navy-900: #0a2239;
   --navy-800: #0b2a44;
   --navy-700: #12395c;
+  /* Sidebar surface + badge ink: the dark block below flips --navy-* into
+     light ink colors (they double as heading text), so the sidebar must
+     paint from its own tokens — these stay deep navy in BOTH themes and
+     the dark block only deepens --sidebar-bg. */
+  --sidebar-bg: #0a2239;
+  --nav-badge-ink: #0a2239;
   --ink: #16232e;
   --ink-2: #43536a;
   --muted: #5d6d7d;
@@ -143,7 +149,7 @@ h1, h2, h3 { margin: 0; color: var(--navy-900); }
 /* ---------- shell ---------- */
 .shell { display: flex; min-height: 100vh; }
 .sidebar {
-  width: 232px; flex: 0 0 232px; background: var(--navy-900); color: #dbe5ee;
+  width: 232px; flex: 0 0 232px; background: var(--sidebar-bg); color: #dbe5ee;
   display: flex; flex-direction: column; position: sticky; top: 0; height: 100vh; height: 100dvh;
   /* The nav scrolls INSIDE the navy column (see .nav): without internal
      scrolling, a tall nav (Dashboard group expanded) overflowed the 100vh
@@ -954,7 +960,7 @@ h1, h2, h3 { margin: 0; color: var(--navy-900); }
 .stage-select { width: 100%; border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 8px 10px; background: var(--surface); font-weight: 600; color: var(--navy-900); }
 .margin-line { font-weight: 700; color: #20714a; font-size: 13.5px; margin: 10px 0 4px; }
 .margin-line.is-low { color: var(--danger); }
-.nav-badge { margin-left: auto; background: var(--accent); color: var(--navy-900); font-size: 11px; font-weight: 800; border-radius: 99px; padding: 1px 7px; }
+.nav-badge { margin-left: auto; background: var(--accent); color: var(--nav-badge-ink); font-size: 11px; font-weight: 800; border-radius: 99px; padding: 1px 7px; }
 .queue-group { margin-bottom: 16px; }
 .queue-row { gap: 10px; }
 .queue-row.is-overdue .feed-title { color: var(--danger); }
@@ -1092,6 +1098,11 @@ h1, h2, h3 { margin: 0; color: var(--navy-900); }
 /* ---------- Dark mode (Decision 3) ---------- */
 :root[data-theme="dark"] {
   --navy-900: #e8eef4; --navy-800: #dbe5ee; --navy-700: #b9c9d8;
+  /* Sidebar rail stays a deep navy column in dark mode — deeper than the
+     page bg (--bg #0d1b29) so the rail still reads as its own surface.
+     --nav-badge-ink deliberately does NOT flip: dark navy text on the
+     orange badge in both themes. */
+  --sidebar-bg: #081726;
   --ink: #e6edf3; --ink-2: #a9bccd; --muted: #9db0c1;
   --bg: #0d1b29; --surface: #16283a; --line: #2b4258; --line-soft: #22374c;
   --danger: #e88a7d; --ok: #6fce9b;
