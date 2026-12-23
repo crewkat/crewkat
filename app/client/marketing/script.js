@@ -119,6 +119,17 @@
       });
     }
 
+    const iosSteps = document.querySelector("[data-ios-steps]");
+    const genericSteps = document.querySelector("[data-generic-steps]");
+    const isIOS = /iphone|ipad|ipod/i.test(window.navigator.userAgent)
+      || (window.navigator.platform === "MacIntel" && window.navigator.maxTouchPoints > 1);
+    const isStandalone = window.matchMedia("(display-mode: standalone)").matches
+      || window.navigator.standalone === true;
+    if (isIOS && !isStandalone && iosSteps && genericSteps) {
+      iosSteps.hidden = false;
+      genericSteps.hidden = true;
+    }
+
     window.addEventListener("appinstalled", () => {
       deferredInstallPrompt = null;
       if (installButton instanceof HTMLElement) installButton.hidden = true;
