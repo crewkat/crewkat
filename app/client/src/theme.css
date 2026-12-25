@@ -3663,6 +3663,11 @@ button { -webkit-tap-highlight-color: transparent; }
 .doc-line-inline input { background: var(--bg, var(--surface)); border: 1px solid var(--border); border-radius: 9px; padding: 8px 10px; color: var(--text); font-size: .95rem; min-height: 40px; }
 .doc-line-inline .doc-line-name-input { flex: 1; min-width: 0; font-weight: 600; }
 .doc-line-inline .doc-line-price-input { width: 104px; flex: none; text-align: right; }
+/* Line-item title limit (Dec 2026): the live "n/160" count under every
+   line-item name field — muted while it fits, danger once over. Flat text
+   only, no new surfaces or shadows. */
+.line-item-name-count { display: block; text-align: right; padding: 3px 4px 0; color: var(--muted); font-size: .78rem; font-weight: 600; }
+.line-item-name-count.over { color: var(--danger); }
 .doc-line-summary-text .doc-line-desc-hint { color: var(--muted); }
 /* UX fix-all item 6 (2026-12-09): sticky bottom save bar in the document
    editors/builders — Save stays reachable without scrolling back to the

@@ -3,7 +3,7 @@ import { useMemo, useState } from "react";
 import { api } from "../api";
 import { useTerms } from "../components/useTerms";
 import type { DocSettings, Invoice, LineItem, MaterialItem, Quote } from "../types";
-import { cleanError, financialTotals, formatDate, formatMoney, isoPlusDays, lineTotal, moneyOf, moneyString, todayIso } from "../utils";
+import { cleanError, financialTotals, formatDate, formatMoney, isoPlusDays, LINE_ITEM_NAME_MAX, lineTotal, moneyOf, moneyString, todayIso } from "../utils";
 
 export type FinancialEditorTarget =
   | { mode: "create"; kind: "quote" | "invoice"; presetClientId?: number | null; presetJobId?: number | null; presetItems?: LineItem[] }
@@ -411,6 +411,7 @@ export function FinancialEditor({
               <tr key={i} className="lt-title-row">
                 <td colSpan={kind === "quote" ? 8 : 7}>
                   <input className="lt-title-input" value={item.name ?? ""} onChange={(e) => setItem(i, { name: e.target.value })} placeholder="Headline — e.g. Phase 2: floor prep" aria-label="Headline" />
+                  {(item.name ?? "").trim().length > 0 ? <div className={`lt-name-count${(item.name ?? "").trim().length > LINE_ITEM_NAME_MAX ? " over" : ""}`}>{(item.name ?? "").trim().length}/{LINE_ITEM_NAME_MAX}{(item.name ?? "").trim().length > LINE_ITEM_NAME_MAX ? " — too long: shorten it, or move the detail into the description." : ""}</div> : null}
                 </td>
                 <td>
                   <button type="button" className="icon-btn" disabled={items.length <= 1} onClick={() => setItems((prev) => prev.filter((_, x) => x !== i))} aria-label="Remove line">✕</button>
@@ -418,7 +419,7 @@ export function FinancialEditor({
               </tr>
             ) : (
               <tr key={i}>
-                <td><input value={item.name} onChange={(e) => setItem(i, { name: e.target.value })} placeholder="Item name" /></td>
+                <td><input value={item.name} onChange={(e) => setItem(i, { name: e.target.value })} placeholder="Item name" />{(item.name ?? "").trim().length > 0 ? <div className={`lt-name-count${(item.name ?? "").trim().length > LINE_ITEM_NAME_MAX ? " over" : ""}`}>{(item.name ?? "").trim().length}/{LINE_ITEM_NAME_MAX}{(item.name ?? "").trim().length > LINE_ITEM_NAME_MAX ? " — too long" : ""}</div> : null}</td>
                 <td><textarea rows={2} value={item.description} onChange={(e) => setItem(i, { description: e.target.value })} placeholder="Description *" /></td>
                 <td><input type="number" min={0} step="any" value={item.quantity} onChange={(e) => setItem(i, { quantity: Number(e.target.value) || 0 })} /></td>
                 <td>
@@ -516,7 +517,18 @@ export function FinancialEditor({
         {error ? <p className="inline-error">{error}</p> : null}
         <div className="modal-actions">
           <button type="button" className="btn btn-ghost" onClick={onClose}>Cancel</button>
-          <button type="button" className="btn btn-primary" disabled={saveMutation.isPending} onClick={() => saveMutation.mutate()}>
+          <button type="button" className="btn btn-primary" disabled={saveMutation.isPending} onClick={() => {
+            // Line-item title cap (160, shared with the phone editors):
+            // block here with the specific message instead of letting the
+            // server reject the whole save generically.
+            const badIdx = items.findIndex((it) => (it.name ?? "").trim().length > LINE_ITEM_NAME_MAX);
+            if (badIdx >= 0) {
+              setError(`Line ${badIdx + 1} title is too long (${(items[badIdx]!.name ?? "").trim().length}/${LINE_ITEM_NAME_MAX} characters). Shorten it, or move the detail into the description.`);
+              return;
+            }
+            setError("");
+            saveMutation.mutate();
+          }}>
             {saveMutation.isPending ? "Saving…" : isEdit ? "Save changes" : kind === "quote" ? `Create ${terms.singular}` : "Create invoice"}
           </button>
         </div>

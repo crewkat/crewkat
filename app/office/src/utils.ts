@@ -73,9 +73,18 @@ export function downloadUrl(url: string, filename: string) {
   a.remove();
 }
 
+/** Line-item title cap shared by every document editor (server schema max). */
+export const LINE_ITEM_NAME_MAX = 160;
+
 /** Turn an SDK action error into a short human message. */
 export function cleanError(caught: unknown): string {
   const raw = caught instanceof Error ? caught.message : String(caught ?? "Something went wrong.");
+  // Line-item title cap (server sentinel, Dec 2026): map it to the same
+  // specific message the phone editors show.
+  const nameTooLong = raw.match(/LINE_ITEM_NAME_TOO_LONG:(\d+):(\d+):(\d+)/);
+  if (nameTooLong) {
+    return `Line ${nameTooLong[1]} title is too long (${nameTooLong[2]}/${nameTooLong[3]} characters). Shorten it, or move the detail into the description.`;
+  }
   // SDK wraps server errors as `action <name> error: <message>` or
   // `action <name> failed: <status> <body-json>`.
   const bodyMatch = raw.match(/failed: \d+ (\{.*\})\s*$/s);

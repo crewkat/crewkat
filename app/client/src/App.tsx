@@ -2523,7 +2523,19 @@ function friendlyActionMessage(error: unknown, lang: Lang) {
   const message = actionErrorMessage(error);
   if (message === "MARKETPLACE_DISABLED") return lang === "es" ? "El Marketplace está temporalmente desactivado. Vuelve a intentarlo más tarde." : "The Marketplace is temporarily disabled. Please check back later.";
   if (message === "REGISTRATIONS_CLOSED") return "Registrations are temporarily closed. / El registro está temporalmente cerrado.";
+  const nameTooLong = lineItemNameServerMessage(error, lang);
+  if (nameTooLong) return nameTooLong;
   return message;
+}
+
+// The server's fallback for an over-limit line-item title (see
+// lineItemNameTooLongSentinel in server.mjs): map the sentinel to the same
+// specific message the client-side save guard shows. Returns null for any
+// other error, so callers keep their usual generic message.
+function lineItemNameServerMessage(error: unknown, lang: Lang): string | null {
+  const match = /^LINE_ITEM_NAME_TOO_LONG:(\d+):(\d+):(\d+)$/.exec(actionErrorMessage(error).trim());
+  if (!match) return null;
+  return lineItemNameTooLongMessage(lang, Number(match[1]) - 1, Number(match[2]));
 }
 
 // Free-tier limit detection. Server throws FREE_JOB_LIMIT: / FREE_INVOICE_LIMIT:
@@ -18871,8 +18883,14 @@ function QuoteBuilder({
       client.invalidateQueries({ queryKey: ["clients"] });
       navigateAfterClose(saved.id);
     },
-    onError: () => setError(t.error),
+    onError: (err) => setError(lineItemNameServerMessage(err, lang) ?? t.error),
   });
+  // Title-limit gate (Dec 2026): set when a save was blocked by an
+  // over-limit line title; the message clears live once every title fits.
+  const [nameGate, setNameGate] = useState(false);
+  useEffect(() => {
+    if (nameGate && !firstTooLongLineItem(form.lineItems)) { setNameGate(false); setError(""); }
+  }, [form, nameGate]);
   // Build 2.0: X closes AND saves. Complete content saves normally; partial
   // content is kept as a local draft; a fully empty form is discarded
   // silently. Backdrop tap and Escape take the same path.
@@ -18881,6 +18899,10 @@ function QuoteBuilder({
     if (save.isPending) return;
     buzz(8);
     if (!quoteDraftHasContent(form)) { clearQuoteDraft(); navigateAfterClose(); return; }
+    // An over-limit title would fail the server save: stay open and say
+    // which line, instead of closing into a generic error.
+    const nameIssue = firstTooLongLineItem(form.lineItems);
+    if (nameIssue && quoteSubmittable()) { setNameGate(true); setError(lineItemNameTooLongMessage(lang, nameIssue.index, nameIssue.length)); firstLineRef.current?.scrollIntoView({ behavior: "smooth", block: "center" }); return; }
     if (quoteSubmittable()) { save.mutate(); return; }
     flushQuoteDraft();
     navigateAfterClose();
@@ -18909,6 +18931,8 @@ function QuoteBuilder({
           if (!form.clientName.trim()) { flagMissing("client", t.builderNeedClient); return; }
           if (!clientEmailValid) { flagMissing("email", t.builderNeedEmail); return; }
           if (validLineItems().length === 0) { flagMissing("items", t.builderNeedLine); return; }
+          const nameIssue = firstTooLongLineItem(form.lineItems);
+          if (nameIssue) { setNameGate(true); setError(lineItemNameTooLongMessage(lang, nameIssue.index, nameIssue.length)); firstLineRef.current?.scrollIntoView({ behavior: "smooth", block: "center" }); return; }
           save.mutate();
         }}
       >
@@ -19051,6 +19075,7 @@ function QuoteBuilder({
                   />
                 )}
               </div>
+              {(item.name ?? "").trim().length > 0 && <LineItemNameCount lang={lang} value={item.name ?? ""} />}
               {!item.isTitle && (
                 <button type="button" className="doc-line-summary" onClick={() => setEditingItem(i)} aria-label={`${lang === "es" ? "Editar descripción" : "Edit description"} ${t.item} ${i + 1}`}>
                   <span className="doc-line-summary-text">{descFirstLine ? <small>{descFirstLine}</small> : <small className="doc-line-desc-hint">{lang === "es" ? "Añadir descripción…" : "Add description…"}</small>}</span>
@@ -19097,6 +19122,7 @@ function QuoteBuilder({
               showDiscount={false}
               showOptional
               canRemove={form.lineItems.length > 1}
+              itemIndex={editingItem}
               onCommit={(next) => updateLine(editingItem, { name: next.name, description: next.description, amount: next.amount, quantity: next.quantity, optional: next.optional === true, isTitle: next.isTitle === true })}
               onRemove={() => removeLineItem(editingItem)}
               onClose={() => setEditingItem(null)}
@@ -19742,6 +19768,9 @@ function FinancialEditor({ lang, kind, document, onCancel, onSaved, onDelete, se
   const [method, setMethod] = useState("");
   const [note, setNote] = useState("");
   const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  // Title-limit message clears live once every title fits again.
+  useEffect(() => { if (error && !firstTooLongLineItem(form.lineItems)) setError(""); }, [form]);
   const [editorPreview, setEditorPreview] = useState<Blob | null>(null);
   const editorPreviewSheet = useAnimatedDismiss(editorPreview);
   // Dates sheet (Danny 2026-10-20): the invoice dates live behind one
@@ -19769,7 +19798,7 @@ function FinancialEditor({ lang, kind, document, onCancel, onSaved, onDelete, se
   // made saved documents print the same text twice. A description equal
   // to the name is dropped; the name stands on its own.
   const editableItems = () => form.lineItems.filter((item)=>item.description.trim()||(item.name??"").trim()).map((item)=>{const description=item.description.trim();return {description:item.isTitle?"":(description===(item.name??"").trim()?"":description),amount:item.amount,name:item.name??"",quantity:item.quantity??1,discount:item.discount??"0",unit:item.unit??"none" as const,...(item.id?{id:item.id}:{}),...(item.optional?{optional:true}:{}),...(item.isTitle?{isTitle:true}:{})};});
-  const save = async () => { const items=editableItems(); if(!items.length)return;setSaving(true);try{const payload={id:document.id,lineItems:items,discountType:form.discountType,discountValue:showDiscount?form.discountValue:"0",taxType:form.taxType,taxValue:showTax?form.taxValue:"0",subtotal:usd(totals.subtotal),total:usd(kind==="invoice"?totals.total+(document.cardFeeCents??0)/100:totals.total),footnote:form.footnote,depositType:document.depositType??"none",depositValue:document.depositValue??"0"};if(kind==="invoice")await api.updateInvoiceDocument({...payload,issueDate:form.issueDate,dueDate:form.dueDate});else await api.updateQuoteDocument({...payload,expiryDate:form.expiryDate});onSaved();}finally{setSaving(false);}};
+  const save = async () => { const items=editableItems(); if(!items.length)return; const nameIssue=firstTooLongLineItem(form.lineItems); if(nameIssue){setError(lineItemNameTooLongMessage(lang,nameIssue.index,nameIssue.length));return;} setError(""); setSaving(true);try{const payload={id:document.id,lineItems:items,discountType:form.discountType,discountValue:showDiscount?form.discountValue:"0",taxType:form.taxType,taxValue:showTax?form.taxValue:"0",subtotal:usd(totals.subtotal),total:usd(kind==="invoice"?totals.total+(document.cardFeeCents??0)/100:totals.total),footnote:form.footnote,depositType:document.depositType??"none",depositValue:document.depositValue??"0"};if(kind==="invoice")await api.updateInvoiceDocument({...payload,issueDate:form.issueDate,dueDate:form.dueDate});else await api.updateQuoteDocument({...payload,expiryDate:form.expiryDate});onSaved();}catch(e){setError(lineItemNameServerMessage(e,lang) ?? t.error);}finally{setSaving(false);}};
   // Build 0.3 (item 3): small Preview PDF in the edit header, built live from
   // the current (unsaved) form values.
   const previewPdf = async () => {
@@ -19879,6 +19908,7 @@ function FinancialEditor({ lang, kind, document, onCancel, onSaved, onDelete, se
               />
             )}
           </div>
+          {(item.name ?? "").trim().length > 0 && <LineItemNameCount lang={lang} value={item.name ?? ""} />}
           {!item.isTitle && (
             <button type="button" className="doc-line-summary" disabled={reorder} onClick={() => setEditingItem(index)} aria-label={`${lang === "es" ? "Editar descripción" : "Edit description"} ${t.item} ${index + 1}`}>
               <span className="doc-line-summary-text">{descFirstLine ? <small>{descFirstLine}</small> : <small className="doc-line-desc-hint">{lang === "es" ? "Añadir descripción…" : "Add description…"}</small>}</span>
@@ -19895,6 +19925,7 @@ function FinancialEditor({ lang, kind, document, onCancel, onSaved, onDelete, se
           showDiscount={false}
           showOptional={kind === "quote"}
           canRemove
+          itemIndex={editingItem}
           onCommit={(next) => { const idx = editingItem; setForm({ ...form, lineItems: form.lineItems.map((x, i) => (i === idx ? { ...x, name: next.name, description: next.description, amount: next.amount, quantity: next.quantity, optional: next.optional === true, isTitle: next.isTitle === true } : x)) }); }}
           onRemove={() => { const idx = editingItem; setForm({ ...form, lineItems: form.lineItems.filter((_, i) => i !== idx) }); }}
           onClose={() => setEditingItem(null)}
@@ -19907,6 +19938,7 @@ function FinancialEditor({ lang, kind, document, onCancel, onSaved, onDelete, se
     </div>
     {/* UX fix-all item 6 (2026-12-09): sticky bottom save bar — Save
         stays reachable without scrolling back to the floating header. */}
+    {error && <p className="status error">{error}</p>}
     <div className="doc-save-bar">
       <span className="doc-save-total">{t.total}: {usd(kind === "invoice" ? totals.total + (document.cardFeeCents ?? 0) / 100 : totals.total)}</span>
       <button type="button" className="primary-button" disabled={saving} onClick={() => void save()}>{saving ? t.saving : t.save}</button>
@@ -20039,6 +20071,43 @@ function SignatureDialog({lang,kind,id,onClose,onSaved}:{lang:Lang;kind:"invoice
 // a draft copy: Save commits into the parent form, X / backdrop / back
 // discards. Fields shown match what each editor's item supports.
 // ---------------------------------------------------------------------------
+// Line-item title limit (Dec 2026, EST0031): the server schema caps a line
+// item's name at 160 characters (quoteItemSchema.name — quotes, invoices and
+// templates share it), and an over-limit title used to fail the WHOLE save
+// with only a generic "Something went wrong. Try again." Every line-item
+// editor now shows the live count against the limit, and every save path
+// checks before calling the server so the user hears exactly which line is
+// too long. The count is the trimmed length — the same measure the server
+// applies (z.string().trim().max(160)).
+const LINE_ITEM_NAME_MAX = 160;
+function lineItemNameLength(item: { name?: string }): number {
+  return (item.name ?? "").trim().length;
+}
+function firstTooLongLineItem(items: Array<{ name?: string }>): { index: number; length: number } | null {
+  for (let i = 0; i < items.length; i++) {
+    const length = lineItemNameLength(items[i]!);
+    if (length > LINE_ITEM_NAME_MAX) return { index: i, length };
+  }
+  return null;
+}
+function lineItemNameTooLongMessage(lang: Lang, index: number, length: number): string {
+  return lang === "es"
+    ? `El título de la partida ${index + 1} es demasiado largo (${length}/${LINE_ITEM_NAME_MAX} caracteres). Acórtalo o mueve el detalle a la descripción.`
+    : `Line ${index + 1} title is too long (${length}/${LINE_ITEM_NAME_MAX} characters). Shorten it, or move the detail into the description below.`;
+}
+// Live "132/160" counter for a line-item name field; turns into the warning
+// itself once the limit is passed.
+function LineItemNameCount({ lang, value }: { lang: Lang; value: string }) {
+  const length = value.trim().length;
+  const over = length > LINE_ITEM_NAME_MAX;
+  return (
+    <span className={`line-item-name-count${over ? " over" : ""}`} aria-live="polite">
+      {length}/{LINE_ITEM_NAME_MAX}
+      {over && (lang === "es" ? " — demasiado largo: acórtalo o mueve el detalle a la descripción." : " — too long: shorten it, or move the detail into the description below.")}
+    </span>
+  );
+}
+
 type LineItemDraft = { name: string; description: string; amount: string; quantity: number; discount: string; unit: "none" | "days" | "hours"; id?: string; optional?: boolean; isTitle?: boolean };
 
 // Danny 2026-10-15: a collapsed line card reads as one tappable card — a tap
@@ -20061,7 +20130,7 @@ function lineItemSummary(item: { name?: string; description: string }, fallback:
   return { title: fallback, preview: "" };
 }
 
-function LineItemEditSheet({ lang, item, showUnit, showDiscount, showOptional, canRemove, onCommit, onRemove, onClose }: {
+function LineItemEditSheet({ lang, item, showUnit, showDiscount, showOptional, canRemove, onCommit, onRemove, onClose, itemIndex }: {
   lang: Lang;
   item: LineItemDraft;
   showUnit: boolean;
@@ -20073,9 +20142,19 @@ function LineItemEditSheet({ lang, item, showUnit, showDiscount, showOptional, c
   onCommit: (next: LineItemDraft) => void;
   onRemove: () => void;
   onClose: () => void;
+  // Position in the parent editor's line list, so the over-limit message can
+  // name the line ("Line 2 title is too long…"). Optional: editors that don't
+  // pass it get the same message without the line number.
+  itemIndex?: number;
 }) {
   const [draft, setDraft] = useState<LineItemDraft>(item);
   const [closing, setClosing] = useState(false);
+  // Title-limit guard: a Save tap with an over-limit title stays in the
+  // sheet and says so, instead of committing a line the server would reject
+  // with a generic error.
+  const [nameBlocked, setNameBlocked] = useState(false);
+  const nameLength = draft.name.trim().length;
+  const nameOver = nameLength > LINE_ITEM_NAME_MAX;
   const close = () => { if (closing) return; setClosing(true); window.setTimeout(onClose, 180); };
   useEscapeToClose(true, close);
   useEffect(() => pushHardwareBackInterceptor(() => { close(); return true; }), []);
@@ -20103,7 +20182,17 @@ function LineItemEditSheet({ lang, item, showUnit, showDiscount, showOptional, c
             </div>
             <Switch checked={draft.isTitle === true} onChange={(next) => set(next ? { isTitle: true, optional: false, description: "", amount: "0", quantity: 1, discount: "0", unit: "none" } : { isTitle: false })} ariaLabel={lang === "es" ? "Título" : "Headline"} />
           </div>
-          <label><span>{draft.isTitle ? (lang === "es" ? "Título" : "Headline") : (lang === "es" ? "Nombre" : "Name")}</span><input value={draft.name} onChange={(e) => set({ name: e.target.value })} placeholder={draft.isTitle ? (lang === "es" ? "Materiales / Alcance…" : "Materials / Scope of work…") : (lang === "es" ? "Trabajo / Material" : "Work / Material")} /></label>
+          <label><span>{draft.isTitle ? (lang === "es" ? "Título" : "Headline") : (lang === "es" ? "Nombre" : "Name")}</span><input value={draft.name} onChange={(e) => { set({ name: e.target.value }); setNameBlocked(false); }} placeholder={draft.isTitle ? (lang === "es" ? "Materiales / Alcance…" : "Materials / Scope of work…") : (lang === "es" ? "Trabajo / Material" : "Work / Material")} /></label>
+          <LineItemNameCount lang={lang} value={draft.name} />
+          {nameBlocked && nameOver && (
+            <p className="status error" role="alert">
+              {itemIndex !== undefined
+                ? lineItemNameTooLongMessage(lang, itemIndex, nameLength)
+                : lang === "es"
+                  ? `El título es demasiado largo (${nameLength}/${LINE_ITEM_NAME_MAX} caracteres). Acórtalo o mueve el detalle a la descripción.`
+                  : `Title is too long (${nameLength}/${LINE_ITEM_NAME_MAX} characters). Shorten it, or move the detail into the description below.`}
+            </p>
+          )}
           {!draft.isTitle && <label><span>{lang === "es" ? "Descripción" : "Description"}</span><textarea rows={6} value={draft.description} onChange={(e) => set({ description: e.target.value })} placeholder={lang === "es" ? "Qué incluye" : "What's included"} /></label>}
           {!draft.isTitle && <div className="doc-price-qty">
             <label><span>{lang === "es" ? "Precio" : "Price"}</span><input inputMode="decimal" value={draft.amount} onChange={(e) => set({ amount: e.target.value })} placeholder="$0.00" /></label>
@@ -20127,7 +20216,7 @@ function LineItemEditSheet({ lang, item, showUnit, showDiscount, showOptional, c
         </div>
         <div className="line-item-sheet-foot">
           {canRemove && <button type="button" className="line-item-remove" onClick={() => { onRemove(); close(); }}><TrashIcon />{lang === "es" ? "Eliminar artículo" : "Remove item"}</button>}
-          <button type="button" className="primary-button" onClick={() => { onCommit(draft); close(); }}>{lang === "es" ? "Guardar" : "Save"}</button>
+          <button type="button" className="primary-button" onClick={() => { if (nameOver) { setNameBlocked(true); return; } onCommit(draft); close(); }}>{lang === "es" ? "Guardar" : "Save"}</button>
         </div>
       </section>
     </div>
@@ -21350,8 +21439,14 @@ function InvoiceBuilder({
   const save = useMutation({
     mutationFn: () => api.saveInvoice({ ...form, lineItems: validItems, discountValue: discountEnabled ? form.discountValue : "0", taxValue: taxEnabled ? form.taxValue : "0", subtotal: usd(totals.subtotal), total: usd(totals.total) }),
     onSuccess: async (saved) => { /* 0081: sheet opt-in append — its own explicit call after the (doc-only) save; best-effort + deduped server-side. */ if (saveAddrToClient && form.clientId && form.jobAddress.trim()) { await api.appendClientAddress({ clientId: form.clientId, address: form.jobAddress.trim(), label: "" }).catch(() => {}); setSaveAddrToClient(false); } try { window.localStorage.removeItem(INVOICE_DRAFT_KEY); } catch { /* noop */ } /* Create landing (Danny 2026-11-07): await the invoices invalidation so the refetch settles before the hub mounts — the shared query client holds data for 30s, so an un-awaited invalidation could let the landing list paint the pre-create cache (crawl round 2's jobs lesson). Then land on the hub with the new invoice glowing, via the shell's onCreated, instead of popping back to wherever the builder was opened from. */ await qc.invalidateQueries({ queryKey: ["invoices"] }); qc.invalidateQueries({ queryKey: ["clients"] }); closeAfterSave(() => (onCreated ? onCreated(saved.id) : onBack())); },
-    onError: (e) => handleLimitError(e, () => setError(t.error)),
+    onError: (e) => handleLimitError(e, () => setError(lineItemNameServerMessage(e, lang) ?? t.error)),
   });
+  // Title-limit gate (Dec 2026): set when a save was blocked by an
+  // over-limit line title; the message clears live once every title fits.
+  const [nameGate, setNameGate] = useState(false);
+  useEffect(() => {
+    if (nameGate && !firstTooLongLineItem(form.lineItems)) { setNameGate(false); setError(""); }
+  }, [form, nameGate]);
   // Build 2.0: X closes AND saves. Complete content saves normally (the
   // debounced localStorage draft already holds partial content, so X on an
   // incomplete form just closes); a fully empty form is discarded silently.
@@ -21360,6 +21455,10 @@ function InvoiceBuilder({
     if (save.isPending) return;
     buzz(8);
     if (!invoiceDraftHasContent(form)) { try { window.localStorage.removeItem(INVOICE_DRAFT_KEY); } catch { /* noop */ } closeAfterSave(() => onBack()); return; }
+    // An over-limit title would fail the server save: stay open and say
+    // which line, instead of closing into a generic error.
+    const nameIssue = firstTooLongLineItem(form.lineItems);
+    if (nameIssue && form.clientName.trim() && validItems.length) { setNameGate(true); setError(lineItemNameTooLongMessage(lang, nameIssue.index, nameIssue.length)); firstLineRef.current?.scrollIntoView({ behavior: "smooth", block: "center" }); return; }
     if (form.clientName.trim() && validItems.length) { save.mutate(); return; }
     flushInvoiceDraftRef.current();
     closeAfterSave(() => onBack());
@@ -21417,7 +21516,7 @@ function InvoiceBuilder({
   const dateSummary = `${form.issueDate ? formatDate(form.issueDate, lang) : (lang === "es" ? "Fecha" : "Issue date")}  →  ${form.dueDate ? formatDate(form.dueDate, lang) : (lang === "es" ? "Sin vencimiento" : "No due date")}  ·  ${form.invoiceNumber || "INV-…"}`;
   return <div className={`sheet-backdrop floating-doc-backdrop doc-fullscreen${docDismiss.closing ? " closing" : ""}`} role="presentation" onClick={(event) => { if (event.target === event.currentTarget) exitAndSave(); }}>
     <section className="floating-doc-sheet invoice-builder-page" role="dialog" aria-modal="true" aria-label={t.newInvoice}>
-    <form ref={formRef} className="job-form invoice-fly-form floating-doc-form" onSubmit={(event) => { event.preventDefault(); if (!form.clientName.trim()) { flagMissing("client", t.builderNeedClient); return; } if (!clientEmailValid) { flagMissing("email", t.builderNeedEmail); return; } if (!validItems.length) { flagMissing("items", t.builderNeedLine); return; } save.mutate(); }}>
+    <form ref={formRef} className="job-form invoice-fly-form floating-doc-form" onSubmit={(event) => { event.preventDefault(); if (!form.clientName.trim()) { flagMissing("client", t.builderNeedClient); return; } if (!clientEmailValid) { flagMissing("email", t.builderNeedEmail); return; } if (!validItems.length) { flagMissing("items", t.builderNeedLine); return; } const nameIssue = firstTooLongLineItem(form.lineItems); if (nameIssue) { setNameGate(true); setError(lineItemNameTooLongMessage(lang, nameIssue.index, nameIssue.length)); firstLineRef.current?.scrollIntoView({ behavior: "smooth", block: "center" }); return; } save.mutate(); }}>
       <FloatingDocHeader lang={lang} title={t.newInvoice} onExit={exitAndSave} onPreview={() => setPreviewOpen(true)} saveLabel={t.save} saving={save.isPending} />
       <div className="floating-doc-body">
       <DocClientRow lang={lang} clientName={form.clientName} jobAddress={form.jobAddress} clientPhone={form.clientPhone} clientEmail={form.clientEmail} onOpen={() => setClientSheetOpen(true)} missing={missing === "client" || missing === "email"} rowRef={clientRowRef} />
@@ -21440,6 +21539,7 @@ function InvoiceBuilder({
             <input className="doc-line-name-input" value={item.name ?? ""} placeholder={item.isTitle ? (lang === "es" ? "Materiales / Alcance…" : "Materials / Scope of work…") : (lang === "es" ? "Trabajo / Material" : "Work / Material")} aria-label={item.isTitle ? (lang === "es" ? "Título" : "Headline") : (lang === "es" ? "Nombre" : "Name")} onChange={(e) => patchLine({ name: e.target.value })} />
             {!item.isTitle && <input className="doc-line-price-input" inputMode="decimal" value={item.amount} placeholder="$0.00" aria-label={lang === "es" ? "Precio" : "Price"} onChange={(e) => patchLine({ amount: e.target.value })} onBlur={(e) => patchLine({ amount: formatMoneyInput(e.target.value) })} />}
           </div>
+          {(item.name ?? "").trim().length > 0 && <LineItemNameCount lang={lang} value={item.name ?? ""} />}
           {!item.isTitle && (
             <button type="button" className="doc-line-summary" onClick={() => setEditingItem(index)} aria-label={`${lang === "es" ? "Editar descripción" : "Edit description"} ${index + 1}`}>
               <span className="doc-line-summary-text">{descFirstLine ? <small>{descFirstLine}</small> : <small className="doc-line-desc-hint">{lang === "es" ? "Añadir descripción…" : "Add description…"}</small>}</span>
@@ -21458,6 +21558,7 @@ function InvoiceBuilder({
           showUnit
           showDiscount
           canRemove={form.lineItems.length > 1}
+          itemIndex={editingItem}
           onCommit={(next) => updateItem(editingItem, { name: next.name, description: next.description, amount: next.amount, quantity: next.quantity, discount: next.discount, unit: next.unit, isTitle: next.isTitle === true })}
           onRemove={() => setForm({ ...form, lineItems: form.lineItems.filter((_, i) => i !== editingItem) })}
           onClose={() => setEditingItem(null)}
@@ -29501,6 +29602,11 @@ function BusinessToolsScreen({
             onSubmit={async (e) => {
               e.preventDefault();
               if (!price.name) return;
+              // Saved-price names share the server's 160-char name cap; the
+              // counter under the field shows the limit and the over-limit
+              // warning, so an over-limit name never reaches the generic
+              // server rejection.
+              if (price.name.trim().length > LINE_ITEM_NAME_MAX) return;
               await api.savePriceBookItem(price);
               setPrice({ id: null, name: "", description: "", unitPrice: "" });
               refresh();
@@ -29513,6 +29619,7 @@ function BusinessToolsScreen({
                   value={price.name}
                   onChange={(e) => setPrice({ ...price, name: e.target.value })}
                 />
+                {price.name.trim().length > 0 && <LineItemNameCount lang={lang} value={price.name} />}
               </label>
               <label>
                 <span>{labels.amount}</span>
@@ -29583,6 +29690,7 @@ function BusinessToolsScreen({
               e.preventDefault();
               if (
                 !template.name ||
+                template.name.trim().length > LINE_ITEM_NAME_MAX ||
                 !template.lineItems.some((i) => i.description)
               )
                 return;
@@ -29606,6 +29714,7 @@ function BusinessToolsScreen({
                   setTemplate({ ...template, name: e.target.value })
                 }
               />
+              {template.name.trim().length > 0 && <LineItemNameCount lang={lang} value={template.name} />}
             </label>
             {template.lineItems.map((item, i) => (
               <div className="line-item" key={i}>

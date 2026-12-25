@@ -567,6 +567,9 @@ h1, h2, h3 { margin: 0; color: var(--navy-900); }
 .line-table .lt-title-row td { background: #eef3f8; border-bottom: 1px solid var(--line); }
 .line-table .lt-title-input { font-weight: 700; font-size: 14px; background: transparent; }
 .line-table .lt-title-input:focus { background: var(--surface); }
+/* Line-item title limit (Dec 2026): live "n/160" count under name fields. */
+.lt-name-count { padding-top: 3px; color: var(--muted, #6b7280); font-size: 11px; font-weight: 600; text-align: right; }
+.lt-name-count.over { color: var(--danger, #c0392b); }
 .doc-head-grid { margin-top: 12px; }
 .editor-section-title {
   font-size: 13px; letter-spacing: 0.04em; text-transform: uppercase;

@@ -723,6 +723,32 @@ function publicHandlerError(actionName, handlerError) {
   return "Something went wrong on our end. Please try again.";
 }
 
+// Line-item title cap (quoteItemSchema `name`, max 160 — shared by quotes,
+// invoices, and templates): when request validation fails because a line
+// item's name is too long, the generic "Invalid request" left users staring
+// at "Something went wrong" with no idea what to fix (EST0031, Dec 2026).
+// Return a machine-readable sentinel instead —
+// LINE_ITEM_NAME_TOO_LONG:<line number>:<actual length>:<max> — which the
+// clients map to a specific, friendly message. This is the fallback for any
+// client whose own pre-save guard is bypassed or stale; every other
+// validation failure keeps the generic path.
+function lineItemNameTooLongSentinel(args, issues) {
+  for (const issue of issues ?? []) {
+    if (issue?.code !== "too_big" || issue.maximum !== 160) continue;
+    const path = Array.isArray(issue.path) ? issue.path : [];
+    const liIdx = path.indexOf("lineItems");
+    if (liIdx < 0 || path[path.length - 1] !== "name") continue;
+    const itemIdx = path[liIdx + 1];
+    if (typeof itemIdx !== "number") continue;
+    let node = args;
+    for (const key of path.slice(0, liIdx + 1)) node = node?.[key];
+    const name = Array.isArray(node) ? node[itemIdx]?.name : undefined;
+    const len = typeof name === "string" ? name.trim().length : 0;
+    return `LINE_ITEM_NAME_TOO_LONG:${itemIdx + 1}:${len}:160`;
+  }
+  return null;
+}
+
 async function dispatchAction(name, args, reqMeta) {
   const action = Actions[name];
   if (!action) {
@@ -732,6 +758,8 @@ async function dispatchAction(name, args, reqMeta) {
   }
   const parsedArgs = action.request.safeParse(args ?? {});
   if (!parsedArgs.success) {
+    const nameSentinel = lineItemNameTooLongSentinel(args ?? {}, parsedArgs.error.issues);
+    if (nameSentinel) return { status: 200, body: { error: nameSentinel } };
     const error = new Error("Invalid request for this action.");
     error.status = 400;
     throw error;
